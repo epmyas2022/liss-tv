@@ -547,9 +547,9 @@ export async function getStreamPayload(
 
   const stored = validatedExplicitProvider
     ? resolved.getStored(validatedExplicitProvider, input.link)
-    : (explicitCookieProvider
-        ? resolved.getStored(explicitCookieProvider, input.link)
-        : undefined) || resolved.getAnyStored(input.link);
+    : explicitCookieProvider
+      ? resolved.getStored(explicitCookieProvider, input.link)
+      : resolved.getAnyStored(input.link);
 
   const isRegistered = (id: string | undefined): id is string =>
     Boolean(id && providers.some((p) => p.id === id));
@@ -565,6 +565,7 @@ export async function getStreamPayload(
   const providerId =
     validatedExplicitProvider ??
     (isRegistered(storedProvider) ? storedProvider : undefined) ??
+    explicitCookieProvider ??
     (isRegistered(inferredProvider) ? inferredProvider : undefined) ??
     (isRegistered(cachedLookupProvider) ? cachedLookupProvider : undefined) ??
     resolveActiveProvider(providers, input.cookieProvider);

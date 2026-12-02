@@ -1,5 +1,5 @@
 import type { Season, StoredMovie, StrategyGetMovieDetails } from "@/types/movie";
-import { getGenreMap, lamovieFetchJson } from "./client";
+import { LaMovieError, getGenreMap, lamovieFetchJson } from "./client";
 import {
   isCatalogPostType,
   mapEpisodeToDomain,
@@ -166,6 +166,8 @@ export class GetDetail implements StrategyGetMovieDetails {
     slug: string,
     candidates: readonly LaMoviePostType[],
   ): Promise<LaMoviePost | undefined> {
+    let lastUpstreamError: unknown;
+
     for (const postType of candidates) {
       try {
         const res = await lamovieFetchJson<LaMovieSingleResponse>(
@@ -176,9 +178,16 @@ export class GetDetail implements StrategyGetMovieDetails {
         if (!res.error && res.data && res.data._id > 0) {
           return { ...res.data, type: res.data.type || postType };
         }
-      } catch {
-        // Try next candidate postType
+      } catch (err) {
+        if (err instanceof LaMovieError && err.status === 404) {
+          continue;
+        }
+        lastUpstreamError = err;
       }
+    }
+
+    if (lastUpstreamError !== undefined) {
+      throw lastUpstreamError;
     }
     return undefined;
   }

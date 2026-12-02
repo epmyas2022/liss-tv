@@ -110,6 +110,8 @@ export class GetUrl implements StrategyGetUrl {
     slug: string,
     candidates: readonly LaMoviePostType[],
   ): Promise<number | undefined> {
+    let lastUpstreamError: unknown;
+
     for (const postType of candidates) {
       try {
         const res = await lamovieFetchJson<LaMovieSingleResponse>(
@@ -120,9 +122,16 @@ export class GetUrl implements StrategyGetUrl {
         if (!res.error && res.data && res.data._id > 0) {
           return res.data._id;
         }
-      } catch {
-        // Try next postType candidate
+      } catch (err) {
+        if (err instanceof LaMovieError && err.status === 404) {
+          continue;
+        }
+        lastUpstreamError = err;
       }
+    }
+
+    if (lastUpstreamError !== undefined) {
+      throw lastUpstreamError;
     }
     return undefined;
   }

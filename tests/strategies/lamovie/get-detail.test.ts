@@ -201,3 +201,20 @@ test("GetDetail returns undefined when all candidate postTypes return 404", asyn
   assert.equal(await op.operation("/serie/non-existent"), undefined);
   resetGenreCache();
 });
+
+test("GetDetail propagates transient 503 upstream errors instead of swallowing them as 404/undefined", async () => {
+  resetGenreCache();
+  const mockFetch = (async (input: RequestInfo | URL) => {
+    if (input.toString().includes("/wp-json/wp/v2/genres")) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    return new Response("Service Unavailable", { status: 503 });
+  }) as typeof fetch;
+
+  const op = new GetDetail(mockFetch);
+  await assert.rejects(
+    () => op.operation("/pelicula/outage-movie"),
+    (err: unknown) => err instanceof Error && err.message.includes("503"),
+  );
+  resetGenreCache();
+});

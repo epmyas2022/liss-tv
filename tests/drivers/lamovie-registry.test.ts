@@ -88,4 +88,24 @@ test("v1 getDetailPayload and getStreamPayload respect explicit lamovie cookie o
   );
   assert.equal(streamCalledProvider, "lamovie");
   assert.ok(stream.url);
+
+  // Cold cache + stale Megadede cache entry: explicit lamovie cookie must still win over #sN-eM heuristic & alien cache
+  streamCalledProvider = "";
+  const coldStream = await getStreamPayload(
+    { link: "/serie/friends-1994#s1-e1", cookieProvider: "lamovie" },
+    {
+      getAvailableProviders: () => providers,
+      resolveDriver: (id = "megadede") => makeDriver(id),
+      getStored: () => undefined,
+      getAnyStored: () => ({
+        link: "/serie/friends-1994#s1-e1",
+        updatedAt: new Date().toISOString(),
+        provider: "megadede",
+      }),
+      streamAttempts: 1,
+      streamRetryDelayMs: 0,
+    },
+  );
+  assert.equal(streamCalledProvider, "lamovie");
+  assert.ok(coldStream.url);
 });

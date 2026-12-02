@@ -238,4 +238,13 @@ test("GetUrl skips unhealthy 502 CDN manifest and falls back to healthy embed, o
       err instanceof LaMovieError &&
       err.message.toLowerCase().includes("could not extract any playable hls stream"),
   );
+
+  // Upstream 503 during postId resolution must propagate as 503 (NOT 404)
+  const outageOp = new GetUrl({
+    fetchFn: (async () => new Response("Service Unavailable", { status: 503 })) as typeof fetch,
+  });
+  await assert.rejects(
+    () => outageOp.operation("/pelicula/outage-movie"),
+    (err: unknown) => err instanceof LaMovieError && err.status === 503,
+  );
 });
