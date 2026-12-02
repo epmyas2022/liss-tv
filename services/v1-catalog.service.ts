@@ -99,16 +99,27 @@ export function buildProviderInfoList(
   });
 }
 
-export function resolveActiveProvider(
+function resolveExplicitEnabledCookie(
   providers: V1ProviderInfo[],
   cookieProvider?: string,
-): string {
+): string | undefined {
   const normalizedCookie = normalizeLegacyProviderId(cookieProvider);
   if (
     normalizedCookie &&
     providers.some((p) => p.id === normalizedCookie && p.enabled)
   ) {
     return normalizedCookie;
+  }
+  return undefined;
+}
+
+export function resolveActiveProvider(
+  providers: V1ProviderInfo[],
+  cookieProvider?: string,
+): string {
+  const explicitCookie = resolveExplicitEnabledCookie(providers, cookieProvider);
+  if (explicitCookie) {
+    return explicitCookie;
   }
 
   const defaultEnabled = providers.find(
@@ -374,6 +385,10 @@ export async function getDetailPayload(
   const isRegistered = (id: string | undefined): id is string =>
     Boolean(id && providers.some((p) => p.id === id));
 
+  const explicitCookieProvider = resolveExplicitEnabledCookie(
+    providers,
+    params.cookieProvider,
+  );
   const inferred = normalizeLegacyProviderId(resolved.inferProvider(params.link));
   const cachedProvider = normalizeLegacyProviderId(
     resolved.findProviderByLink(params.link),
@@ -381,6 +396,7 @@ export async function getDetailPayload(
 
   const providerId =
     explicitProvider ??
+    explicitCookieProvider ??
     (isRegistered(inferred) ? inferred : undefined) ??
     (isRegistered(cachedProvider) ? cachedProvider : undefined) ??
     resolveActiveProvider(providers, params.cookieProvider);
@@ -524,9 +540,16 @@ export async function getStreamPayload(
     providers,
   );
 
+  const explicitCookieProvider = resolveExplicitEnabledCookie(
+    providers,
+    input.cookieProvider,
+  );
+
   const stored = validatedExplicitProvider
     ? resolved.getStored(validatedExplicitProvider, input.link)
-    : resolved.getAnyStored(input.link);
+    : (explicitCookieProvider
+        ? resolved.getStored(explicitCookieProvider, input.link)
+        : undefined) || resolved.getAnyStored(input.link);
 
   const isRegistered = (id: string | undefined): id is string =>
     Boolean(id && providers.some((p) => p.id === id));

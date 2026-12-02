@@ -5,6 +5,7 @@ import { SerieslanMovieBuilder } from "./serieslan.build";
 import { MegadedeMovieBuilder } from "./megadede.build";
 import { SeriesmetroMovieBuilder } from "./seriesmetro.build";
 import { CinecalidadMovieBuilder } from "./cinecalidad.build";
+import { PelismartMovieBuilder } from "./pelismart.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -15,6 +16,7 @@ export class MovieContextFactory {
     megadede: new MegadedeMovieBuilder(),
     seriesmetro: new SeriesmetroMovieBuilder(),
     cinecalidad: new CinecalidadMovieBuilder(),
+    pelismart: new PelismartMovieBuilder(),
   };
 
   private constructor() {}
@@ -43,6 +45,10 @@ export class MovieContextFactory {
     return new CinecalidadMovieBuilder().build();
   }
 
+  static createPelismartContext(): MovieContext {
+    return new PelismartMovieBuilder().build();
+  }
+
   static driver(
     name:
       | "solo-latino"
@@ -50,7 +56,8 @@ export class MovieContextFactory {
       | "serieslan"
       | "megadede"
       | "seriesmetro"
-      | "cinecalidad",
+      | "cinecalidad"
+      | "pelismart",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 

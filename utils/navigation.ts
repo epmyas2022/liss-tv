@@ -38,6 +38,9 @@ export function inferProviderFromLink(
   ) {
     return "gnula";
   }
+  if (clean.includes("pelismart")) {
+    return "pelismart";
+  }
   if (
     clean.includes("megadede") ||
     clean.includes("/vidurl/") ||

@@ -68,7 +68,10 @@ export async function getMovieUrl(
     const providerHint =
       (options?.params?.provider as string | undefined) ||
       (options?.detailContext?.provider as string | undefined);
-    const stored = providerHint ? get(providerHint, link) : getAny(link);
+    const activeCookieProvider = await getActiveProviderId();
+    const stored = providerHint
+      ? get(providerHint, link)
+      : get(activeCookieProvider, link) || getAny(link);
     const explicitProvider =
       providerHint ||
       stored?.provider ||

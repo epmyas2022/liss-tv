@@ -28,6 +28,12 @@ export function extractVidurlFromHtml(html: string): string | null {
   return null;
 }
 
+function toCoordinate(value: unknown): string | number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  return undefined;
+}
+
 function resolveSlug(path: string, options?: GetUrlOptions): string {
   const fromOptions =
     (options?.params?.slug as string | undefined) ??
@@ -134,14 +140,14 @@ export class GetUrl implements StrategyGetUrl {
 
     const hashMatch = path.match(/#s(\d+)-e(\d+)/i);
     const season =
-      options?.season ??
-      options?.detailContext?.season ??
-      options?.params?.season ??
+      toCoordinate(options?.season) ??
+      toCoordinate(options?.detailContext?.season) ??
+      toCoordinate(options?.params?.season) ??
       hashMatch?.[1];
     const episode =
-      options?.episode ??
-      options?.detailContext?.episode ??
-      options?.params?.episode ??
+      toCoordinate(options?.episode) ??
+      toCoordinate(options?.detailContext?.episode) ??
+      toCoordinate(options?.params?.episode) ??
       hashMatch?.[2];
 
     if (season !== undefined && episode !== undefined) {
