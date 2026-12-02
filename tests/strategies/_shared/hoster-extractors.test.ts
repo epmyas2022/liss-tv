@@ -1,0 +1,118 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_HOSTER_EXTRACTORS,
+  StreamwishExtractor,
+  VidhideExtractor,
+  VoeExtractor,
+  findHosterExtractor,
+  getHosterPriority,
+} from "../../../strategies/_shared/extractors/index.ts";
+import {
+  isDeadCdn,
+  unpackDeanEdwards,
+} from "../../../strategies/_shared/extractors/dean-edwards.ts";
+
+test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (1) < VOE (2) < Vidhide (3) priority and matches hoster aliases", () => {
+  assert.equal(getHosterPriority("streamwish"), 1);
+  assert.equal(getHosterPriority("hanerix"), 1);
+  assert.equal(getHosterPriority("voe"), 2);
+  assert.equal(getHosterPriority("vidhide"), 3);
+  assert.equal(getHosterPriority("unknown-host"), Number.MAX_SAFE_INTEGER);
+  assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
+  assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
+  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 3);
+});
+
+test("VidhideExtractor injects caller referer instead of hardcoding any provider domain", async () => {
+  let seenReferer: string | undefined;
+  const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenReferer = (init?.headers as Record<string, string> | undefined)?.Referer;
+    return new Response('var links = { hls: "https://cdn.example.com/hls/master.m3u8" };', {
+      status: 200,
+    });
+  }) as typeof fetch;
+
+  const extractor = new VidhideExtractor();
+  const result = await extractor.extract("https://morencius.com/embed/abc", {
+    referer: "https://pelismart.mov/",
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result, "https://cdn.example.com/hls/master.m3u8");
+  assert.equal(seenReferer, "https://pelismart.mov/");
+});
+
+test("VidhideExtractor omits Referer header when caller does not provide one and filters dead CDNs", async () => {
+  let hasRefererHeader = false;
+  const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = (init?.headers as Record<string, string> | undefined) ?? {};
+    hasRefererHeader = "Referer" in headers;
+    return new Response('var links = { hls: "https://clean.example.com/master.m3u8" };', {
+      status: 200,
+    });
+  }) as typeof fetch;
+
+  const extractor = new VidhideExtractor();
+  const url = await extractor.extract("https://morencius.com/embed/no-ref", {
+    fetchFn: mockFetch,
+  });
+  assert.equal(url, "https://clean.example.com/master.m3u8");
+  assert.equal(hasRefererHeader, false);
+  assert.equal(isDeadCdn("https://sub.radiantgroveproduction.cfd/master.txt"), true);
+  assert.equal(isDeadCdn("https://sub.riverstonelearninghub.sbs/master.txt"), true);
+});
+
+test("VoeExtractor injects caller referer and terminates cyclic window.location.href redirects safely", async () => {
+  let calls = 0;
+  let seenReferer: string | undefined;
+  const loopFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    calls++;
+    seenReferer = (init?.headers as Record<string, string> | undefined)?.Referer;
+    return new Response('<script>window.location.href = "https://voe.sx/e/loop";</script>', {
+      status: 200,
+    });
+  }) as typeof fetch;
+
+  const extractor = new VoeExtractor();
+  const result = await extractor.extract("https://voe.sx/e/loop", {
+    referer: "https://pelismart.mov/",
+    fetchFn: loopFetch,
+  });
+
+  assert.equal(result, null);
+  assert.equal(seenReferer, "https://pelismart.mov/");
+  assert.ok(calls <= 4, `Expected bounded redirect hops, got ${calls}`);
+});
+
+test("StreamwishExtractor uses injected referer candidate after origin/no-referer and recovers via alternate mirror", async () => {
+  const seenReferers: (string | undefined)[] = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input.toString();
+    seenReferers.push((init?.headers as Record<string, string> | undefined)?.Referer);
+    if (url.includes("hglink.to")) {
+      return new Response('<div class="loading-container">Page is loading</div>', { status: 200 });
+    }
+    if (url.includes("hanerix.com")) {
+      return new Response('var links = { hls: "https://cdn.hanerix.com/master.m3u8" };', {
+        status: 200,
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  const extractor = new StreamwishExtractor();
+  const result = await extractor.extract("https://hglink.to/e/xyz", {
+    referer: "https://pelismart.mov/",
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result, "https://cdn.hanerix.com/master.m3u8");
+  assert.ok(seenReferers.includes("https://pelismart.mov/"));
+  assert.ok(!seenReferers.includes("https://megadede.mobi/"));
+});
+
+test("unpackDeanEdwards decodes standard P.A.C.K.E.R payload", () => {
+  const packed = `eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0 1="2://3.4/5.6";',7,7,'var|u|https|cdn|test|master|m3u8'.split('|')))`;
+  assert.equal(unpackDeanEdwards(packed), 'var u="https://cdn.test/master.m3u8";');
+});
