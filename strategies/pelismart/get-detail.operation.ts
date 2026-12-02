@@ -36,11 +36,24 @@ function upgradeTmdbToOriginal(url: string): string {
     : url;
 }
 
-function extractTitle($: cheerio.CheerioAPI): string {
-  const heading = $(".details__title h1, h1").first().text().trim();
-  if (heading) return heading.replace(/\s*\(\d{4}\)$/, "").trim();
+const SITE_BRAND_TITLE_RE = /^pelismart(?:\s*[-|:]|$)/i;
 
-  const ogTitle = $("meta[property='og:title']").attr("content") || "";
+function extractTitle($: cheerio.CheerioAPI): string {
+  const detailHeading = $(".details__title h1").first().text().trim();
+  if (detailHeading) return detailHeading.replace(/\s*\(\d{4}\)$/, "").trim();
+
+  let fallbackHeading = "";
+  $("h1").each((_, el) => {
+    if (fallbackHeading) return;
+    const candidate = $(el).text().trim();
+    if (candidate && !SITE_BRAND_TITLE_RE.test(candidate)) {
+      fallbackHeading = candidate;
+    }
+  });
+  if (fallbackHeading) return fallbackHeading.replace(/\s*\(\d{4}\)$/, "").trim();
+
+  const ogTitle = ($("meta[property='og:title']").attr("content") || "").trim();
+  if (SITE_BRAND_TITLE_RE.test(ogTitle)) return "";
   return ogTitle
     .replace(/^Ver\s+/i, "")
     .replace(/\s*\(\d{4}\).*$/i, "")
@@ -148,14 +161,16 @@ function extractSeasons(
 }
 
 function normalizeLinkPath(link: string): string {
+  let pathname = link;
   if (link.startsWith("http")) {
     try {
-      return new URL(link).pathname;
+      pathname = new URL(link).pathname;
     } catch {
-      return link.replace(/^https?:\/\/[^/]+/i, "");
+      pathname = link.replace(/^https?:\/\/[^/]+/i, "");
     }
   }
-  return link.startsWith("/") ? link : `/${link}`;
+  const stripped = pathname.replace(/[?#].*$/, "");
+  return stripped.startsWith("/") ? stripped : `/${stripped}`;
 }
 
 export function parsePelismartDetail(
@@ -164,7 +179,7 @@ export function parsePelismartDetail(
 ): Omit<StoredMovie, "link" | "updatedAt"> | undefined {
   const $ = cheerio.load(html);
   const title = extractTitle($);
-  if (!title || title.toLowerCase() === "pelismart") {
+  if (!title || SITE_BRAND_TITLE_RE.test(title)) {
     return undefined;
   }
 
@@ -242,21 +257,24 @@ export class GetDetail implements StrategyGetMovieDetails {
     try {
       const res = await pelismartFetch(cleanLink, {}, this.fetchFn);
       const html = await res.text();
-      return parsePelismartDetail(html, cleanLink);
+      const parsed = parsePelismartDetail(html, cleanLink);
+      if (parsed) return parsed;
     } catch {
-      if (!cleanLink.startsWith("/serie/")) {
-        return undefined;
-      }
+      // Fall through to anime fallback when link targets /serie/
+    }
 
-      const animeFallbackLink = cleanLink.replace(/^\/serie\//, "/anime/");
-      try {
-        const fallbackRes = await pelismartFetch(animeFallbackLink, {}, this.fetchFn);
-        const fallbackHtml = await fallbackRes.text();
-        return parsePelismartDetail(fallbackHtml, cleanLink);
-      } catch (fallbackErr) {
-        console.warn(`[Pelismart] GetDetail fallback failed for ${animeFallbackLink}:`, fallbackErr);
-        return undefined;
-      }
+    if (!cleanLink.startsWith("/serie/")) {
+      return undefined;
+    }
+
+    const animeFallbackLink = cleanLink.replace(/^\/serie\//, "/anime/");
+    try {
+      const fallbackRes = await pelismartFetch(animeFallbackLink, {}, this.fetchFn);
+      const fallbackHtml = await fallbackRes.text();
+      return parsePelismartDetail(fallbackHtml, animeFallbackLink);
+    } catch (fallbackErr) {
+      console.warn(`[Pelismart] GetDetail fallback failed for ${animeFallbackLink}:`, fallbackErr);
+      return undefined;
     }
   }
 }

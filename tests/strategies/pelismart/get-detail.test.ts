@@ -73,6 +73,71 @@ test("parsePelismartDetail extracts movie metadata, upgrades TMDB backdrop, caps
 test("parsePelismartDetail rejects empty or site-name title to protect CachedDriverDecorator", () => {
   const siteTitleHtml = `<div class="details__title"><h1>Pelismart</h1></div>`;
   assert.equal(parsePelismartDetail(siteTitleHtml, "/pelicula/broken"), undefined);
+
+  const soft404OgHtml = `
+    <html>
+      <head><meta property="og:title" content="PELISMART: películas y series online en español latino" /></head>
+      <body><h1>PELISMART: películas y series online</h1></body>
+    </html>
+  `;
+  assert.equal(parsePelismartDetail(soft404OgHtml, "/pelicula/soft-404"), undefined);
+});
+
+test("parsePelismartDetail prioritizes .details__title h1 over preceding navbar h1 and strips query/hash from relative links", () => {
+  const htmlWithNavbarH1 = `
+    <header><h1>Pelismart</h1></header>
+    <section class="section single" id="item-context" data-type="pelicula">
+      <div class="details__cover"><figure><img src="https://image.tmdb.org/t/p/w300/p.jpg" /></figure></div>
+      <div class="details__title"><h1>Inception</h1><small>(2010)</small></div>
+    </section>
+  `;
+  const detail = parsePelismartDetail(
+    htmlWithNavbarH1,
+    "/pelicula/inception-abc123?provider=pelismart#top",
+  );
+  assert.ok(detail);
+  assert.equal(detail.title, "Inception");
+  assert.deepEqual(detail.context, {
+    provider: "pelismart",
+    slug: "inception-abc123",
+  });
+});
+
+test("GetDetail falls back from /serie/<slug> to /anime/<slug> on soft-404 and preserves anime upstreamType without #item-context", async () => {
+  const soft404Html = `<html><body><h1>PELISMART: películas y series online</h1></body></html>`;
+  const animeHtmlWithoutContext = `
+    <div class="details__cover"><figure><img src="https://image.tmdb.org/t/p/w300/a.jpg" /></figure></div>
+    <div class="details__title"><h1>Castlevania</h1><small>(2017)</small></div>
+    <div class="episodios-todos" id="season-1">
+      <ul>
+        <li>
+          <aside class="epi_desc"><div>Witchbottle</div></aside>
+          <a href="#s1-e1" data-season="1" data-episode="1" class="episode-link"></a>
+        </li>
+      </ul>
+    </div>
+  `;
+
+  const seenUrls: string[] = [];
+  const mockFetch = (async (input: RequestInfo | URL) => {
+    const url = input.toString();
+    seenUrls.push(url);
+    if (url.includes("/serie/castlevania")) {
+      return new Response(soft404Html, { status: 200 });
+    }
+    return new Response(animeHtmlWithoutContext, { status: 200 });
+  }) as typeof fetch;
+
+  const op = new GetDetail(mockFetch);
+  const detail = await op.operation("/serie/castlevania?provider=pelismart");
+
+  assert.ok(detail);
+  assert.deepEqual(seenUrls, [
+    "https://pelismart.mov/serie/castlevania",
+    "https://pelismart.mov/anime/castlevania",
+  ]);
+  assert.equal(detail.context?.upstreamType, "anime");
+  assert.equal(detail.episodes?.[0].episodes[0].context?.upstreamType, "anime");
 });
 
 test("GetDetail falls back from /serie/<slug> to /anime/<slug> and parses multi-season episodes", async () => {

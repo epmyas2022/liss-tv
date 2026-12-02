@@ -120,3 +120,42 @@ test("GetUrl falls back to movie HTML fetch when vidurl is absent and throws Pel
       err.message.toLowerCase().includes("unable to locate /vidurl/"),
   );
 });
+
+test("GetUrl strips query params and /player suffix before hash when resolving episode slug", async () => {
+  const challenge = "chal";
+  const salt = "salt";
+  const voeCipher = encryptPayload("https://voe.sx/e/ep2", challenge, salt);
+  const requestedUrls: string[] = [];
+
+  const mockFetch = (async (input: RequestInfo | URL) => {
+    const url = input.toString();
+    requestedUrls.push(url);
+    if (url.includes("/api/episodio/serie/rick-and-morty/2/3")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          html: '<iframe src="https://pelismart.mov/vidurl/tt2861424-2x03/"></iframe>',
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.includes("/vidurl/tt2861424-2x03/")) {
+      return new Response(
+        `const LINK_CHALLENGE='${challenge}';const LINK_SALT='${salt}';const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"voe",link:"${voeCipher}"}]}];`,
+        { status: 200 },
+      );
+    }
+    if (url.includes("voe.sx")) {
+      return new Response('{"hls":"https://cdn.voe.sx/rm/master.m3u8"}', { status: 200 });
+    }
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  const op = new GetUrl({ fetchFn: mockFetch });
+  const r1 = await op.operation("/serie/rick-and-morty/player?provider=pelismart#s2-e3");
+  const r2 = await op.operation("/serie/rick-and-morty?provider=pelismart#s2-e3");
+
+  assert.ok(r1.url?.includes(encodeURIComponent("https://cdn.voe.sx/rm/master.m3u8")));
+  assert.ok(r2.url?.includes(encodeURIComponent("https://cdn.voe.sx/rm/master.m3u8")));
+  assert.ok(requestedUrls.includes("https://pelismart.mov/api/episodio/serie/rick-and-morty/2/3"));
+});

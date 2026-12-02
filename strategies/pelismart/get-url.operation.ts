@@ -42,9 +42,9 @@ function resolveSlug(path: string, options?: GetUrlOptions): string {
 
   return path
     .replace(/^https?:\/\/[^/]+/i, "")
+    .replace(/[?#].*$/, "")
     .replace(/^\/?(?:serie|pelicula|anime)\//i, "")
     .replace(/\/player\/?$/i, "")
-    .replace(/#.*$/, "")
     .replace(/\/+$/, "");
 }
 
