@@ -1,4 +1,7 @@
+import type { StreamHealthChecker } from "../extractors/health";
 import type { HosterExtractor } from "../extractors/types";
+
+export type { StreamHealthChecker };
 
 export interface Embed69Entry {
   servername: string;
@@ -18,11 +21,6 @@ export interface ParsedVidurlPayload {
   salt: string;
   groups: Embed69LanguageGroup[];
 }
-
-export type StreamHealthChecker = (
-  m3u8Url: string,
-  referer: string,
-) => Promise<boolean>;
 
 export interface ResolveVidurlOptions {
   defaultReferer: string;

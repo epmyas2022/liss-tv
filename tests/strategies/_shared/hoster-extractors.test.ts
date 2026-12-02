@@ -4,6 +4,7 @@ import {
   DEFAULT_HOSTER_EXTRACTORS,
   StreamwishExtractor,
   VidhideExtractor,
+  VimeosExtractor,
   VoeExtractor,
   findHosterExtractor,
   getHosterPriority,
@@ -13,15 +14,43 @@ import {
   unpackDeanEdwards,
 } from "../../../strategies/_shared/extractors/dean-edwards.ts";
 
-test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (1) < VOE (2) < Vidhide (3) priority and matches hoster aliases", () => {
+test("DEFAULT_HOSTER_EXTRACTORS enforces Vimeos (0) < Streamwish (1) < VOE (2) < Vidhide (3) priority and matches hoster aliases", () => {
+  assert.equal(getHosterPriority("vimeos"), 0);
+  assert.equal(getHosterPriority("LaMovie", "https://vimeos.net/embed-abc.html"), 0);
   assert.equal(getHosterPriority("streamwish"), 1);
   assert.equal(getHosterPriority("hanerix"), 1);
   assert.equal(getHosterPriority("voe"), 2);
   assert.equal(getHosterPriority("vidhide"), 3);
   assert.equal(getHosterPriority("unknown-host"), Number.MAX_SAFE_INTEGER);
+  assert.equal(findHosterExtractor("LaMovie", "https://vimeos.net/embed-abc.html")?.name, "vimeos");
   assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
   assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
-  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 3);
+  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 4);
+});
+
+test("VimeosExtractor injects caller referer and extracts packed master.m3u8", async () => {
+  let seenReferer: string | undefined;
+  const mockHtml = `
+    <script>
+      eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c+'\\\\b','g'),k[c]);return p}('jwplayer("vplayer").setup({sources:[{file:"https://p7.vimeos.zip/hls2/03/00015/8qk9cev8uoem_,l,n,h,x,.urlset/master.m3u8?t=tok1&e=43200"}]});',0,0,''.split('|')))
+    </script>
+  `;
+  const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenReferer = (init?.headers as Record<string, string> | undefined)?.Referer;
+    return new Response(mockHtml, { status: 200 });
+  }) as typeof fetch;
+
+  const extractor = new VimeosExtractor();
+  const result = await extractor.extract("https://vimeos.net/embed-8qk9cev8uoem.html", {
+    referer: "https://lamovie.org/",
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(
+    result,
+    "https://p7.vimeos.zip/hls2/03/00015/8qk9cev8uoem_,l,n,h,x,.urlset/master.m3u8?t=tok1&e=43200",
+  );
+  assert.equal(seenReferer, "https://lamovie.org/");
 });
 
 test("VidhideExtractor injects caller referer instead of hardcoding any provider domain", async () => {
