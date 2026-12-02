@@ -2,7 +2,9 @@ import type { GetUrlOptions, StrategyGetUrl, Url } from "@/types/movie";
 import {
   VidurlResolverError,
   resolveVidurlStreams,
+  verifyHlsManifestHealth,
 } from "@/strategies/_shared/embed69/vidurl.resolver";
+import type { StreamHealthChecker } from "@/strategies/_shared/embed69/types";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
   type HosterExtractor,
@@ -13,6 +15,7 @@ import type { PelismartEpisodeApiResponse } from "./types";
 export interface PelismartGetUrlDeps {
   fetchFn?: typeof fetch;
   extractors?: readonly HosterExtractor[];
+  validateStream?: StreamHealthChecker;
 }
 
 export function extractVidurlFromHtml(html: string): string | null {
@@ -56,10 +59,14 @@ function buildPageReferer(path: string): string {
 export class GetUrl implements StrategyGetUrl {
   private readonly fetchFn: typeof fetch;
   private readonly extractors: readonly HosterExtractor[];
+  private readonly validateStream: StreamHealthChecker;
 
   constructor(deps: PelismartGetUrlDeps = {}) {
     this.fetchFn = deps.fetchFn ?? fetch;
     this.extractors = deps.extractors ?? DEFAULT_HOSTER_EXTRACTORS;
+    this.validateStream =
+      deps.validateStream ??
+      ((m3u8Url, referer) => verifyHlsManifestHealth(m3u8Url, referer, this.fetchFn));
   }
 
   async operation(path: string, options?: GetUrlOptions): Promise<Url> {
@@ -80,6 +87,7 @@ export class GetUrl implements StrategyGetUrl {
         preferredLanguage,
         extractors: this.extractors,
         fetchFn: this.fetchFn,
+        validateStream: this.validateStream,
         logPrefix: "[Pelismart]",
         sourceLabel: vidurlTarget,
       });

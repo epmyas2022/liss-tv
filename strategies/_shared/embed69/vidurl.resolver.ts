@@ -15,6 +15,34 @@ import type {
 
 const AES_ALGORITHM = "aes-256-cbc";
 const AES_IV_LENGTH = 16;
+const MANIFEST_HEALTH_TIMEOUT_MS = 4_000;
+const MAX_RESOLVED_STREAMS = 2;
+const DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+export async function verifyHlsManifestHealth(
+  m3u8Url: string,
+  referer: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  try {
+    const headers: Record<string, string> = {
+      "User-Agent": DESKTOP_USER_AGENT,
+      ...(referer ? { Referer: referer } : {}),
+    };
+    const res = await fetchFn(m3u8Url, {
+      headers,
+      signal: AbortSignal.timeout(MANIFEST_HEALTH_TIMEOUT_MS),
+    });
+    if (!res.ok) return false;
+
+    const body = await res.text();
+    if (!body || body.includes("aviso.mp4")) return false;
+    return body.includes("#EXTM3U") || body.includes("#EXT-X-");
+  } catch {
+    return false;
+  }
+}
 
 export class VidurlResolverError extends Error {
   readonly code: VidurlResolverErrorCode;
@@ -156,7 +184,19 @@ export async function resolveVidurlStreams(
         });
 
         if (m3u8Url && !isDeadCdn(m3u8Url)) {
-          resolvedStreams.push({ m3u8Url, hosterReferer });
+          const isHealthy = options.validateStream
+            ? await options.validateStream(m3u8Url, hosterReferer)
+            : true;
+          if (isHealthy) {
+            resolvedStreams.push({ m3u8Url, hosterReferer });
+            if (resolvedStreams.length >= MAX_RESOLVED_STREAMS) {
+              break;
+            }
+          } else {
+            console.warn(
+              `${logPrefix} Skipping unhealthy stream from server '${embed.servername}' (${m3u8Url})`,
+            );
+          }
         } else {
           console.warn(
             `${logPrefix} Could not extract valid stream from server '${embed.servername}' (${decryptedUrl})`,

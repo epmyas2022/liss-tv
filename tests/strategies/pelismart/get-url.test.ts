@@ -48,6 +48,9 @@ test("GetUrl uses detailContext.vidurl fast path for movies without re-fetching 
         { status: 200 },
       );
     }
+    if (url.includes("cdn.voe.sx/mario/master.m3u8")) {
+      return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
+    }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/mario/master.m3u8"}', { status: 200 });
     }
@@ -93,6 +96,9 @@ test("GetUrl resolves series/anime episodes from /api/episodio/ iframe HTML with
         `const LINK_CHALLENGE='${challenge}';const LINK_SALT='${salt}';const dataLink=[{video_language:"JAP",sortedEmbeds:[{servername:"voe",link:"${voeCipher}"}]}];`,
         { status: 200 },
       );
+    }
+    if (url.includes("cdn.voe.sx/anime/master.m3u8")) {
+      return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
     }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/anime/master.m3u8"}', { status: 200 });
@@ -145,6 +151,9 @@ test("GetUrl strips query params and /player suffix before hash when resolving e
         { status: 200 },
       );
     }
+    if (url.includes("cdn.voe.sx/rm/master.m3u8")) {
+      return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
+    }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/rm/master.m3u8"}', { status: 200 });
     }
@@ -158,4 +167,38 @@ test("GetUrl strips query params and /player suffix before hash when resolving e
   assert.ok(r1.url?.includes(encodeURIComponent("https://cdn.voe.sx/rm/master.m3u8")));
   assert.ok(r2.url?.includes(encodeURIComponent("https://cdn.voe.sx/rm/master.m3u8")));
   assert.ok(requestedUrls.includes("https://pelismart.mov/api/episodio/serie/rick-and-morty/2/3"));
+});
+
+test("GetUrl rejects upstream 502 manifest CDN by default and throws PelismartError when no healthy mirror exists", async () => {
+  const challenge = "chal";
+  const salt = "salt";
+  const vidhideCipher = encryptPayload("https://morencius.com/embed/siat12hpq3en", challenge, salt);
+
+  const mockFetch = (async (input: RequestInfo | URL) => {
+    const url = input.toString();
+    if (url.includes("/vidurl/tt26748360-1x01/")) {
+      return new Response(
+        `const LINK_CHALLENGE='${challenge}';const LINK_SALT='${salt}';const dataLink=[{video_language:"SUB",sortedEmbeds:[{servername:"vidhide",link:"${vidhideCipher}"}]}];`,
+        { status: 200 },
+      );
+    }
+    if (url.includes("morencius.com")) {
+      return new Response(
+        'var links = { hls2: "https://dd2stliwt0bc.dramiyos-cdn.com/hls2/master.m3u8" };',
+        { status: 200 },
+      );
+    }
+    if (url.includes("dramiyos-cdn.com")) {
+      return new Response("<html><title>500</title></html>", { status: 502 });
+    }
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  const op = new GetUrl({ fetchFn: mockFetch });
+  await assert.rejects(
+    () => op.operation("https://pelismart.mov/vidurl/tt26748360-1x01/"),
+    (err: unknown) =>
+      err instanceof PelismartError &&
+      err.message.toLowerCase().includes("could not extract any playable hls stream"),
+  );
 });

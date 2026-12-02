@@ -19,11 +19,17 @@ export interface ParsedVidurlPayload {
   groups: Embed69LanguageGroup[];
 }
 
+export type StreamHealthChecker = (
+  m3u8Url: string,
+  referer: string,
+) => Promise<boolean>;
+
 export interface ResolveVidurlOptions {
   defaultReferer: string;
   preferredLanguage?: string;
   extractors?: readonly HosterExtractor[];
   fetchFn?: typeof fetch;
+  validateStream?: StreamHealthChecker;
   logPrefix?: string;
   sourceLabel?: string;
 }

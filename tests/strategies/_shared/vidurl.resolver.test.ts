@@ -7,6 +7,7 @@ import {
   formatM3u8ProxyUrl,
   parseVidurlPayload,
   resolveVidurlStreams,
+  verifyHlsManifestHealth,
 } from "../../../strategies/_shared/embed69/vidurl.resolver.ts";
 import type { HosterExtractor } from "../../../strategies/_shared/extractors/types.ts";
 
@@ -122,4 +123,89 @@ test("parseVidurlPayload and resolveVidurlStreams throw classifyStreamError-comp
       err.code === "NO_STREAMS" &&
       err.message.toLowerCase().includes("could not extract any playable hls stream"),
   );
+});
+
+test("verifyHlsManifestHealth accepts valid #EXTM3U manifests and rejects 502, HTML, aviso.mp4, and network errors", async () => {
+  const okFetch = (async () =>
+    new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", {
+      status: 200,
+    })) as typeof fetch;
+  assert.equal(
+    await verifyHlsManifestHealth("https://cdn.example/master.m3u8", "https://morencius.com/", okFetch),
+    true,
+  );
+
+  const bad502Fetch = (async () => new Response("<html>500</html>", { status: 502 })) as typeof fetch;
+  assert.equal(
+    await verifyHlsManifestHealth("https://dramiyos-cdn.com/master.m3u8", "https://morencius.com/", bad502Fetch),
+    false,
+  );
+
+  const avisoFetch = (async () =>
+    new Response("#EXTM3U\nhttps://cdn.example/aviso.mp4", { status: 200 })) as typeof fetch;
+  assert.equal(
+    await verifyHlsManifestHealth("https://cdn.example/master.m3u8", "https://morencius.com/", avisoFetch),
+    false,
+  );
+
+  const htmlFetch = (async () =>
+    new Response("<html><body>error</body></html>", { status: 200 })) as typeof fetch;
+  assert.equal(
+    await verifyHlsManifestHealth("https://cdn.example/master.m3u8", "https://morencius.com/", htmlFetch),
+    false,
+  );
+
+  const errFetch = (async () => {
+    throw new Error("ECONNRESET");
+  }) as typeof fetch;
+  assert.equal(
+    await verifyHlsManifestHealth("https://cdn.example/master.m3u8", "https://morencius.com/", errFetch),
+    false,
+  );
+});
+
+test("resolveVidurlStreams skips streams failing validateStream and falls back to next healthy language group", async () => {
+  const challenge = "c1";
+  const salt = "s1";
+  const latDead = encryptPayload("https://morencius.com/embed/dead502", challenge, salt);
+  const subAlive = encryptPayload("https://hanerix.com/e/alive200", challenge, salt);
+
+  const html = `<script>
+    const LINK_CHALLENGE = '${challenge}';
+    const LINK_SALT = '${salt}';
+    const dataLink = [
+      { video_language: "LAT", sortedEmbeds: [{ servername: "vidhide", link: "${latDead}" }] },
+      { video_language: "SUB", sortedEmbeds: [{ servername: "streamwish", link: "${subAlive}" }] }
+    ];
+  </script>`;
+
+  const extractors: HosterExtractor[] = [
+    {
+      name: "vidhide",
+      priority: 3,
+      canHandle: (s) => s.toLowerCase().includes("vidhide"),
+      async extract() {
+        return "https://dd2stliwt0bc.dramiyos-cdn.com/hls2/master.m3u8";
+      },
+    },
+    {
+      name: "streamwish",
+      priority: 1,
+      canHandle: (s) => s.toLowerCase().includes("streamwish"),
+      async extract() {
+        return "https://hanerix.com/stream/healthy/master.m3u8";
+      },
+    },
+  ];
+
+  const result = await resolveVidurlStreams(html, {
+    defaultReferer: "https://pelismart.mov/",
+    preferredLanguage: "LAT",
+    extractors,
+    validateStream: async (m3u8Url) => !m3u8Url.includes("dramiyos-cdn.com"),
+    logPrefix: "[Pelismart]",
+  });
+
+  assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/healthy/master.m3u8")));
+  assert.equal(result.headers?.Referer, "https://hanerix.com/");
 });

@@ -4,12 +4,23 @@ import {
   decryptAesLink,
   resolveVidurlStreams,
 } from "@/strategies/_shared/embed69/vidurl.resolver";
+import type { StreamHealthChecker } from "@/strategies/_shared/embed69/types";
 import { MEGADEDE_BASE_URL, MegadedeError, megadedeFetch } from "./client";
 import type { MegadedeEpisodeApiResponse } from "./types";
 
 export { decryptAesLink };
 
+export interface MegadedeGetUrlDeps {
+  validateStream?: StreamHealthChecker;
+}
+
 export class GetUrl implements StrategyGetUrl {
+  private readonly validateStream?: StreamHealthChecker;
+
+  constructor(deps: MegadedeGetUrlDeps = {}) {
+    this.validateStream = deps.validateStream;
+  }
+
   async operation(path: string, options?: GetUrlOptions): Promise<Url> {
     const vidurlPath = await this.resolveVidurlPath(path, options);
     const pageReferer = path.startsWith("http")
@@ -28,6 +39,7 @@ export class GetUrl implements StrategyGetUrl {
       return await resolveVidurlStreams(html, {
         defaultReferer: `${MEGADEDE_BASE_URL}/`,
         preferredLanguage,
+        validateStream: this.validateStream,
         logPrefix: "[Megadede]",
         sourceLabel: vidurlPath,
       });
