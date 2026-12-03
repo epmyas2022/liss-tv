@@ -54,16 +54,35 @@ export function LiveMpegTsPlayer({
     const video = videoRef.current;
     if (!video) return;
 
+    const destroyPlayer = () => {
+      if (!player) return;
+      try {
+        player.pause();
+        player.unload();
+        player.detachMediaElement();
+        player.destroy();
+      } catch {
+        // Ignore teardown errors during rapid channel zapping
+      }
+      player = null;
+    };
+
     const handleWaiting = () => callbacksRef.current.onBufferingChange(true);
     const handlePlaying = () => {
       callbacksRef.current.onBufferingChange(false);
       callbacksRef.current.onPlayingChange(true);
     };
     const handlePause = () => callbacksRef.current.onPlayingChange(false);
+    const handleVideoError = () => {
+      if (disposed) return;
+      destroyPlayer();
+      callbacksRef.current.onError();
+    };
 
     video.addEventListener("waiting", handleWaiting);
     video.addEventListener("playing", handlePlaying);
     video.addEventListener("pause", handlePause);
+    video.addEventListener("error", handleVideoError);
 
     const start = async () => {
       try {
@@ -100,6 +119,7 @@ export function LiveMpegTsPlayer({
 
         player.on(mpegts.Events.ERROR, () => {
           if (!disposed) {
+            destroyPlayer();
             callbacksRef.current.onError();
           }
         });
@@ -135,18 +155,8 @@ export function LiveMpegTsPlayer({
       video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("pause", handlePause);
-
-      if (player) {
-        try {
-          player.pause();
-          player.unload();
-          player.detachMediaElement();
-          player.destroy();
-        } catch {
-          // Ignore teardown errors during rapid channel zapping
-        }
-        player = null;
-      }
+      video.removeEventListener("error", handleVideoError);
+      destroyPlayer();
     };
   }, [src]);
 

@@ -3,7 +3,11 @@ import { Agent } from "undici";
 import { verifyLiveSession } from "@/lib/live-tv/auth";
 import { liveCatalogService } from "@/lib/live-tv/catalog.service";
 import { rewriteLiveManifest } from "@/lib/live-tv/manifest-rewriter";
-import { isMpegTsBytes } from "@/lib/live-tv/mpegts";
+import {
+  createMpegTsAudioRemuxStream,
+  isFfmpegAvailable,
+  isMpegTsBytes,
+} from "@/lib/live-tv/mpegts";
 import { openLiveToken } from "@/lib/live-tv/token";
 import type { LiveChannel, LiveStreamHeaders } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
@@ -277,7 +281,16 @@ async function proxyChannelOrManifest(
 
           // Clear connect timeout now; continuous stream stays open until client disconnects
           clearConnectTimeout();
-          const stream = wrapPullStream(reader, initialChunks, cleanupAll);
+          // Remux broadcast MPEG-TS audio (e.g. MP2/AC-3) -> browser-native AAC while copying H.264 untouched
+          const useAudioRemux = fetchFn === fetch && isFfmpegAvailable();
+          const stream = useAudioRemux
+            ? createMpegTsAudioRemuxStream(
+                reader,
+                initialChunks,
+                req.signal,
+                cleanupAll,
+              )
+            : wrapPullStream(reader, initialChunks, cleanupAll);
           return new NextResponse(stream, {
             status: 200,
             headers: {
