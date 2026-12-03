@@ -34,6 +34,9 @@ export interface LiveChannel {
   headers: LiveStreamHeaders;
 }
 
+export type LiveStreamFormat = "hls" | "mpegts";
+export type LiveStreamHint = LiveStreamFormat | "auto";
+
 export interface PublicLiveChannel {
   id: string;
   number: number;
@@ -41,6 +44,7 @@ export interface PublicLiveChannel {
   group: string;
   logo: string | null;
   playbackUrl: string;
+  streamHint: LiveStreamHint;
 }
 
 export interface LiveCatalogResult {
@@ -62,6 +66,7 @@ export interface ChannelProbeResult {
   entry: RawM3uEntry;
   alive: boolean;
   status: ChannelProbeStatus;
+  format?: LiveStreamFormat;
   httpStatus?: number;
   durationMs: number;
   reason?: string;

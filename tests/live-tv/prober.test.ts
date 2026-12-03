@@ -82,6 +82,46 @@ describe("probeChannel & probeChannels", () => {
       ["http_error", "not_hls", "dead_segment", "timeout"],
     );
   });
+
+  it("accepts live raw MPEG-TS streams (0x47 sync byte) by default and rejects them when hlsOnly is true", async () => {
+    const tsPacket = new Uint8Array(188 * 2);
+    tsPacket[0] = 0x47;
+    tsPacket[188] = 0x47;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/play/a0pm")) {
+        return new Response(tsPacket, {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        });
+      }
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    };
+
+    const tsResult = await probeChannel(makeEntry("http://181.78.79.131:8000/play/a0pm"), {
+      fetchFn: fakeFetch,
+    });
+    assert.equal(tsResult.alive, true);
+    assert.equal(tsResult.status, "alive");
+    assert.equal(tsResult.format, "mpegts");
+
+    const hlsOnlyResult = await probeChannel(makeEntry("http://181.78.79.131:8000/play/a0pm"), {
+      fetchFn: fakeFetch,
+      hlsOnly: true,
+    });
+    assert.equal(hlsOnlyResult.alive, false);
+    assert.equal(hlsOnlyResult.status, "not_hls");
+
+    const garbageResult = await probeChannel(makeEntry("http://host/png"), {
+      fetchFn: fakeFetch,
+    });
+    assert.equal(garbageResult.alive, false);
+    assert.equal(garbageResult.status, "not_hls");
+  });
 });
 
 describe("cleanM3uPlaylist & parseCliArgs", () => {

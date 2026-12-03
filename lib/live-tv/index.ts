@@ -9,5 +9,6 @@ export * from "@/lib/live-tv/sources/local-m3u.source";
 export * from "@/lib/live-tv/sources/registry";
 export * from "@/lib/live-tv/catalog.service";
 export * from "@/lib/live-tv/prober";
+export * from "@/lib/live-tv/mpegts";
 export * from "@/lib/live-tv/token";
 export * from "@/lib/live-tv/manifest-rewriter";

@@ -43,6 +43,7 @@ describe("LiveCatalogService", () => {
       publicResult.channels[0].playbackUrl,
       `/api/live/stream?channelId=${publicResult.channels[0].id}`,
     );
+    assert.equal(publicResult.channels[0].streamHint, "hls");
     assert.equal("streamUrl" in publicResult.channels[0], false);
     assert.equal("headers" in publicResult.channels[0], false);
 

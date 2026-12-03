@@ -9,7 +9,8 @@ import {
 } from "@vidstack/react";
 import { Loader2, RefreshCw, SkipForward, Volume2, VolumeX } from "lucide-react";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
-import type { PublicLiveChannel } from "@/lib/live-tv/types";
+import { LiveMpegTsPlayer } from "@/components/live-tv/LiveMpegTsPlayer";
+import type { LiveStreamFormat, PublicLiveChannel } from "@/lib/live-tv/types";
 
 interface LiveVideoPlayerProps {
   channel: PublicLiveChannel;
@@ -30,6 +31,9 @@ export function LiveVideoPlayer({
 }: LiveVideoPlayerProps) {
   const playerRef = useRef<MediaPlayerInstance | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [resolvedFormat, setResolvedFormat] = useState<LiveStreamFormat | null>(
+    channel.streamHint === "auto" ? null : channel.streamHint,
+  );
   const [isBuffering, setIsBuffering] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
@@ -44,6 +48,59 @@ export function LiveVideoPlayer({
 
   const playerKey = `${channel.id}-${retryNonce}`;
   const showAutoplayUnmutePill = autoplayMuted && muted && !hasError;
+
+  // Probe unknown/extensionless channels once to route cleanly to HLS vs MPEG-TS
+  useEffect(() => {
+    if (channel.streamHint !== "auto") {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const detectFormat = async () => {
+      try {
+        const probeUrl = `${channel.playbackUrl}${
+          channel.playbackUrl.includes("?") ? "&" : "?"
+        }probe=1`;
+        const res = await fetch(probeUrl, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            setIsBuffering(false);
+            setHasError(true);
+            onErrorStateChange(true);
+            onPlayingStateChange(false);
+          }
+          return;
+        }
+
+        const data = (await res.json()) as { format?: LiveStreamFormat };
+        if (!controller.signal.aborted) {
+          setResolvedFormat(data.format === "mpegts" ? "mpegts" : "hls");
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setIsBuffering(false);
+          setHasError(true);
+          onErrorStateChange(true);
+          onPlayingStateChange(false);
+        }
+      }
+    };
+
+    void detectFormat();
+
+    return () => controller.abort();
+  }, [
+    channel.playbackUrl,
+    channel.streamHint,
+    onErrorStateChange,
+    onPlayingStateChange,
+    retryNonce,
+  ]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -80,8 +137,11 @@ export function LiveVideoPlayer({
     setHasError(false);
     setIsBuffering(true);
     onErrorStateChange(false);
+    if (channel.streamHint === "auto") {
+      setResolvedFormat(null);
+    }
     setRetryNonce((prev) => prev + 1);
-  }, [onErrorStateChange]);
+  }, [channel.streamHint, onErrorStateChange]);
 
   const handleUnmute = useCallback(() => {
     const player = playerRef.current;
@@ -92,56 +152,82 @@ export function LiveVideoPlayer({
     setAutoplayMuted(false);
   }, [onMutedChange]);
 
+  const handleMpegTsAutoplayMuted = useCallback(() => {
+    onMutedChange(true);
+    setAutoplayMuted(true);
+  }, [onMutedChange]);
+
   return (
     <div className="relative w-full h-full bg-[#050507] overflow-hidden">
-      <MediaPlayer
-        key={playerKey}
-        ref={playerRef}
-        src={{
-          src: channel.playbackUrl,
-          type: "application/x-mpegurl",
-        }}
-        title={channel.name}
-        viewType="video"
-        streamType="live"
-        load="eager"
-        playsInline
-        autoPlay
-        muted={muted}
-        logLevel="warn"
-        className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-contain"
-        onProviderChange={(provider) => {
-          if (provider?.type === "hls") {
-            const hls = provider as HLSProvider;
-            hls.config = {
-              enableWorker: true,
-              lowLatencyMode: false,
-              liveSyncDurationCount: 3,
-              liveMaxLatencyDurationCount: 8,
-              maxBufferLength: 20,
-              maxMaxBufferLength: 35,
-              backBufferLength: 10,
-              manifestLoadingMaxRetry: 3,
-              manifestLoadingTimeOut: 10000,
-              levelLoadingMaxRetry: 3,
-              fragLoadingMaxRetry: 3,
-              fragLoadingTimeOut: 12000,
-            };
-          }
-        }}
-        onWaiting={() => setIsBuffering(true)}
-        onPlaying={() => {
-          setIsBuffering(false);
-          setHasError(false);
-          onErrorStateChange(false);
-          onPlayingStateChange(true);
-        }}
-        onPause={() => onPlayingStateChange(false)}
-        onCanPlay={handleCanPlay}
-        onError={handleError}
-      >
-        <MediaProvider />
-      </MediaPlayer>
+      {resolvedFormat === "hls" && (
+        <MediaPlayer
+          key={playerKey}
+          ref={playerRef}
+          src={{
+            src: channel.playbackUrl,
+            type: "application/x-mpegurl",
+          }}
+          title={channel.name}
+          viewType="video"
+          streamType="live"
+          load="eager"
+          playsInline
+          autoPlay
+          muted={muted}
+          logLevel="warn"
+          className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-contain"
+          onProviderChange={(provider) => {
+            if (provider?.type === "hls") {
+              const hls = provider as HLSProvider;
+              hls.config = {
+                enableWorker: true,
+                lowLatencyMode: false,
+                liveSyncDurationCount: 3,
+                liveMaxLatencyDurationCount: 8,
+                maxBufferLength: 20,
+                maxMaxBufferLength: 35,
+                backBufferLength: 10,
+                manifestLoadingMaxRetry: 3,
+                manifestLoadingTimeOut: 10000,
+                levelLoadingMaxRetry: 3,
+                fragLoadingMaxRetry: 3,
+                fragLoadingTimeOut: 12000,
+              };
+            }
+          }}
+          onWaiting={() => setIsBuffering(true)}
+          onPlaying={() => {
+            setIsBuffering(false);
+            setHasError(false);
+            onErrorStateChange(false);
+            onPlayingStateChange(true);
+          }}
+          onPause={() => onPlayingStateChange(false)}
+          onCanPlay={handleCanPlay}
+          onError={handleError}
+        >
+          <MediaProvider />
+        </MediaPlayer>
+      )}
+
+      {resolvedFormat === "mpegts" && (
+        <LiveMpegTsPlayer
+          key={playerKey}
+          src={channel.playbackUrl}
+          title={channel.name}
+          muted={muted}
+          onBufferingChange={setIsBuffering}
+          onPlayingChange={(playing) => {
+            if (playing) {
+              setHasError(false);
+              onErrorStateChange(false);
+            }
+            onPlayingStateChange(playing);
+          }}
+          onAutoplayMuted={handleMpegTsAutoplayMuted}
+          onError={handleError}
+        />
+      )}
 
       {/* Subtle Apple TV top & bottom vignette for control legibility */}
       <div

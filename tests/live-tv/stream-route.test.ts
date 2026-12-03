@@ -124,38 +124,83 @@ describe("/api/live/stream GET handler", () => {
     assert.ok(body.includes("/api/live/stream?t="));
   });
 
-  it("fails fast with 502 on binary raw MPEG-TS streams instead of buffering forever", async () => {
-    const infiniteStream = new ReadableStream<Uint8Array>({
-      pull(ctrl) {
-        ctrl.enqueue(new Uint8Array([0x47, 0x07, 0xe1, 0x14]));
-      },
-    });
-    const fakeFetch: typeof fetch = async () =>
-      new Response(infiniteStream, {
+  it("streams raw live MPEG-TS (0x47) as video/mp2t preserving initial bytes, supports ?probe=1, and rejects non-TS binary garbage", async () => {
+    const firstChunk = new Uint8Array(188);
+    firstChunk[0] = 0x47;
+    firstChunk[1] = 0x07;
+    const secondChunk = new Uint8Array([0x47, 0x08, 0x09]);
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("garbage")) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        });
+      }
+      let sent = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (sent === 0) {
+            sent += 1;
+            ctrl.enqueue(firstChunk);
+          } else if (sent === 1) {
+            sent += 1;
+            ctrl.enqueue(secondChunk);
+          } else {
+            ctrl.close();
+          }
+        },
+      });
+      return new Response(stream, {
         status: 200,
         headers: { "content-type": "application/octet-stream" },
       });
+    };
 
     const handler = createLiveStreamGetHandler({
       verifySession: async () => true,
-      getChannelById: async () => ({
-        id: "ch-ts",
+      getChannelById: async (id) => ({
+        id,
         number: 1,
-        name: "13 C",
+        name: id === "garbage" ? "Bad" : "13 C",
         group: "General",
         logo: null,
         playlistId: "p1",
         playlistName: "P1",
-        streamUrl: "http://181.78.79.131:8000/play/a0pm",
+        streamUrl:
+          id === "garbage"
+            ? "http://host/garbage"
+            : "http://181.78.79.131:8000/play/a0pm",
         headers: {},
       }),
       fetchFn: fakeFetch,
       tokenSecret: "s",
     });
 
-    const res = await handler(
+    const probeRes = await handler(
+      new NextRequest("http://localhost/api/live/stream?channelId=ch-ts&probe=1"),
+    );
+    assert.equal(probeRes.status, 200);
+    assert.deepEqual(await probeRes.json(), { format: "mpegts" });
+
+    const streamRes = await handler(
       new NextRequest("http://localhost/api/live/stream?channelId=ch-ts"),
     );
-    assert.equal(res.status, 502);
+    assert.equal(streamRes.status, 200);
+    assert.equal(streamRes.headers.get("content-type"), "video/mp2t");
+    assert.equal(streamRes.headers.get("x-live-stream-format"), "mpegts");
+    assert.ok(streamRes.headers.get("cache-control")?.includes("no-store"));
+    assert.equal(streamRes.headers.get("content-length"), null);
+    const bytes = new Uint8Array(await streamRes.arrayBuffer());
+    assert.equal(bytes.length, 191);
+    assert.equal(bytes[0], 0x47);
+    assert.equal(bytes[1], 0x07);
+    assert.equal(bytes[188], 0x47);
+
+    const badRes = await handler(
+      new NextRequest("http://localhost/api/live/stream?channelId=garbage"),
+    );
+    assert.equal(badRes.status, 502);
   });
 });

@@ -1,6 +1,9 @@
+import { Agent } from "undici";
+import { isMpegTsBytes } from "@/lib/live-tv/mpegts";
 import type {
   ChannelProbeResult,
   ChannelProbeStatus,
+  LiveStreamFormat,
   LiveStreamHeaders,
   RawM3uEntry,
 } from "@/lib/live-tv/types";
@@ -10,11 +13,21 @@ import { resolveUrl } from "@/utils/m3u8";
 const DEFAULT_TIMEOUT_MS = 6_000;
 const DEFAULT_CONCURRENCY = 12;
 const MAX_MANIFEST_BYTES = 512 * 1024;
+const MPEG_TS_PEEK_BYTES = 564;
+
+const probeAgent = new Agent({
+  keepAliveTimeout: 10_000,
+  connections: 64,
+  connect: {
+    rejectUnauthorized: false,
+  },
+});
 
 export interface ProbeOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   verifySegment?: boolean;
+  hlsOnly?: boolean;
 }
 
 export interface BatchProbeOptions extends ProbeOptions {
@@ -29,7 +42,7 @@ export interface BatchProbeOptions extends ProbeOptions {
 function buildRequestHeaders(headers: LiveStreamHeaders): Record<string, string> {
   const result: Record<string, string> = {
     "user-agent": headers.userAgent || BROWSER_UA,
-    accept: "application/vnd.apple.mpegurl, application/x-mpegurl, */*",
+    accept: "application/vnd.apple.mpegurl, application/x-mpegurl, video/mp2t, */*",
   };
   if (headers.referer) {
     result.referer = headers.referer;
@@ -59,41 +72,6 @@ function isBinaryContentType(contentType: string): boolean {
   );
 }
 
-async function readManifestTextCapped(res: Response): Promise<string> {
-  const contentType = res.headers.get("content-type") ?? "";
-  if (isBinaryContentType(contentType)) {
-    await res.body?.cancel().catch(() => undefined);
-    return "";
-  }
-
-  if (!res.body) {
-    return res.text();
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let collected = "";
-  let totalBytes = 0;
-
-  try {
-    while (totalBytes < MAX_MANIFEST_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        totalBytes += value.byteLength;
-        collected += decoder.decode(value, { stream: true });
-        if (totalBytes >= 1024 && !collected.includes("#EXTM3U") && !collected.includes("#EXT-X-")) {
-          break;
-        }
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-
-  return collected + decoder.decode();
-}
-
 function isValidHlsManifest(body: string): boolean {
   if (!body || body.includes("aviso.mp4")) {
     return false;
@@ -103,6 +81,10 @@ function isValidHlsManifest(body: string): boolean {
 
 function isMasterPlaylist(body: string): boolean {
   return body.includes("#EXT-X-STREAM-INF");
+}
+
+function isMediaPlaylist(body: string): boolean {
+  return body.includes("#EXTINF") || body.includes("#EXT-X-TARGETDURATION");
 }
 
 function extractFirstUri(body: string, baseUrl: string): string | null {
@@ -119,8 +101,90 @@ function extractFirstUri(body: string, baseUrl: string): string | null {
   return null;
 }
 
-function isMediaPlaylist(body: string): boolean {
-  return body.includes("#EXTINF") || body.includes("#EXT-X-TARGETDURATION");
+function probeFetch(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const options =
+    fetchFn === fetch
+      ? ({ ...init, dispatcher: probeAgent } as RequestInit & { dispatcher?: Agent })
+      : init;
+  return fetchFn(url, options);
+}
+
+async function inspectInitialResponse(
+  res: Response,
+): Promise<
+  | { kind: "hls"; body: string }
+  | { kind: "mpegts" }
+  | { kind: "unknown" }
+> {
+  const contentType = res.headers.get("content-type") ?? "";
+  const binaryHint = isBinaryContentType(contentType);
+
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (isMpegTsBytes(buf)) return { kind: "mpegts" };
+    const text = new TextDecoder().decode(buf);
+    return isValidHlsManifest(text) ? { kind: "hls", body: text } : { kind: "unknown" };
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    // Read initial bytes to classify HLS vs MPEG-TS without buffering infinite streams
+    while (totalBytes < (binaryHint ? MPEG_TS_PEEK_BYTES : MAX_MANIFEST_BYTES)) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      chunks.push(value);
+      totalBytes += value.byteLength;
+
+      if (chunks.length === 1 || binaryHint) {
+        const merged = concatChunks(chunks, totalBytes);
+        if (isMpegTsBytes(merged)) {
+          return { kind: "mpegts" };
+        }
+        if (binaryHint && totalBytes >= MPEG_TS_PEEK_BYTES) {
+          return { kind: "unknown" };
+        }
+      }
+
+      if (!binaryHint && totalBytes >= 1024) {
+        const sampleText = new TextDecoder().decode(concatChunks(chunks, totalBytes));
+        if (!isValidHlsManifest(sampleText)) {
+          return { kind: "unknown" };
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  const allBytes = concatChunks(chunks, totalBytes);
+  if (isMpegTsBytes(allBytes)) {
+    return { kind: "mpegts" };
+  }
+  const text = new TextDecoder().decode(allBytes);
+  if (isValidHlsManifest(text)) {
+    return { kind: "hls", body: text };
+  }
+  return { kind: "unknown" };
+}
+
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 async function verifySegmentReachable(
@@ -130,7 +194,7 @@ async function verifySegmentReachable(
   fetchFn: typeof fetch,
 ): Promise<{ ok: boolean; httpStatus?: number; reason?: string }> {
   try {
-    const segRes = await fetchFn(segmentUrl, {
+    const segRes = await probeFetch(fetchFn, segmentUrl, {
       headers: { ...headers, range: "bytes=0-1023" },
       signal: AbortSignal.timeout(timeoutMs),
       redirect: "follow",
@@ -158,13 +222,14 @@ export async function probeChannel(
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const verifySegment = options.verifySegment ?? true;
+  const hlsOnly = options.hlsOnly ?? false;
   const startedAt = Date.now();
   const headers = buildRequestHeaders(entry.headers);
 
   const makeResult = (
     alive: boolean,
     status: ChannelProbeStatus,
-    extra: { httpStatus?: number; reason?: string } = {},
+    extra: { httpStatus?: number; reason?: string; format?: LiveStreamFormat } = {},
   ): ChannelProbeResult => ({
     entry,
     alive,
@@ -174,7 +239,7 @@ export async function probeChannel(
   });
 
   try {
-    const response = await fetchFn(entry.url, {
+    const response = await probeFetch(fetchFn, entry.url, {
       headers,
       signal: AbortSignal.timeout(timeoutMs),
       redirect: "follow",
@@ -189,26 +254,40 @@ export async function probeChannel(
     }
 
     const effectiveUrl = response.url || entry.url;
-    const body = await readManifestTextCapped(response);
-    if (!isValidHlsManifest(body)) {
-      return makeResult(false, "not_hls", {
+    const inspected = await inspectInitialResponse(response);
+
+    if (inspected.kind === "mpegts") {
+      if (hlsOnly) {
+        return makeResult(false, "not_hls", {
+          httpStatus: response.status,
+          reason: "Raw MPEG-TS stream excluded by --hls-only",
+        });
+      }
+      return makeResult(true, "alive", {
         httpStatus: response.status,
-        reason: "Response is not a valid HLS manifest",
+        format: "mpegts",
       });
     }
 
-    let mediaBody = body;
+    if (inspected.kind !== "hls") {
+      return makeResult(false, "not_hls", {
+        httpStatus: response.status,
+        reason: "Response is neither a valid HLS manifest nor a live MPEG-TS stream",
+      });
+    }
+
+    let mediaBody = inspected.body;
     let mediaUrl = effectiveUrl;
 
-    if (isMasterPlaylist(body)) {
-      const variantUrl = extractFirstUri(body, effectiveUrl);
+    if (isMasterPlaylist(mediaBody)) {
+      const variantUrl = extractFirstUri(mediaBody, effectiveUrl);
       if (!variantUrl) {
         return makeResult(false, "empty_playlist", {
           reason: "Master playlist has no variant streams",
         });
       }
 
-      const variantRes = await fetchFn(variantUrl, {
+      const variantRes = await probeFetch(fetchFn, variantUrl, {
         headers,
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "follow",
@@ -223,14 +302,15 @@ export async function probeChannel(
       }
 
       mediaUrl = variantRes.url || variantUrl;
-      mediaBody = await readManifestTextCapped(variantRes);
-      if (!isValidHlsManifest(mediaBody) || !isMediaPlaylist(mediaBody)) {
+      const variantInspected = await inspectInitialResponse(variantRes);
+      if (variantInspected.kind !== "hls" || !isMediaPlaylist(variantInspected.body)) {
         return makeResult(false, "dead_variant", {
           httpStatus: variantRes.status,
           reason: "Variant is not a valid HLS media playlist",
         });
       }
-    } else if (!isMediaPlaylist(body)) {
+      mediaBody = variantInspected.body;
+    } else if (!isMediaPlaylist(mediaBody)) {
       return makeResult(false, "empty_playlist", {
         reason: "HLS manifest contains no media segments or variants",
       });
@@ -258,7 +338,7 @@ export async function probeChannel(
       }
     }
 
-    return makeResult(true, "alive", { httpStatus: response.status });
+    return makeResult(true, "alive", { httpStatus: response.status, format: "hls" });
   } catch (error: unknown) {
     const classified = classifyError(error);
     return makeResult(false, classified.status, { reason: classified.reason });

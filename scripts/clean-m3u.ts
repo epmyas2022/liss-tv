@@ -13,6 +13,7 @@ export interface CleanCliOptions {
   concurrency: number;
   timeoutMs: number;
   verifySegment: boolean;
+  hlsOnly?: boolean;
   expandNested: boolean;
   preserveOrder: boolean;
   reportPath?: string;
@@ -23,6 +24,7 @@ export interface CleanSummary {
   output: string;
   total: number;
   alive: number;
+  aliveByFormat: { hls: number; mpegts: number };
   dead: number;
   durationMs: number;
   byStatus: Record<ChannelProbeStatus, number>;
@@ -50,6 +52,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
   let concurrency = 12;
   let timeoutMs = 6_000;
   let verifySegment = true;
+  let hlsOnly = false;
   let expandNested = false;
   let preserveOrder = false;
   let reportPath: string | undefined;
@@ -70,6 +73,8 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
       verifySegment = true;
     } else if (arg === "--no-verify-segment") {
       verifySegment = false;
+    } else if (arg === "--hls-only") {
+      hlsOnly = true;
     } else if (arg === "--expand-nested") {
       expandNested = true;
     } else if (arg === "--preserve-order") {
@@ -83,7 +88,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
 
   if (!input) {
     throw new Error(
-      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--no-verify-segment] [--expand-nested] [--preserve-order] [--report <json>]",
+      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--no-verify-segment] [--hls-only] [--expand-nested] [--preserve-order] [--report <json>]",
     );
   }
 
@@ -93,6 +98,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
     concurrency,
     timeoutMs,
     verifySegment,
+    hlsOnly,
     expandNested,
     preserveOrder,
     reportPath,
@@ -160,6 +166,7 @@ export async function cleanM3uPlaylist(
     concurrency: options.concurrency,
     timeoutMs: options.timeoutMs,
     verifySegment: options.verifySegment,
+    hlsOnly: options.hlsOnly ?? false,
     onProgress: (completed, total, result) => {
       if (result.alive) aliveSoFar += 1;
       onProgress?.(completed, total, aliveSoFar);
@@ -177,11 +184,14 @@ export async function cleanM3uPlaylist(
     dead_segment: 0,
   };
 
+  const aliveByFormat = { hls: 0, mpegts: 0 };
   const aliveEntries: RawM3uEntry[] = [];
   for (const res of probeResults) {
     byStatus[res.status] += 1;
     if (res.alive) {
       aliveEntries.push(res.entry);
+      if (res.format === "mpegts") aliveByFormat.mpegts += 1;
+      else aliveByFormat.hls += 1;
     }
   }
 
@@ -203,6 +213,7 @@ export async function cleanM3uPlaylist(
     output: outputPath,
     total: probeResults.length,
     alive: aliveEntries.length,
+    aliveByFormat,
     dead: probeResults.length - aliveEntries.length,
     durationMs: Date.now() - startedAt,
     byStatus,
@@ -236,7 +247,9 @@ async function runCli(): Promise<void> {
 
   console.log("\nSummary:");
   console.log(`  Total channels: ${summary.total}`);
-  console.log(`  Alive (kept):   ${summary.alive}`);
+  console.log(
+    `  Alive (kept):   ${summary.alive} (hls=${summary.aliveByFormat.hls}, mpegts=${summary.aliveByFormat.mpegts})`,
+  );
   console.log(`  Dead (removed): ${summary.dead}`);
   console.log(`  Breakdown:      ${JSON.stringify(summary.byStatus)}`);
   console.log(`  Duration:       ${(summary.durationMs / 1000).toFixed(1)}s`);

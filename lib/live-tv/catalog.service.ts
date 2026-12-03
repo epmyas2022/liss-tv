@@ -8,6 +8,7 @@ import {
 import type {
   LiveCatalogResult,
   LiveChannel,
+  LiveStreamHint,
   PlaylistConfigEntry,
   PublicLiveChannel,
 } from "@/lib/live-tv/types";
@@ -23,6 +24,17 @@ function buildChannelId(streamUrl: string): string {
   return createHash("sha256").update(streamUrl).digest("hex").slice(0, 16);
 }
 
+function inferStreamHint(streamUrl: string): LiveStreamHint {
+  try {
+    const pathname = new URL(streamUrl).pathname.toLowerCase();
+    if (pathname.endsWith(".m3u8")) return "hls";
+    if (pathname.endsWith(".ts")) return "mpegts";
+  } catch {
+    if (streamUrl.toLowerCase().includes(".m3u8")) return "hls";
+  }
+  return "auto";
+}
+
 function toPublicChannel(channel: LiveChannel): PublicLiveChannel {
   return {
     id: channel.id,
@@ -31,6 +43,7 @@ function toPublicChannel(channel: LiveChannel): PublicLiveChannel {
     group: channel.group,
     logo: channel.logo,
     playbackUrl: `${LIVE_STREAM_BASE_PATH}?channelId=${encodeURIComponent(channel.id)}`,
+    streamHint: inferStreamHint(channel.streamUrl),
   };
 }
 

@@ -3,6 +3,7 @@ import { Agent } from "undici";
 import { verifyLiveSession } from "@/lib/live-tv/auth";
 import { liveCatalogService } from "@/lib/live-tv/catalog.service";
 import { rewriteLiveManifest } from "@/lib/live-tv/manifest-rewriter";
+import { isMpegTsBytes } from "@/lib/live-tv/mpegts";
 import { openLiveToken } from "@/lib/live-tv/token";
 import type { LiveChannel, LiveStreamHeaders } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
@@ -11,6 +12,7 @@ const MANIFEST_TIMEOUT_MS = 10_000;
 const SEGMENT_TIMEOUT_MS = 12_000;
 const SEGMENT_RETRY_DELAY_MS = 300;
 const MAX_MANIFEST_BYTES = 512 * 1024;
+const MPEG_TS_PEEK_BYTES = 564;
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
 
 const liveAgent = new Agent({
@@ -52,41 +54,98 @@ function isHlsManifestText(body: string): boolean {
   return Boolean(body) && (body.includes("#EXTM3U") || body.includes("#EXT-X-"));
 }
 
+function isMpegUrlContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const lower = contentType.toLowerCase();
+  return lower.includes("mpegurl") || lower.includes("m3u");
+}
+
+function isBinaryStreamContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const lower = contentType.toLowerCase();
+  return (
+    lower.includes("video/") ||
+    lower.includes("audio/") ||
+    lower.includes("application/octet-stream")
+  );
+}
+
+function concatBytes(chunks: Uint8Array[], totalBytes: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 function createAbortLinkedController(
   reqSignal: AbortSignal | undefined,
   timeoutMs: number,
-): { controller: AbortController; cleanup: () => void } {
+): {
+  controller: AbortController;
+  clearConnectTimeout: () => void;
+  cleanupAll: () => void;
+} {
   const controller = new AbortController();
-  const timer = setTimeout(() => {
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
     controller.abort(new Error("Upstream live request timeout"));
   }, timeoutMs);
 
   const onReqAbort = () => controller.abort();
   reqSignal?.addEventListener("abort", onReqAbort);
 
+  const clearConnectTimeout = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
   return {
     controller,
-    cleanup: () => {
-      clearTimeout(timer);
+    clearConnectTimeout,
+    cleanupAll: () => {
+      clearConnectTimeout();
       reqSignal?.removeEventListener("abort", onReqAbort);
     },
   };
 }
 
-function wrapPullStream(body: ReadableStream<Uint8Array> | null): ReadableStream<Uint8Array> | null {
-  if (!body) return null;
-  const reader = body.getReader();
+function wrapPullStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  initialChunks: Uint8Array[] = [],
+  onEnd?: () => void,
+): ReadableStream<Uint8Array> {
+  const queued = [...initialChunks];
+  let ended = false;
+  const finish = () => {
+    if (!ended) {
+      ended = true;
+      onEnd?.();
+    }
+  };
 
   return new ReadableStream<Uint8Array>({
     async pull(ctrl) {
+      if (queued.length > 0) {
+        const next = queued.shift();
+        if (next) ctrl.enqueue(next);
+        return;
+      }
+
       try {
         const { done, value } = await reader.read();
         if (done) {
+          finish();
           ctrl.close();
         } else if (value) {
           ctrl.enqueue(value);
         }
       } catch {
+        finish();
         try {
           ctrl.close();
         } catch {
@@ -95,6 +154,7 @@ function wrapPullStream(body: ReadableStream<Uint8Array> | null): ReadableStream
       }
     },
     cancel(reason) {
+      finish();
       reader.cancel(reason).catch(() => undefined);
     },
   });
@@ -112,61 +172,16 @@ async function fetchLiveUpstream(
   return fetchFn(url, withDispatcher);
 }
 
-function isBinaryStreamContentType(contentType: string | null): boolean {
-  if (!contentType) return false;
-  const lower = contentType.toLowerCase();
-  return (
-    lower.includes("video/") ||
-    lower.includes("audio/") ||
-    lower.includes("application/octet-stream")
-  );
-}
-
-async function readManifestCapped(res: Response): Promise<string | null> {
-  if (isBinaryStreamContentType(res.headers.get("content-type"))) {
-    await res.body?.cancel().catch(() => undefined);
-    return null;
-  }
-
-  if (!res.body) {
-    return res.text();
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let collected = "";
-  let totalBytes = 0;
-
-  try {
-    while (totalBytes < MAX_MANIFEST_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        totalBytes += value.byteLength;
-        collected += decoder.decode(value, { stream: true });
-        if (totalBytes >= 1024 && !isHlsManifestText(collected)) {
-          return null;
-        }
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-
-  return collected + decoder.decode();
-}
-
-async function proxyManifest(
+async function proxyChannelOrManifest(
   req: NextRequest,
   targetUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
-  tokenSecret?: string,
+  tokenSecret: string | undefined,
+  options: { allowMpegTs: boolean; probeOnly: boolean },
 ): Promise<NextResponse> {
-  const { controller, cleanup } = createAbortLinkedController(
-    req.signal,
-    MANIFEST_TIMEOUT_MS,
-  );
+  const { controller, clearConnectTimeout, cleanupAll } =
+    createAbortLinkedController(req.signal, MANIFEST_TIMEOUT_MS);
 
   try {
     const upstreamRes = await fetchLiveUpstream(fetchFn, targetUrl, {
@@ -178,17 +193,148 @@ async function proxyManifest(
 
     if (!upstreamRes.ok) {
       await upstreamRes.body?.cancel().catch(() => undefined);
+      cleanupAll();
       return NextResponse.json(
-        { error: "Upstream live manifest error", status: upstreamRes.status },
+        { error: "Upstream live stream error", status: upstreamRes.status },
         { status: 502 },
       );
     }
 
-    const body = await readManifestCapped(upstreamRes);
-    if (!body || !isHlsManifestText(body)) {
+    const contentType = upstreamRes.headers.get("content-type");
+    const binaryHint = isBinaryStreamContentType(contentType);
+
+    if (!upstreamRes.body) {
+      const buf = new Uint8Array(await upstreamRes.arrayBuffer());
+      cleanupAll();
+      if (options.allowMpegTs && isMpegTsBytes(buf)) {
+        if (options.probeOnly) {
+          return NextResponse.json(
+            { format: "mpegts" },
+            { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
+          );
+        }
+        return new NextResponse(buf, {
+          status: 200,
+          headers: {
+            "Content-Type": "video/mp2t",
+            "X-Live-Stream-Format": "mpegts",
+            "Cache-Control": NO_STORE_CACHE_CONTROL,
+          },
+        });
+      }
+
+      const text = new TextDecoder().decode(buf);
+      if (!isHlsManifestText(text)) {
+        return NextResponse.json(
+          { error: "Upstream did not return a valid HLS or MPEG-TS stream" },
+          { status: 502 },
+        );
+      }
+      if (options.probeOnly) {
+        return NextResponse.json(
+          { format: "hls" },
+          { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
+        );
+      }
+      const rewritten = rewriteLiveManifest(text, upstreamRes.url || targetUrl, {
+        headers: streamHeaders,
+        secret: tokenSecret,
+      });
+      return new NextResponse(rewritten, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.apple.mpegurl",
+          "X-Live-Stream-Format": "hls",
+          "Cache-Control": NO_STORE_CACHE_CONTROL,
+        },
+      });
+    }
+
+    const reader = upstreamRes.body.getReader();
+    const initialChunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    // Peek initial bytes to classify HLS manifest vs live raw MPEG-TS stream
+    while (totalBytes < (binaryHint ? MPEG_TS_PEEK_BYTES : MAX_MANIFEST_BYTES)) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      initialChunks.push(value);
+      totalBytes += value.byteLength;
+
+      if (initialChunks.length === 1 || binaryHint) {
+        const merged = concatBytes(initialChunks, totalBytes);
+        if (options.allowMpegTs && isMpegTsBytes(merged)) {
+          if (options.probeOnly) {
+            await reader.cancel().catch(() => undefined);
+            cleanupAll();
+            return NextResponse.json(
+              { format: "mpegts" },
+              { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
+            );
+          }
+
+          // Clear connect timeout now; continuous stream stays open until client disconnects
+          clearConnectTimeout();
+          const stream = wrapPullStream(reader, initialChunks, cleanupAll);
+          return new NextResponse(stream, {
+            status: 200,
+            headers: {
+              "Content-Type": "video/mp2t",
+              "X-Live-Stream-Format": "mpegts",
+              "Cache-Control": NO_STORE_CACHE_CONTROL,
+            },
+          });
+        }
+
+        if (binaryHint && totalBytes >= MPEG_TS_PEEK_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          cleanupAll();
+          return NextResponse.json(
+            { error: "Upstream binary stream is not valid MPEG-TS" },
+            { status: 502 },
+          );
+        }
+      }
+
+      if (!binaryHint && totalBytes >= 1024) {
+        const sample = new TextDecoder().decode(concatBytes(initialChunks, totalBytes));
+        if (!isHlsManifestText(sample)) {
+          await reader.cancel().catch(() => undefined);
+          cleanupAll();
+          return NextResponse.json(
+            { error: "Upstream did not return a valid HLS or MPEG-TS stream" },
+            { status: 502 },
+          );
+        }
+        if (options.probeOnly) {
+          await reader.cancel().catch(() => undefined);
+          cleanupAll();
+          return NextResponse.json(
+            { format: "hls" },
+            { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
+          );
+        }
+      }
+    }
+
+    await reader.cancel().catch(() => undefined);
+    cleanupAll();
+
+    const fullBytes = concatBytes(initialChunks, totalBytes);
+    const body = new TextDecoder().decode(fullBytes);
+    if (!isHlsManifestText(body)) {
       return NextResponse.json(
-        { error: "Upstream did not return a valid HLS manifest" },
+        { error: "Upstream did not return a valid HLS or MPEG-TS stream" },
         { status: 502 },
+      );
+    }
+
+    if (options.probeOnly) {
+      return NextResponse.json(
+        { format: "hls" },
+        { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
       );
     }
 
@@ -202,28 +348,22 @@ async function proxyManifest(
       status: 200,
       headers: {
         "Content-Type": "application/vnd.apple.mpegurl",
+        "X-Live-Stream-Format": "hls",
         "Cache-Control": NO_STORE_CACHE_CONTROL,
       },
     });
   } catch (error: unknown) {
+    cleanupAll();
     if (req.signal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
     const message = error instanceof Error ? error.message : String(error);
-    console.warn("[live-tv] Failed to fetch live manifest:", message);
+    console.warn("[live-tv] Failed to fetch live stream:", message);
     return NextResponse.json(
-      { error: "Failed to fetch live manifest" },
+      { error: "Failed to fetch live stream" },
       { status: 504 },
     );
-  } finally {
-    cleanup();
   }
-}
-
-function isMpegUrlContentType(contentType: string | null): boolean {
-  if (!contentType) return false;
-  const lower = contentType.toLowerCase();
-  return lower.includes("mpegurl") || lower.includes("m3u");
 }
 
 async function proxySegment(
@@ -246,7 +386,7 @@ async function proxySegment(
       await new Promise((resolve) => setTimeout(resolve, SEGMENT_RETRY_DELAY_MS));
     }
 
-    const { controller, cleanup } = createAbortLinkedController(
+    const { controller, cleanupAll } = createAbortLinkedController(
       req.signal,
       SEGMENT_TIMEOUT_MS,
     );
@@ -278,7 +418,7 @@ async function proxySegment(
       }
       lastError = error;
     } finally {
-      cleanup();
+      cleanupAll();
     }
   }
 
@@ -314,6 +454,7 @@ async function proxySegment(
       status: 200,
       headers: {
         "Content-Type": "application/vnd.apple.mpegurl",
+        "X-Live-Stream-Format": "hls",
         "Cache-Control": NO_STORE_CACHE_CONTROL,
       },
     });
@@ -329,7 +470,10 @@ async function proxySegment(
   if (acceptRanges) headers.set("Accept-Ranges", acceptRanges);
 
   const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
-  return new NextResponse(wrapPullStream(upstreamRes.body), {
+  const stream = upstreamRes.body
+    ? wrapPullStream(upstreamRes.body.getReader())
+    : null;
+  return new NextResponse(stream, {
     status,
     headers,
   });
@@ -348,6 +492,7 @@ export function createLiveStreamGetHandler(
     const tokenParam = req.nextUrl.searchParams.get("t");
     const kindParam = req.nextUrl.searchParams.get("kind");
     const channelId = req.nextUrl.searchParams.get("channelId");
+    const probeOnly = req.nextUrl.searchParams.get("probe") === "1";
 
     if (tokenParam) {
       const payload = openLiveToken(tokenParam, { secret: tokenSecret });
@@ -359,7 +504,14 @@ export function createLiveStreamGetHandler(
       }
 
       if (kindParam === "manifest") {
-        return proxyManifest(req, payload.url, payload.headers, fetchFn, tokenSecret);
+        return proxyChannelOrManifest(
+          req,
+          payload.url,
+          payload.headers,
+          fetchFn,
+          tokenSecret,
+          { allowMpegTs: false, probeOnly: false },
+        );
       }
       return proxySegment(req, payload.url, payload.headers, fetchFn, tokenSecret);
     }
@@ -381,6 +533,13 @@ export function createLiveStreamGetHandler(
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
     }
 
-    return proxyManifest(req, channel.streamUrl, channel.headers, fetchFn, tokenSecret);
+    return proxyChannelOrManifest(
+      req,
+      channel.streamUrl,
+      channel.headers,
+      fetchFn,
+      tokenSecret,
+      { allowMpegTs: true, probeOnly },
+    );
   };
 }
