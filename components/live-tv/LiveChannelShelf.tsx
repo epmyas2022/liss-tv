@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -67,6 +67,29 @@ export function LiveChannelShelf({
 }: LiveChannelShelfProps) {
   const shelfRef = useRef<HTMLDivElement | null>(null);
   const activeCardRef = useRef<HTMLDivElement | null>(null);
+  const catRailRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollCatLeft, setCanScrollCatLeft] = useState(false);
+  const [canScrollCatRight, setCanScrollCatRight] = useState(false);
+
+  const updateCatScrollState = useCallback(() => {
+    const el = catRailRef.current;
+    if (!el) return;
+    setCanScrollCatLeft(el.scrollLeft > 4);
+    setCanScrollCatRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    updateCatScrollState();
+    window.addEventListener("resize", updateCatScrollState);
+    return () => window.removeEventListener("resize", updateCatScrollState);
+  }, [categories.length, favoritesCount, updateCatScrollState, visible]);
+
+  const scrollCategories = useCallback((direction: -1 | 1) => {
+    const el = catRailRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 260, behavior: "smooth" });
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
@@ -240,33 +263,77 @@ export function LiveChannelShelf({
           </div>
         </div>
 
-        {/* Category Segmented Bar */}
-        <div className="flex items-center justify-between gap-4">
-          <div
-            role="tablist"
-            aria-label="Categorías de canales"
-            className="flex items-center gap-1 p-1 rounded-full bg-[#1c1c20]/60 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.2)] overflow-x-auto no-scrollbar max-w-full"
-          >
-            <CategoryPill
-              label="Todos"
-              active={selectedCategory === CATEGORY_ALL}
-              onClick={() => onSelectCategory(CATEGORY_ALL)}
-            />
-            {favoritesCount > 0 && (
-              <CategoryPill
-                label={`Favoritos (${favoritesCount})`}
-                active={selectedCategory === CATEGORY_FAVORITES}
-                onClick={() => onSelectCategory(CATEGORY_FAVORITES)}
-              />
+        {/* Category Segmented Bar (edge-faded scroll rail with subtle scroll chevrons) */}
+        <div className="flex items-center justify-between gap-4 min-w-0">
+          <div className="relative flex items-center flex-1 min-w-0">
+            {canScrollCatLeft && (
+              <button
+                type="button"
+                onClick={() => scrollCategories(-1)}
+                aria-label="Desplazar categorías a la izquierda"
+                className="hidden sm:inline-flex items-center justify-center absolute left-0 z-10 w-8 h-8 rounded-full bg-[#15161c]/90 backdrop-blur-xl border border-white/15 text-white/85 hover:text-white hover:bg-white/20 shadow-lg transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
             )}
-            {categories.map((cat) => (
+
+            <div
+              ref={catRailRef}
+              role="tablist"
+              aria-label="Categorías de canales"
+              onScroll={updateCatScrollState}
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar w-full py-1 px-1 scroll-smooth"
+              style={{
+                maskImage:
+                  canScrollCatLeft && canScrollCatRight
+                    ? "linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent)"
+                    : canScrollCatLeft
+                      ? "linear-gradient(to right, transparent, black 40px, black 100%)"
+                      : canScrollCatRight
+                        ? "linear-gradient(to right, black 0%, black calc(100% - 40px), transparent)"
+                        : undefined,
+                WebkitMaskImage:
+                  canScrollCatLeft && canScrollCatRight
+                    ? "linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent)"
+                    : canScrollCatLeft
+                      ? "linear-gradient(to right, transparent, black 40px, black 100%)"
+                      : canScrollCatRight
+                        ? "linear-gradient(to right, black 0%, black calc(100% - 40px), transparent)"
+                        : undefined,
+              }}
+            >
               <CategoryPill
-                key={cat}
-                label={cat}
-                active={selectedCategory === cat}
-                onClick={() => onSelectCategory(cat)}
+                label="Todos"
+                active={selectedCategory === CATEGORY_ALL}
+                onClick={() => onSelectCategory(CATEGORY_ALL)}
               />
-            ))}
+              {favoritesCount > 0 && (
+                <CategoryPill
+                  label={`Favoritos (${favoritesCount})`}
+                  active={selectedCategory === CATEGORY_FAVORITES}
+                  onClick={() => onSelectCategory(CATEGORY_FAVORITES)}
+                />
+              )}
+              {categories.map((cat) => (
+                <CategoryPill
+                  key={cat}
+                  label={cat}
+                  active={selectedCategory === cat}
+                  onClick={() => onSelectCategory(cat)}
+                />
+              ))}
+            </div>
+
+            {canScrollCatRight && (
+              <button
+                type="button"
+                onClick={() => scrollCategories(1)}
+                aria-label="Desplazar categorías a la derecha"
+                className="hidden sm:inline-flex items-center justify-center absolute right-0 z-10 w-8 h-8 rounded-full bg-[#15161c]/90 backdrop-blur-xl border border-white/15 text-white/85 hover:text-white hover:bg-white/20 shadow-lg transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <span className="hidden xl:inline text-[11px] text-white/45 shrink-0">
@@ -334,10 +401,10 @@ function CategoryPill({
         role="tab"
         aria-selected={active}
         onClick={onClick}
-        className={`px-3.5 py-1 rounded-full text-xs whitespace-nowrap transition-all duration-150 cursor-pointer select-none ${
+        className={`px-4 py-1.5 rounded-full text-xs whitespace-nowrap transition-all duration-150 cursor-pointer select-none border ${
           active
-            ? "bg-white/20 text-white font-semibold shadow-[inset_0_0.5px_0_rgba(255,255,255,0.25)]"
-            : "text-white/65 font-medium hover:text-white hover:bg-white/10"
+            ? "bg-white/95 text-[#0a0a0c] border-white font-semibold shadow-[0_4px_14px_rgba(0,0,0,0.35)]"
+            : "bg-[#1c1c20]/65 backdrop-blur-xl border-white/12 text-white/75 font-medium hover:text-white hover:bg-white/15"
         }`}
       >
         {label}

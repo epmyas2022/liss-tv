@@ -123,4 +123,39 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(body.includes("secret.edge.iptv"), false);
     assert.ok(body.includes("/api/live/stream?t="));
   });
+
+  it("fails fast with 502 on binary raw MPEG-TS streams instead of buffering forever", async () => {
+    const infiniteStream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        ctrl.enqueue(new Uint8Array([0x47, 0x07, 0xe1, 0x14]));
+      },
+    });
+    const fakeFetch: typeof fetch = async () =>
+      new Response(infiniteStream, {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => ({
+        id: "ch-ts",
+        number: 1,
+        name: "13 C",
+        group: "General",
+        logo: null,
+        playlistId: "p1",
+        playlistName: "P1",
+        streamUrl: "http://181.78.79.131:8000/play/a0pm",
+        headers: {},
+      }),
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+    });
+
+    const res = await handler(
+      new NextRequest("http://localhost/api/live/stream?channelId=ch-ts"),
+    );
+    assert.equal(res.status, 502);
+  });
 });

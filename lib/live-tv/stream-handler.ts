@@ -10,6 +10,7 @@ import { BROWSER_UA } from "@/utils/browser";
 const MANIFEST_TIMEOUT_MS = 10_000;
 const SEGMENT_TIMEOUT_MS = 12_000;
 const SEGMENT_RETRY_DELAY_MS = 300;
+const MAX_MANIFEST_BYTES = 512 * 1024;
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
 
 const liveAgent = new Agent({
@@ -111,6 +112,50 @@ async function fetchLiveUpstream(
   return fetchFn(url, withDispatcher);
 }
 
+function isBinaryStreamContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const lower = contentType.toLowerCase();
+  return (
+    lower.includes("video/") ||
+    lower.includes("audio/") ||
+    lower.includes("application/octet-stream")
+  );
+}
+
+async function readManifestCapped(res: Response): Promise<string | null> {
+  if (isBinaryStreamContentType(res.headers.get("content-type"))) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+
+  if (!res.body) {
+    return res.text();
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let collected = "";
+  let totalBytes = 0;
+
+  try {
+    while (totalBytes < MAX_MANIFEST_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        collected += decoder.decode(value, { stream: true });
+        if (totalBytes >= 1024 && !isHlsManifestText(collected)) {
+          return null;
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  return collected + decoder.decode();
+}
+
 async function proxyManifest(
   req: NextRequest,
   targetUrl: string,
@@ -139,8 +184,8 @@ async function proxyManifest(
       );
     }
 
-    const body = await upstreamRes.text();
-    if (!isHlsManifestText(body)) {
+    const body = await readManifestCapped(upstreamRes);
+    if (!body || !isHlsManifestText(body)) {
       return NextResponse.json(
         { error: "Upstream did not return a valid HLS manifest" },
         { status: 502 },

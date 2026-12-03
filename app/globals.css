@@ -63,6 +63,15 @@ html {
   background-color: rgba(255, 255, 255, 0.35);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Shimmer animation para skeleton loaders premium */
 @keyframes shimmer {
   100% {
