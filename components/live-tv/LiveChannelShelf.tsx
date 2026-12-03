@@ -1,0 +1,327 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import FocusElementProvider from "@/components/providers/FocusElementProvider";
+import { LiveChannelCard } from "@/components/live-tv/LiveChannelCard";
+import type { PublicLiveChannel } from "@/lib/live-tv/types";
+
+export const CATEGORY_ALL = "__ALL__";
+export const CATEGORY_FAVORITES = "__FAVORITES__";
+
+interface LiveChannelShelfProps {
+  visible: boolean;
+  activeChannel: PublicLiveChannel;
+  filteredChannels: PublicLiveChannel[];
+  categories: string[];
+  selectedCategory: string;
+  favoritesCount: number;
+  isActiveFavorite: boolean;
+  muted: boolean;
+  isFullscreen: boolean;
+  isFavorite: (id: string) => boolean;
+  onSelectCategory: (category: string) => void;
+  onSelectChannel: (channel: PublicLiveChannel) => void;
+  onToggleFavorite: (channelId: string) => void;
+  onPrevChannel: () => void;
+  onNextChannel: () => void;
+  onToggleMute: () => void;
+  onToggleFullscreen: () => void;
+  onOpenGuide: () => void;
+}
+
+const FROSTED_BTN =
+  "inline-flex items-center justify-center gap-1.5 h-9 rounded-full bg-[#1c1c20]/60 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(0,0,0,0.45)] text-white/90 hover:bg-white/18 transition-colors cursor-pointer text-xs font-medium";
+
+export function LiveChannelShelf({
+  visible,
+  activeChannel,
+  filteredChannels,
+  categories,
+  selectedCategory,
+  favoritesCount,
+  isActiveFavorite,
+  muted,
+  isFullscreen,
+  isFavorite,
+  onSelectCategory,
+  onSelectChannel,
+  onToggleFavorite,
+  onPrevChannel,
+  onNextChannel,
+  onToggleMute,
+  onToggleFullscreen,
+  onOpenGuide,
+}: LiveChannelShelfProps) {
+  const shelfRef = useRef<HTMLDivElement | null>(null);
+  const activeCardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    activeCardRef.current?.scrollIntoView({
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+  }, [activeChannel.id, selectedCategory, visible]);
+
+  const formattedNum = String(activeChannel.number).padStart(2, "0");
+
+  return (
+    <section
+      aria-label="Controles y canales en vivo"
+      className={`fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 pb-5 sm:pb-7 pt-12 bg-gradient-to-t from-black/95 via-black/75 to-transparent transition-all duration-300 ease-out ${
+        visible
+          ? "opacity-100 translate-y-0 pointer-events-auto"
+          : "opacity-0 translate-y-6 pointer-events-none"
+      }`}
+    >
+      <div className="max-w-[1800px] mx-auto flex flex-col gap-4">
+        {/* Active Channel Info + Apple TV Frosted Action Cluster */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wider text-white/90">
+              <span className="w-2 h-2 rounded-full bg-[#ff2d38] shadow-[0_0_10px_rgba(255,45,56,0.9)] animate-pulse" />
+              <span>EN VIVO</span>
+              <span className="text-white/35">·</span>
+              <span className="text-white/75 font-medium tabular-nums">
+                Canal {formattedNum}
+              </span>
+              <span className="text-white/35">·</span>
+              <span className="text-white/75 font-medium">{activeChannel.group}</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold tracking-tight text-white leading-tight truncate mt-1">
+              {activeChannel.name}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onPrevChannel}
+            >
+              <button
+                type="button"
+                onClick={onPrevChannel}
+                className={`${FROSTED_BTN} px-3.5`}
+                aria-label="Canal anterior"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span className="hidden sm:inline">Anterior</span>
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onNextChannel}
+            >
+              <button
+                type="button"
+                onClick={onNextChannel}
+                className={`${FROSTED_BTN} px-3.5`}
+                aria-label="Siguiente canal"
+              >
+                <span className="hidden sm:inline">Siguiente</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={() => onToggleFavorite(activeChannel.id)}
+            >
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(activeChannel.id)}
+                className={`${FROSTED_BTN} w-9`}
+                aria-label={
+                  isActiveFavorite ? "Quitar de favoritos" : "Agregar a favoritos"
+                }
+              >
+                <Heart
+                  className={`w-4 h-4 ${isActiveFavorite ? "text-[#ff2d38]" : ""}`}
+                  fill={isActiveFavorite ? "currentColor" : "none"}
+                />
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onToggleMute}
+            >
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className={`${FROSTED_BTN} w-9`}
+                aria-label={muted ? "Activar sonido" : "Silenciar"}
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onOpenGuide}
+            >
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className={`${FROSTED_BTN} px-4`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Guía completa</span>
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onToggleFullscreen}
+            >
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                className={`${FROSTED_BTN} w-9`}
+                aria-label={
+                  isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"
+                }
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            </FocusElementProvider>
+          </div>
+        </div>
+
+        {/* Category Segmented Bar */}
+        <div className="flex items-center justify-between gap-4">
+          <div
+            role="tablist"
+            aria-label="Categorías de canales"
+            className="flex items-center gap-1 p-1 rounded-full bg-[#1c1c20]/60 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.2)] overflow-x-auto no-scrollbar max-w-full"
+          >
+            <CategoryPill
+              label="Todos"
+              active={selectedCategory === CATEGORY_ALL}
+              onClick={() => onSelectCategory(CATEGORY_ALL)}
+            />
+            {favoritesCount > 0 && (
+              <CategoryPill
+                label={`Favoritos (${favoritesCount})`}
+                active={selectedCategory === CATEGORY_FAVORITES}
+                onClick={() => onSelectCategory(CATEGORY_FAVORITES)}
+              />
+            )}
+            {categories.map((cat) => (
+              <CategoryPill
+                key={cat}
+                label={cat}
+                active={selectedCategory === cat}
+                onClick={() => onSelectCategory(cat)}
+              />
+            ))}
+          </div>
+
+          <span className="hidden xl:inline text-[11px] text-white/45 shrink-0">
+            PgUp / PgDn para zapear · / para buscar · G para guía
+          </span>
+        </div>
+
+        {/* tvOS 16:9 Focusable Horizontal Shelf */}
+        <div
+          ref={shelfRef}
+          className="flex items-start gap-4 overflow-x-auto no-scrollbar py-2 -my-2 px-1 -mx-1"
+        >
+          {filteredChannels.length === 0 ? (
+            <div className="py-6 text-sm text-white/55">
+              No hay canales en esta categoría.
+            </div>
+          ) : (
+            filteredChannels.map((channel) => {
+              const isCurrent = channel.id === activeChannel.id;
+              return (
+                <div
+                  key={channel.id}
+                  ref={isCurrent ? activeCardRef : undefined}
+                  className="shrink-0"
+                >
+                  <LiveChannelCard
+                    channel={channel}
+                    isActive={isCurrent}
+                    isFavorite={isFavorite(channel.id)}
+                    onSelect={onSelectChannel}
+                    onToggleFavorite={onToggleFavorite}
+                    compact
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CategoryPill({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <FocusElementProvider
+      strokeSize={0}
+      className="rounded-full shrink-0"
+      styleFocus={{
+        outline: "2px solid rgba(255,255,255,0.92)",
+        outlineOffset: "1px",
+      }}
+      onEnterPress={onClick}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        onClick={onClick}
+        className={`px-3.5 py-1 rounded-full text-xs whitespace-nowrap transition-all duration-150 cursor-pointer select-none ${
+          active
+            ? "bg-white/20 text-white font-semibold shadow-[inset_0_0.5px_0_rgba(255,255,255,0.25)]"
+            : "text-white/65 font-medium hover:text-white hover:bg-white/10"
+        }`}
+      >
+        {label}
+      </button>
+    </FocusElementProvider>
+  );
+}
