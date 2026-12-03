@@ -182,7 +182,7 @@ async function proxyChannelOrManifest(
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
   tokenSecret: string | undefined,
-  options: { allowMpegTs: boolean; probeOnly: boolean },
+  options: { allowMpegTs: boolean; probeOnly: boolean; rawMode?: boolean },
 ): Promise<NextResponse> {
   const { controller, clearConnectTimeout, cleanupAll } =
     createAbortLinkedController(req.signal, MANIFEST_TIMEOUT_MS);
@@ -281,8 +281,9 @@ async function proxyChannelOrManifest(
 
           // Clear connect timeout now; continuous stream stays open until client disconnects
           clearConnectTimeout();
-          // Remux broadcast MPEG-TS audio (e.g. MP2/AC-3) -> browser-native AAC while copying H.264 untouched
-          const useAudioRemux = fetchFn === fetch && isFfmpegAvailable();
+          // Remux broadcast MPEG-TS audio/interlaced H.264 for browsers unless native rawMode=true
+          const useAudioRemux =
+            !options.rawMode && fetchFn === fetch && isFfmpegAvailable();
           const stream = useAudioRemux
             ? createMpegTsAudioRemuxStream(
                 reader,
@@ -506,6 +507,7 @@ export function createLiveStreamGetHandler(
     const kindParam = req.nextUrl.searchParams.get("kind");
     const channelId = req.nextUrl.searchParams.get("channelId");
     const probeOnly = req.nextUrl.searchParams.get("probe") === "1";
+    const rawMode = req.nextUrl.searchParams.get("raw") === "1";
 
     if (tokenParam) {
       const payload = openLiveToken(tokenParam, { secret: tokenSecret });
@@ -516,6 +518,17 @@ export function createLiveStreamGetHandler(
         );
       }
 
+      if (kindParam === "entry") {
+        return proxyChannelOrManifest(
+          req,
+          payload.url,
+          payload.headers,
+          fetchFn,
+          tokenSecret,
+          { allowMpegTs: true, probeOnly, rawMode },
+        );
+      }
+
       if (kindParam === "manifest") {
         return proxyChannelOrManifest(
           req,
@@ -523,7 +536,7 @@ export function createLiveStreamGetHandler(
           payload.headers,
           fetchFn,
           tokenSecret,
-          { allowMpegTs: false, probeOnly: false },
+          { allowMpegTs: false, probeOnly: false, rawMode: false },
         );
       }
       return proxySegment(req, payload.url, payload.headers, fetchFn, tokenSecret);
@@ -552,7 +565,7 @@ export function createLiveStreamGetHandler(
       channel.headers,
       fetchFn,
       tokenSecret,
-      { allowMpegTs: true, probeOnly },
+      { allowMpegTs: true, probeOnly, rawMode },
     );
   };
 }
