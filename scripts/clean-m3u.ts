@@ -257,8 +257,12 @@ async function runCli(): Promise<void> {
 }
 
 const isMainModule =
-  Boolean(process.argv[1]) &&
-  pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+  typeof require !== "undefined" && typeof module !== "undefined"
+    ? require.main === module
+    : Boolean(process.argv[1]) &&
+      typeof import.meta !== "undefined" &&
+      Boolean(import.meta.url) &&
+      pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
 if (isMainModule) {
   runCli().catch((error: unknown) => {

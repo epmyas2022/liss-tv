@@ -4,13 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build:scripts": "esbuild scripts/sync-urls.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/sync-urls.js",
+    "build:scripts": "esbuild scripts/sync-urls.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/sync-urls.js && esbuild scripts/clean-m3u.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/clean-m3u.js",
     "build": "next build && npm run build:scripts",
     "start": "next start",
     "test": "node --import ./tests/register.mjs --test tests/**/*.test.ts tests/**/**/*.test.ts",
     "lint": "eslint",
     "sync:urls": "node sync-urls.js",
-    "live:clean": "node --import ./tests/register.mjs scripts/clean-m3u.ts"
+    "live:clean": "node scripts/run-clean-m3u.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",

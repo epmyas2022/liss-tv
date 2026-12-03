@@ -36,11 +36,12 @@ ENV NODE_ENV=production
 ARG NEXT_PUBLIC_POCKETBASE_URL
 ENV NEXT_PUBLIC_POCKETBASE_URL=$NEXT_PUBLIC_POCKETBASE_URL
 
-# Instalar el proxy para navegar en red tor
+# Instalar el proxy para navegar en red tor y ffmpeg para normalización MPEG-TS en vivo
 RUN apt-get update && apt-get install -y \
     tor \
     curl \
     ca-certificates \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 RUN echo "Log notice stdout" >> /etc/tor/torrc && \
