@@ -33,8 +33,17 @@ export function LiveVideoPlayer({
   const [isBuffering, setIsBuffering] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
+  const [prevMuted, setPrevMuted] = useState(muted);
+
+  if (muted !== prevMuted) {
+    setPrevMuted(muted);
+    if (!muted && autoplayMuted) {
+      setAutoplayMuted(false);
+    }
+  }
 
   const playerKey = `${channel.id}-${retryNonce}`;
+  const showAutoplayUnmutePill = autoplayMuted && muted && !hasError;
 
   useEffect(() => {
     const player = playerRef.current;
@@ -100,7 +109,7 @@ export function LiveVideoPlayer({
         autoPlay
         muted={muted}
         logLevel="warn"
-        className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-contain sm:[&_video]:object-cover"
+        className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-contain"
         onProviderChange={(provider) => {
           if (provider?.type === "hls") {
             const hls = provider as HLSProvider;
@@ -153,7 +162,7 @@ export function LiveVideoPlayer({
       )}
 
       {/* Autoplay muted pill */}
-      {autoplayMuted && muted && !hasError && (
+      {showAutoplayUnmutePill && (
         <div className="absolute top-20 right-6 z-30">
           <FocusElementProvider
             strokeSize={0}
@@ -174,9 +183,9 @@ export function LiveVideoPlayer({
         </div>
       )}
 
-      {/* Offline / Stream Error overlay */}
+      {/* Offline / Stream Error overlay (positioned above LiveChannelShelf so actions are never obscured) */}
       {hasError && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-black/75 backdrop-blur-md">
+        <div className="absolute inset-0 z-[35] flex items-center justify-center p-6 pt-20 pb-64 sm:pb-72 bg-black/75 backdrop-blur-md">
           <div className="max-w-md w-full rounded-2xl bg-[#1a1b20]/85 backdrop-blur-3xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_28px_70px_rgba(0,0,0,0.75)] p-7 text-center">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.08] border border-white/10 text-[11px] font-medium text-white/75 mb-4">
               <span className="w-2 h-2 rounded-full bg-[#ff2d38]" />

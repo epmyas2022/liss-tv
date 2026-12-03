@@ -48,12 +48,20 @@ export function rewriteLiveManifest(
       if (trimmed.startsWith("#") && trimmed.includes("URI=")) {
         const isKeyOrMap =
           trimmed.startsWith("#EXT-X-KEY") || trimmed.startsWith("#EXT-X-MAP");
+        const isSubManifestTag =
+          trimmed.startsWith("#EXT-X-MEDIA") ||
+          trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF");
+        const forcedKind = isKeyOrMap
+          ? "segment"
+          : isSubManifestTag
+            ? "manifest"
+            : undefined;
         return line.replace(/URI="([^"]+)"/gi, (_match, uri: string) => {
           const proxied = buildOpaqueProxyUri(
             uri,
             manifestUrl,
             options,
-            isKeyOrMap ? "segment" : undefined,
+            forcedKind,
           );
           return `URI="${proxied}"`;
         });

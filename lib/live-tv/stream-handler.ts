@@ -165,8 +165,9 @@ async function proxyManifest(
       return new NextResponse(null, { status: 499 });
     }
     const message = error instanceof Error ? error.message : String(error);
+    console.warn("[live-tv] Failed to fetch live manifest:", message);
     return NextResponse.json(
-      { error: "Failed to fetch live manifest", details: message },
+      { error: "Failed to fetch live manifest" },
       { status: 504 },
     );
   } finally {
@@ -174,11 +175,18 @@ async function proxyManifest(
   }
 }
 
+function isMpegUrlContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const lower = contentType.toLowerCase();
+  return lower.includes("mpegurl") || lower.includes("m3u");
+}
+
 async function proxySegment(
   req: NextRequest,
   targetUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
+  tokenSecret?: string,
 ): Promise<NextResponse> {
   const rangeHeader = req.headers.get("range");
   let upstreamRes: Response | null = null;
@@ -231,8 +239,9 @@ async function proxySegment(
 
   if (!upstreamRes) {
     const details = lastError instanceof Error ? lastError.message : String(lastError);
+    console.warn("[live-tv] Failed to fetch live segment:", details);
     return NextResponse.json(
-      { error: "Failed to fetch live segment", details },
+      { error: "Failed to fetch live segment" },
       { status: 502 },
     );
   }
@@ -242,11 +251,31 @@ async function proxySegment(
     return new NextResponse(null, { status: upstreamRes.status });
   }
 
+  const upstreamContentType = upstreamRes.headers.get("content-type");
+  if (isMpegUrlContentType(upstreamContentType)) {
+    const manifestBody = await upstreamRes.text();
+    if (!isHlsManifestText(manifestBody)) {
+      return NextResponse.json(
+        { error: "Upstream did not return a valid HLS manifest" },
+        { status: 502 },
+      );
+    }
+    const effectiveUrl = upstreamRes.url || targetUrl;
+    const rewritten = rewriteLiveManifest(manifestBody, effectiveUrl, {
+      headers: streamHeaders,
+      secret: tokenSecret,
+    });
+    return new NextResponse(rewritten, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.apple.mpegurl",
+        "Cache-Control": NO_STORE_CACHE_CONTROL,
+      },
+    });
+  }
+
   const headers = new Headers();
-  headers.set(
-    "Content-Type",
-    upstreamRes.headers.get("content-type") || "video/mp2t",
-  );
+  headers.set("Content-Type", upstreamContentType || "video/mp2t");
   headers.set("Cache-Control", NO_STORE_CACHE_CONTROL);
 
   const contentRange = upstreamRes.headers.get("content-range");
@@ -287,7 +316,7 @@ export function createLiveStreamGetHandler(
       if (kindParam === "manifest") {
         return proxyManifest(req, payload.url, payload.headers, fetchFn, tokenSecret);
       }
-      return proxySegment(req, payload.url, payload.headers, fetchFn);
+      return proxySegment(req, payload.url, payload.headers, fetchFn, tokenSecret);
     }
 
     if (!channelId) {

@@ -6,10 +6,12 @@ import { extractPocketBaseToken } from "@/lib/live-tv/auth";
 import { sealLiveToken } from "@/lib/live-tv/token";
 
 describe("extractPocketBaseToken", () => {
-  it("extracts token from Authorization Bearer header or encoded pb_auth cookie", () => {
+  it("extracts token from Authorization Bearer header, raw JSON pb_auth cookie, or encoded pb_auth cookie", () => {
     assert.equal(extractPocketBaseToken(undefined, "Bearer my-jwt"), "my-jwt");
     const cookieVal = encodeURIComponent(JSON.stringify({ token: "cookie-jwt" }));
     assert.equal(extractPocketBaseToken(cookieVal, null), "cookie-jwt");
+    const rawCookieWithPercent = JSON.stringify({ token: "raw-jwt", name: "100% live" });
+    assert.equal(extractPocketBaseToken(rawCookieWithPercent, null), "raw-jwt");
     assert.equal(extractPocketBaseToken("malformed", null), null);
   });
 });
@@ -94,5 +96,31 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(segRes.headers.get("content-length"), null);
     const segBytes = new Uint8Array(await segRes.arrayBuffer());
     assert.deepEqual([...segBytes], [1, 2, 3]);
+  });
+
+  it("rewrites sub-manifests returned with mpegurl Content-Type even when requested with kind=segment", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      new Response("#EXTM3U\n#EXTINF:4,\nhttps://secret.edge.iptv/chunk0.ts\n", {
+        status: 200,
+        headers: { "content-type": "application/vnd.apple.mpegurl" },
+      });
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+    });
+
+    const token = sealLiveToken({ url: "https://secret.edge.iptv/rendition" }, { secret: "s" });
+    const res = await handler(
+      new NextRequest(
+        `http://localhost/api/live/stream?t=${encodeURIComponent(token)}&kind=segment`,
+      ),
+    );
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.equal(body.includes("secret.edge.iptv"), false);
+    assert.ok(body.includes("/api/live/stream?t="));
   });
 });

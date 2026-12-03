@@ -30,6 +30,19 @@ describe("parseLivePlaylistsEnv", () => {
     assert.equal(entries[1].source, "./data/deportes.m3u");
   });
 
+  it("supports accented Spanish labels and safe comma separation without breaking query commas", () => {
+    const raw =
+      "Películas=https://host.example/list.m3u?tags=1,2,Música=./data/musica.m3u,https://other.example/live.m3u";
+    const entries = parseLivePlaylistsEnv(raw);
+    assert.equal(entries.length, 3);
+    assert.equal(entries[0].name, "Películas");
+    assert.equal(entries[0].id, "peliculas");
+    assert.equal(entries[0].source, "https://host.example/list.m3u?tags=1,2");
+    assert.equal(entries[1].name, "Música");
+    assert.equal(entries[1].source, "./data/musica.m3u");
+    assert.equal(entries[2].source, "https://other.example/live.m3u");
+  });
+
   it("parses JSON array format and ensures unique ids", () => {
     const raw = JSON.stringify([
       { id: "main", name: "Principal", source: "https://example.com/a.m3u" },

@@ -1,6 +1,8 @@
 import type { PlaylistConfigEntry } from "@/lib/live-tv/types";
 
-const LABEL_PATTERN = /^[A-Za-z0-9 _-]+$/;
+const LABEL_PATTERN = /^[\p{L}\p{N} _-]+$/u;
+const SAFE_ENTRY_SPLIT_PATTERN =
+  /[;\r\n]+|,(?=\s*(?:https?:\/\/|\.?\/|[\p{L}\p{N} _-]+=))/u;
 const DEFAULT_SINGLE_NAME = "Principal";
 
 function slugifyId(name: string, fallbackIndex: number): string {
@@ -119,7 +121,7 @@ export function parseLivePlaylistsEnv(rawValue?: string): PlaylistConfigEntry[] 
   }
 
   const rawParts = trimmed
-    .split(/[;\r\n]+/)
+    .split(SAFE_ENTRY_SPLIT_PATTERN)
     .map((part) => part.trim())
     .filter(Boolean);
 

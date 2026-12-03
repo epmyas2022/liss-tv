@@ -20,12 +20,12 @@ const ZAP_TOAST_DURATION_MS = 2_400;
 
 interface LiveTvWorkspaceProps {
   initialChannels: PublicLiveChannel[];
-  partialErrors: string[];
+  partialErrorCount: number;
 }
 
 export function LiveTvWorkspace({
   initialChannels,
-  partialErrors,
+  partialErrorCount,
 }: LiveTvWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -191,11 +191,13 @@ export function LiveTvWorkspace({
       // Dedicated TV / page channel rocker always zaps regardless of HUD state
       if (event.key === "PageUp" || event.key === "ChannelUp") {
         event.preventDefault();
+        event.stopPropagation();
         zapByOffset(-1, !effectiveHudVisible);
         return;
       }
       if (event.key === "PageDown" || event.key === "ChannelDown") {
         event.preventDefault();
+        event.stopPropagation();
         zapByOffset(1, !effectiveHudVisible);
         return;
       }
@@ -204,11 +206,13 @@ export function LiveTvWorkspace({
       if (!effectiveHudVisible && !guideOpen) {
         if (event.key === "ArrowUp") {
           event.preventDefault();
+          event.stopPropagation();
           zapByOffset(-1, true);
           return;
         }
         if (event.key === "ArrowDown") {
           event.preventDefault();
+          event.stopPropagation();
           zapByOffset(1, true);
           return;
         }
@@ -217,6 +221,8 @@ export function LiveTvWorkspace({
           event.key === "ArrowLeft" ||
           event.key === "ArrowRight"
         ) {
+          event.preventDefault();
+          event.stopPropagation();
           revealHud();
           return;
         }
@@ -248,8 +254,8 @@ export function LiveTvWorkspace({
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
     closeGuide,
     effectiveHudVisible,
@@ -285,7 +291,7 @@ export function LiveTvWorkspace({
               </code>{" "}
               para habilitar el módulo En Vivo.
             </p>
-            {partialErrors.length > 0 && (
+            {partialErrorCount > 0 && (
               <p className="text-xs text-[#ff6b74] mt-3">
                 No se pudo cargar alguna lista configurada. Revisá los logs del servidor.
               </p>
@@ -314,8 +320,9 @@ export function LiveTvWorkspace({
         }}
         className="fixed inset-0 bg-black text-white overflow-hidden select-none"
       >
-        {/* Full-bleed Live Player Canvas */}
+        {/* Full-bleed Live Player Canvas (keyed on activeChannel.id to reset state on switch) */}
         <LiveVideoPlayer
+          key={activeChannel.id}
           channel={activeChannel}
           muted={muted}
           onMutedChange={setMuted}
@@ -325,9 +332,9 @@ export function LiveTvWorkspace({
         />
 
         {/* Subtle non-blocking partial-error indicator */}
-        {partialErrors.length > 0 && effectiveHudVisible && (
+        {partialErrorCount > 0 && effectiveHudVisible && (
           <div className="fixed top-20 left-4 sm:left-8 z-30 px-3.5 py-1.5 rounded-full bg-[#1c1c20]/70 backdrop-blur-xl border border-white/15 text-[11px] text-white/75">
-            Algunas listas configuradas no respondieron ({partialErrors.length})
+            Algunas listas configuradas no respondieron ({partialErrorCount})
           </div>
         )}
 

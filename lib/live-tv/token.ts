@@ -5,7 +5,12 @@ const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 const DEFAULT_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
-const FALLBACK_SECRET = "liss-tv-live-default-secret-key";
+
+const GLOBAL_KEY_SYMBOL = Symbol.for("liss-tv.live-token-key");
+
+interface GlobalWithLiveKey {
+  [GLOBAL_KEY_SYMBOL]?: Buffer;
+}
 
 export interface LiveTokenPayload {
   url: string;
@@ -24,13 +29,20 @@ export interface OpenTokenOptions {
   nowMs?: number;
 }
 
+function getProcessEphemeralKey(): Buffer {
+  const g = globalThis as GlobalWithLiveKey;
+  if (!g[GLOBAL_KEY_SYMBOL]) {
+    g[GLOBAL_KEY_SYMBOL] = randomBytes(32);
+  }
+  return g[GLOBAL_KEY_SYMBOL];
+}
+
 function deriveKey(secretOverride?: string): Buffer {
-  const rawSecret =
-    secretOverride ||
-    process.env.LIVE_TOKEN_SECRET ||
-    process.env.LIVE_PLAYLISTS ||
-    FALLBACK_SECRET;
-  return createHash("sha256").update(rawSecret).digest();
+  const configured = secretOverride || process.env.LIVE_TOKEN_SECRET;
+  if (configured) {
+    return createHash("sha256").update(configured).digest();
+  }
+  return getProcessEphemeralKey();
 }
 
 export function sealLiveToken(

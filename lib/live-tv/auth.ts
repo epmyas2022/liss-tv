@@ -1,6 +1,5 @@
 import type { NextRequest } from "next/server";
-
-const AUTH_TIMEOUT_MS = 5_000;
+import { extractPbToken, verifyPbToken } from "@/services/v1-auth.service";
 
 export function extractPocketBaseToken(
   cookieValue?: string,
@@ -17,17 +16,28 @@ export function extractPocketBaseToken(
     return null;
   }
 
+  const candidates: string[] = [cookieValue];
   try {
     const decoded = decodeURIComponent(cookieValue);
-    const parsed: unknown = JSON.parse(decoded);
-    if (parsed && typeof parsed === "object") {
-      const token = (parsed as { token?: unknown }).token;
-      if (typeof token === "string" && token.trim()) {
-        return token.trim();
-      }
+    if (decoded !== cookieValue) {
+      candidates.push(decoded);
     }
   } catch {
-    return null;
+    // Raw cookie value may contain literal '%' sequences; try raw JSON next
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object") {
+        const token = (parsed as { token?: unknown }).token;
+        if (typeof token === "string" && token.trim()) {
+          return token.trim();
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
   }
 
   return null;
@@ -35,27 +45,12 @@ export function extractPocketBaseToken(
 
 export async function verifyLiveSession(
   req: NextRequest,
-  fetchFn: typeof fetch = fetch,
+  fetchFn?: typeof fetch,
 ): Promise<boolean> {
-  const cookieValue = req.cookies.get("pb_auth")?.value;
-  const authHeader = req.headers.get("authorization");
-  const token = extractPocketBaseToken(cookieValue, authHeader);
+  const token = extractPbToken(req);
   if (!token) {
     return false;
   }
 
-  const pbUrl =
-    process.env.NEXT_PUBLIC_POCKETBASE_URL || "http://127.0.0.1:8090";
-
-  try {
-    const res = await fetchFn(`${pbUrl}/api/collections/users/auth-refresh`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return verifyPbToken(token, fetchFn ? { fetchFn } : undefined);
 }

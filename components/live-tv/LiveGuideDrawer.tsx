@@ -96,6 +96,11 @@ export function LiveGuideDrawer({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key.startsWith("Arrow")) {
+                      e.stopPropagation();
+                    }
+                  }}
                   placeholder="Buscar canal por nombre, categoría o número..."
                   aria-label="Buscar canal"
                   className="w-full h-10 pl-10 pr-9 rounded-full bg-white/[0.08] border border-white/15 text-sm text-white placeholder:text-white/45 focus:outline-none focus:border-white/50 focus:bg-white/[0.12] transition-colors"

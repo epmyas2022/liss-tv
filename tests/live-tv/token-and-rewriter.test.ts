@@ -21,15 +21,45 @@ describe("sealLiveToken & openLiveToken", () => {
     assert.equal(openLiveToken(token, { secret: "test-secret", nowMs: 12_000 }), null);
     assert.equal(openLiveToken(token, { secret: "wrong-secret", nowMs: 10_500 }), null);
   });
+
+  it("uses an unguessable per-process random fallback secret when LIVE_TOKEN_SECRET is unset (rejecting hardcoded/env-forged tokens)", () => {
+    const prevSecret = process.env.LIVE_TOKEN_SECRET;
+    const prevPlaylists = process.env.LIVE_PLAYLISTS;
+    delete process.env.LIVE_TOKEN_SECRET;
+    process.env.LIVE_PLAYLISTS = "https://gist.example/public.m3u";
+
+    try {
+      const legit = sealLiveToken({ url: "https://live.example/seg.ts" });
+      assert.equal(openLiveToken(legit)?.url, "https://live.example/seg.ts");
+
+      const forgedWithHardcoded = sealLiveToken(
+        { url: "http://127.0.0.1:8090/internal" },
+        { secret: "liss-tv-live-default-secret-key" },
+      );
+      assert.equal(openLiveToken(forgedWithHardcoded), null);
+
+      const forgedWithPlaylists = sealLiveToken(
+        { url: "http://127.0.0.1:8090/internal" },
+        { secret: "https://gist.example/public.m3u" },
+      );
+      assert.equal(openLiveToken(forgedWithPlaylists), null);
+    } finally {
+      if (prevSecret === undefined) delete process.env.LIVE_TOKEN_SECRET;
+      else process.env.LIVE_TOKEN_SECRET = prevSecret;
+      if (prevPlaylists === undefined) delete process.env.LIVE_PLAYLISTS;
+      else process.env.LIVE_PLAYLISTS = prevPlaylists;
+    }
+  });
 });
 
 describe("rewriteLiveManifest", () => {
-  it("rewrites variant playlists, #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, and segments without leaking upstream URLs", () => {
+  it("rewrites variant playlists, #EXT-X-KEY, #EXT-X-MAP, extensionless #EXT-X-MEDIA / #EXT-X-I-FRAME-STREAM-INF, and segments without leaking upstream URLs", () => {
     const manifest = [
       "#EXTM3U",
       '#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"',
       '#EXT-X-MAP:URI="init.mp4"',
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="ES",URI="audio/es.m3u8"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="ES",URI="audio?lang=es"',
+      '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=86000,URI="iframes/1"',
       "#EXT-X-STREAM-INF:BANDWIDTH=1200000",
       "video/720p.m3u8",
       "#EXTINF:4.0,",
@@ -45,10 +75,18 @@ describe("rewriteLiveManifest", () => {
     assert.equal(rewritten.includes("cdn.secret.iptv"), false);
     assert.equal(rewritten.includes("enc.key"), false);
     assert.equal(rewritten.includes("init.mp4"), false);
+    assert.equal(rewritten.includes("audio?lang=es"), false);
+    assert.equal(rewritten.includes("iframes/1"), false);
     assert.equal(rewritten.includes("720p.m3u8"), false);
     assert.equal(rewritten.includes("seg_01.ts"), false);
     assert.ok(rewritten.includes("/api/live/stream?t="));
     assert.ok(rewritten.includes("&kind=manifest"));
     assert.ok(rewritten.includes("&kind=segment"));
+
+    const lines = rewritten.split("\n");
+    const mediaLine = lines.find((l) => l.startsWith("#EXT-X-MEDIA:"));
+    const iframeLine = lines.find((l) => l.startsWith("#EXT-X-I-FRAME-STREAM-INF:"));
+    assert.ok(mediaLine?.includes("&kind=manifest"));
+    assert.ok(iframeLine?.includes("&kind=manifest"));
   });
 });

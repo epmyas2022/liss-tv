@@ -19,7 +19,7 @@ export default async function LiveTvPage() {
   return (
     <LiveTvWorkspace
       initialChannels={channels}
-      partialErrors={partialErrors}
+      partialErrorCount={partialErrors.length}
     />
   );
 }
