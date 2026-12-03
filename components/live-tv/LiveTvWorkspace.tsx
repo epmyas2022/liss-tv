@@ -1,11 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Radio } from "lucide-react";
+import { Navbar } from "@/components/layout/Navbar";
 import FocusContextProvider from "@/components/providers/FocusContextProvider";
 import { LiveVideoPlayer } from "@/components/live-tv/LiveVideoPlayer";
-import { LiveTopBar } from "@/components/live-tv/LiveTopBar";
 import {
   CATEGORY_ALL,
   CATEGORY_FAVORITES,
@@ -270,41 +269,23 @@ export function LiveTvWorkspace({
 
   if (!activeChannel) {
     return (
-      <div className="min-h-dvh bg-[#070709] text-white flex flex-col">
-        <LiveTopBar
-          visible={true}
-          totalChannels={0}
-          onOpenSearch={() => undefined}
-        />
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full rounded-3xl bg-[#16171d]/80 backdrop-blur-2xl border border-white/12 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.2),0_30px_80px_rgba(0,0,0,0.75)] p-8 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-white/[0.08] border border-white/12 flex items-center justify-center mx-auto mb-5">
-              <Radio className="w-6 h-6 text-[#ff2d38]" />
+      <FocusContextProvider condition={true} trackChildren={true}>
+        <div className="min-h-dvh bg-[#090a0c] text-white flex flex-col">
+          <Suspense fallback={null}>
+            <Navbar />
+          </Suspense>
+          <main className="flex-1 flex items-center justify-center px-6 pt-24 pb-24">
+            <div className="max-w-md w-full rounded-2xl bg-[#13151a]/80 backdrop-blur-2xl border border-white/[0.08] shadow-[0_24px_70px_rgba(0,0,0,0.75)] px-8 py-12 text-center">
+              <div className="w-12 h-12 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto mb-5">
+                <Radio className="w-5 h-5 text-[#e50914]" />
+              </div>
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
+                Sin canales en vivo configurados
+              </h1>
             </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-white">
-              Sin canales en vivo configurados
-            </h1>
-            <p className="text-sm text-white/60 mt-2.5 leading-relaxed">
-              Agregá una o más listas M3U/M3U8 en la variable de entorno{" "}
-              <code className="px-1.5 py-0.5 rounded bg-white/10 text-white/90 text-xs">
-                LIVE_PLAYLISTS
-              </code>{" "}
-              para habilitar el módulo En Vivo.
-            </p>
-            {partialErrorCount > 0 && (
-              <p className="text-xs text-[#ff6b74] mt-3">
-                No se pudo cargar alguna lista configurada. Revisá los logs del servidor.
-              </p>
-            )}
-            <Link
-              href="/"
-              className="inline-flex items-center justify-center mt-6 px-5 py-2.5 rounded-full bg-white text-[#0a0a0c] text-xs font-semibold hover:bg-white/90 transition-colors"
-            >
-              Volver al inicio
-            </Link>
-          </div>
-        </main>
-      </div>
+          </main>
+        </div>
+      </FocusContextProvider>
     );
   }
 
@@ -352,12 +333,18 @@ export function LiveTvWorkspace({
           </div>
         )}
 
-        {/* Apple TV Frosted Top Bar */}
-        <LiveTopBar
-          visible={effectiveHudVisible && !guideOpen}
-          totalChannels={initialChannels.length}
-          onOpenSearch={() => openGuide(true)}
-        />
+        {/* Existing Liss TV AppBar (preserved design, fades smoothly with HUD) */}
+        <div
+          className={`transition-opacity duration-300 ease-out ${
+            effectiveHudVisible && !guideOpen
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none"
+          }`}
+        >
+          <Suspense fallback={null}>
+            <Navbar />
+          </Suspense>
+        </div>
 
         {/* Apple TV Frosted Bottom Zapping Shelf */}
         <LiveChannelShelf
@@ -382,6 +369,7 @@ export function LiveTvWorkspace({
           }}
           onToggleFullscreen={toggleFullscreen}
           onOpenGuide={() => openGuide(false)}
+          onOpenSearch={() => openGuide(true)}
         />
 
         {/* Fullscreen Frosted Complete Guide & Instant Search */}

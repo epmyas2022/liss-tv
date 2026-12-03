@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Maximize2,
   Minimize2,
+  Search,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -37,6 +38,7 @@ interface LiveChannelShelfProps {
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onOpenGuide: () => void;
+  onOpenSearch: () => void;
 }
 
 const FROSTED_BTN =
@@ -61,6 +63,7 @@ export function LiveChannelShelf({
   onToggleMute,
   onToggleFullscreen,
   onOpenGuide,
+  onOpenSearch,
 }: LiveChannelShelfProps) {
   const shelfRef = useRef<HTMLDivElement | null>(null);
   const activeCardRef = useRef<HTMLDivElement | null>(null);
@@ -79,7 +82,7 @@ export function LiveChannelShelf({
   return (
     <section
       aria-label="Controles y canales en vivo"
-      className={`fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 pb-5 sm:pb-7 pt-12 bg-gradient-to-t from-black/95 via-black/75 to-transparent transition-all duration-300 ease-out ${
+      className={`fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 pb-24 md:pb-7 pt-12 bg-gradient-to-t from-black/95 via-black/75 to-transparent transition-all duration-300 ease-out ${
         visible
           ? "opacity-100 translate-y-0 pointer-events-auto"
           : "opacity-0 translate-y-6 pointer-events-none"
@@ -177,6 +180,23 @@ export function LiveChannelShelf({
                 ) : (
                   <Volume2 className="w-4 h-4" />
                 )}
+              </button>
+            </FocusElementProvider>
+
+            <FocusElementProvider
+              strokeSize={0}
+              className="rounded-full"
+              styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
+              onEnterPress={onOpenSearch}
+            >
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                className={`${FROSTED_BTN} px-3.5`}
+                aria-label="Buscar canal en vivo"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Buscar canal</span>
               </button>
             </FocusElementProvider>
 
