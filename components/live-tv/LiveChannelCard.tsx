@@ -87,10 +87,10 @@ export function LiveChannelCard({
                   e.stopPropagation();
                   onToggleFavorite(channel.id);
                 }}
-                className={`p-1 rounded-full bg-black/40 backdrop-blur-md transition-opacity ${
+                className={`p-1 rounded-full bg-black/45 backdrop-blur-md transition-opacity ${
                   isFavorite
                     ? "text-[#ff2d38] opacity-100"
-                    : "text-white/70 opacity-0 group-hover/card:opacity-100 hover:text-white"
+                    : "text-white/75 opacity-80 md:opacity-0 md:group-hover/card:opacity-100 hover:text-white"
                 }`}
               >
                 <Heart

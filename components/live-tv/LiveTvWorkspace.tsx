@@ -11,6 +11,7 @@ import {
   LiveChannelShelf,
 } from "@/components/live-tv/LiveChannelShelf";
 import { LiveGuideDrawer } from "@/components/live-tv/LiveGuideDrawer";
+import { LiveMobileChannelPanel } from "@/components/live-tv/LiveMobileChannelPanel";
 import { useLiveFavorites } from "@/components/live-tv/useLiveFavorites";
 import type { PublicLiveChannel } from "@/lib/live-tv/types";
 
@@ -27,6 +28,7 @@ export function LiveTvWorkspace({
   partialErrorCount,
 }: LiveTvWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const playerBoxRef = useRef<HTMLDivElement | null>(null);
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -44,6 +46,7 @@ export function LiveTvWorkspace({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [hasPlayerError, setHasPlayerError] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isMobileExpanded, setIsMobileExpanded] = useState<boolean>(false);
   const [zapToastChannel, setZapToastChannel] = useState<PublicLiveChannel | null>(null);
 
   const categories = useMemo(() => {
@@ -149,12 +152,31 @@ export function LiveTvWorkspace({
 
   const toggleFullscreen = useCallback(() => {
     if (typeof document === "undefined") return;
+    const isSmallViewport =
+      typeof window !== "undefined" && window.innerWidth < 768;
+
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => undefined);
-    } else {
-      containerRef.current?.requestFullscreen?.().catch(() => undefined);
+      setIsMobileExpanded(false);
+      return;
     }
-  }, []);
+
+    if (isMobileExpanded) {
+      setIsMobileExpanded(false);
+      return;
+    }
+
+    const target = isSmallViewport ? playerBoxRef.current : containerRef.current;
+    if (target?.requestFullscreen) {
+      target.requestFullscreen().catch(() => {
+        if (isSmallViewport) {
+          setIsMobileExpanded(true);
+        }
+      });
+    } else if (isSmallViewport) {
+      setIsMobileExpanded(true);
+    }
+  }, [isMobileExpanded]);
 
   const openGuide = useCallback((withSearchFocus: boolean) => {
     setFocusSearchOnOpen(withSearchFocus);
@@ -176,7 +198,10 @@ export function LiveTvWorkspace({
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
 
       if (event.key === "Escape") {
-        if (guideOpen) {
+        if (isMobileExpanded) {
+          event.preventDefault();
+          setIsMobileExpanded(false);
+        } else if (guideOpen) {
           event.preventDefault();
           closeGuide();
         } else if (hudVisible && !shouldKeepHudOpen) {
@@ -260,6 +285,7 @@ export function LiveTvWorkspace({
     effectiveHudVisible,
     guideOpen,
     hudVisible,
+    isMobileExpanded,
     openGuide,
     revealHud,
     shouldKeepHudOpen,
@@ -299,29 +325,55 @@ export function LiveTvWorkspace({
             revealHud();
           }
         }}
-        className="fixed inset-0 bg-black text-white overflow-hidden select-none"
+        className="min-h-dvh bg-[#090a0c] text-white flex flex-col pt-[64px] pb-[76px] md:fixed md:inset-0 md:bg-black md:overflow-hidden md:pt-0 md:pb-0 select-none"
       >
-        {/* Full-bleed Live Player Canvas (keyed on activeChannel.id to reset state on switch) */}
-        <LiveVideoPlayer
-          key={activeChannel.id}
-          channel={activeChannel}
-          muted={muted}
-          onMutedChange={setMuted}
-          onPlayingStateChange={setIsPlaying}
-          onErrorStateChange={setHasPlayerError}
-          onNextChannel={() => zapByOffset(1)}
-        />
+        {/* Existing Liss TV AppBar (always visible on mobile unless expanded; fades with HUD on desktop/TV) */}
+        <div
+          className={`transition-opacity duration-300 ease-out ${
+            isMobileExpanded || guideOpen
+              ? "opacity-0 pointer-events-none"
+              : effectiveHudVisible
+                ? "opacity-100 pointer-events-auto"
+                : "opacity-100 pointer-events-auto md:opacity-0 md:pointer-events-none"
+          }`}
+        >
+          <Suspense fallback={null}>
+            <Navbar />
+          </Suspense>
+        </div>
 
-        {/* Subtle non-blocking partial-error indicator */}
+        {/* Live Player Stage: sticky 16:9 on mobile, full-bleed 100% canvas on desktop/TV */}
+        <div
+          ref={playerBoxRef}
+          className={
+            isMobileExpanded
+              ? "fixed inset-0 z-50 w-full h-dvh bg-black"
+              : "sticky top-[64px] z-20 w-full aspect-video bg-black shrink-0 shadow-[0_14px_38px_rgba(0,0,0,0.85)] md:static md:w-full md:h-full md:aspect-auto md:shadow-none"
+          }
+        >
+          <LiveVideoPlayer
+            key={activeChannel.id}
+            channel={activeChannel}
+            muted={muted}
+            isFullscreen={isFullscreen || isMobileExpanded}
+            onMutedChange={setMuted}
+            onToggleFullscreen={toggleFullscreen}
+            onPlayingStateChange={setIsPlaying}
+            onErrorStateChange={setHasPlayerError}
+            onNextChannel={() => zapByOffset(1)}
+          />
+        </div>
+
+        {/* Subtle non-blocking partial-error indicator (desktop/TV) */}
         {partialErrorCount > 0 && effectiveHudVisible && (
-          <div className="fixed top-20 left-4 sm:left-8 z-30 px-3.5 py-1.5 rounded-full bg-[#1c1c20]/70 backdrop-blur-xl border border-white/15 text-[11px] text-white/75">
+          <div className="hidden md:block fixed top-20 left-8 z-30 px-3.5 py-1.5 rounded-full bg-[#1c1c20]/70 backdrop-blur-xl border border-white/15 text-[11px] text-white/75">
             Algunas listas configuradas no respondieron ({partialErrorCount})
           </div>
         )}
 
-        {/* Brief Channel Toast on Blind Zapping */}
+        {/* Brief Channel Toast on Blind Zapping (desktop/TV) */}
         {zapToastChannel && !effectiveHudVisible && (
-          <div className="pointer-events-none fixed top-8 left-8 z-40 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-[#1c1c20]/75 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_16px_40px_rgba(0,0,0,0.6)]">
+          <div className="hidden md:flex pointer-events-none fixed top-8 left-8 z-40 items-center gap-3 px-4 py-2.5 rounded-2xl bg-[#1c1c20]/75 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_16px_40px_rgba(0,0,0,0.6)]">
             <span className="w-2 h-2 rounded-full bg-[#ff2d38] shadow-[0_0_8px_rgba(255,45,56,0.9)]" />
             <span className="text-xs font-semibold text-white/70 tabular-nums">
               {String(zapToastChannel.number).padStart(2, "0")}
@@ -333,20 +385,25 @@ export function LiveTvWorkspace({
           </div>
         )}
 
-        {/* Existing Liss TV AppBar (preserved design, fades smoothly with HUD) */}
-        <div
-          className={`transition-opacity duration-300 ease-out ${
-            effectiveHudVisible && !guideOpen
-              ? "opacity-100 pointer-events-auto"
-              : "opacity-0 pointer-events-none"
-          }`}
-        >
-          <Suspense fallback={null}>
-            <Navbar />
-          </Suspense>
-        </div>
+        {/* Mobile Channel Browser (scrolls cleanly below sticky 16:9 player) */}
+        <LiveMobileChannelPanel
+          activeChannel={activeChannel}
+          filteredChannels={filteredChannels}
+          categories={categories}
+          selectedCategory={selectedCategory}
+          favoritesCount={favoriteIds.size}
+          isActiveFavorite={isFavorite(activeChannel.id)}
+          isFavorite={isFavorite}
+          onSelectCategory={setSelectedCategory}
+          onSelectChannel={(ch) => handleSelectChannel(ch, false)}
+          onToggleFavorite={toggleFavorite}
+          onPrevChannel={() => zapByOffset(-1)}
+          onNextChannel={() => zapByOffset(1)}
+          onOpenSearch={() => openGuide(true)}
+          onOpenGuide={() => openGuide(false)}
+        />
 
-        {/* Apple TV Frosted Bottom Zapping Shelf */}
+        {/* Desktop / Smart TV Apple TV Frosted Bottom Zapping Shelf */}
         <LiveChannelShelf
           visible={effectiveHudVisible && !guideOpen}
           activeChannel={activeChannel}

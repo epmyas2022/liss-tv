@@ -148,7 +148,7 @@ export function LiveGuideDrawer({
         </div>
 
         {/* Content */}
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-8 py-8 flex flex-col gap-10">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-8 pt-6 pb-24 sm:py-8 flex flex-col gap-8 sm:gap-10">
           {trimmedQuery ? (
             searchResults.length === 0 ? (
               <div className="py-20 text-center">

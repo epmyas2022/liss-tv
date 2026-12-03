@@ -105,7 +105,7 @@ export function LiveChannelShelf({
   return (
     <section
       aria-label="Controles y canales en vivo"
-      className={`fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 pb-24 md:pb-7 pt-12 bg-gradient-to-t from-black/95 via-black/75 to-transparent transition-all duration-300 ease-out ${
+      className={`hidden md:block fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 pb-7 pt-12 bg-gradient-to-t from-black/95 via-black/75 to-transparent transition-all duration-300 ease-out ${
         visible
           ? "opacity-100 translate-y-0 pointer-events-auto"
           : "opacity-0 translate-y-6 pointer-events-none"
