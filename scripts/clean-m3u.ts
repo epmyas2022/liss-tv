@@ -13,6 +13,7 @@ export interface CleanCliOptions {
   output: string;
   concurrency: number;
   timeoutMs: number;
+  maxLatencyMs?: number;
   verifySegment: boolean;
   hlsOnly?: boolean;
   includeRadio?: boolean;
@@ -54,6 +55,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
   let output = "";
   let concurrency = 12;
   let timeoutMs = 6_000;
+  let maxLatencyMs: number | undefined = 4_500;
   let verifySegment = true;
   let hlsOnly = false;
   let includeRadio = false;
@@ -73,6 +75,11 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
     } else if (arg === "--timeout" || arg === "-t") {
       const parsed = Number.parseInt(argv[++i] ?? "", 10);
       if (Number.isFinite(parsed) && parsed > 0) timeoutMs = parsed;
+    } else if (arg === "--max-latency") {
+      const parsed = Number.parseInt(argv[++i] ?? "", 10);
+      if (Number.isFinite(parsed) && parsed > 0) maxLatencyMs = parsed;
+    } else if (arg === "--no-max-latency") {
+      maxLatencyMs = undefined;
     } else if (arg === "--verify-segment") {
       verifySegment = true;
     } else if (arg === "--no-verify-segment") {
@@ -94,7 +101,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
 
   if (!input) {
     throw new Error(
-      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--no-verify-segment] [--hls-only] [--include-radio] [--expand-nested] [--preserve-order] [--report <json>]",
+      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--max-latency 4500] [--no-max-latency] [--no-verify-segment] [--hls-only] [--include-radio] [--expand-nested] [--preserve-order] [--report <json>]",
     );
   }
 
@@ -103,6 +110,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
     output: output || deriveDefaultOutput(input),
     concurrency,
     timeoutMs,
+    maxLatencyMs,
     verifySegment,
     hlsOnly,
     includeRadio,
@@ -177,6 +185,7 @@ export async function cleanM3uPlaylist(
   const probeResults = await probeChannels(entries, {
     concurrency: options.concurrency,
     timeoutMs: options.timeoutMs,
+    maxLatencyMs: options.maxLatencyMs,
     verifySegment: options.verifySegment,
     hlsOnly: options.hlsOnly ?? false,
     onProgress: (completed, total, result) => {
@@ -189,6 +198,7 @@ export async function cleanM3uPlaylist(
     alive: 0,
     http_error: 0,
     timeout: 0,
+    too_slow: 0,
     network_error: 0,
     not_hls: 0,
     empty_playlist: 0,
@@ -197,23 +207,25 @@ export async function cleanM3uPlaylist(
   };
 
   const aliveByFormat = { hls: 0, mpegts: 0 };
-  const aliveEntries: RawM3uEntry[] = [];
+  const aliveWithLatency: Array<{ entry: RawM3uEntry; durationMs: number }> = [];
   for (const res of probeResults) {
     byStatus[res.status] += 1;
     if (res.alive) {
-      aliveEntries.push(res.entry);
+      aliveWithLatency.push({ entry: res.entry, durationMs: res.durationMs });
       if (res.format === "mpegts") aliveByFormat.mpegts += 1;
       else aliveByFormat.hls += 1;
     }
   }
 
   if (!options.preserveOrder) {
-    aliveEntries.sort((a, b) => {
-      const groupCmp = a.group.localeCompare(b.group, "es");
+    aliveWithLatency.sort((a, b) => {
+      const groupCmp = a.entry.group.localeCompare(b.entry.group, "es");
       if (groupCmp !== 0) return groupCmp;
-      return a.name.localeCompare(b.name, "es");
+      if (a.durationMs !== b.durationMs) return a.durationMs - b.durationMs;
+      return a.entry.name.localeCompare(b.entry.name, "es");
     });
   }
+  const aliveEntries = aliveWithLatency.map((item) => item.entry);
 
   const outputPath = resolve(process.cwd(), options.output);
   const tempPath = `${outputPath}.tmp`;

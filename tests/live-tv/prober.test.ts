@@ -122,6 +122,73 @@ describe("probeChannel & probeChannels", () => {
     assert.equal(garbageResult.alive, false);
     assert.equal(garbageResult.status, "not_hls");
   });
+
+  it("rejects empty or HTML-200 segments as dead_segment and slow streams exceeding maxLatencyMs as too_slow", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/empty-seg.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXTINF:4,\n/empty.ts\n");
+        return;
+      }
+      if (req.url === "/empty.ts") {
+        res.writeHead(200, { "content-type": "video/mp2t" });
+        res.end();
+        return;
+      }
+      if (req.url === "/html-seg.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXTINF:4,\n/fake.ts\n");
+        return;
+      }
+      if (req.url === "/fake.ts") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<!DOCTYPE html><html><body>Geo-blocked</body></html>");
+        return;
+      }
+      if (req.url === "/slow.m3u8") {
+        setTimeout(() => {
+          res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+          res.end("#EXTM3U\n#EXTINF:4,\n/ok.ts\n");
+        }, 120);
+        return;
+      }
+      if (req.url === "/ok.ts") {
+        res.writeHead(200, { "content-type": "video/mp2t" });
+        res.end(Buffer.from([0x47, 0x40, 0x00, 0x10]));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+
+    try {
+      const emptyRes = await probeChannel(
+        makeEntry(`http://127.0.0.1:${port}/empty-seg.m3u8`),
+        { timeoutMs: 2000, verifySegment: true },
+      );
+      assert.equal(emptyRes.alive, false);
+      assert.equal(emptyRes.status, "dead_segment");
+
+      const htmlRes = await probeChannel(
+        makeEntry(`http://127.0.0.1:${port}/html-seg.m3u8`),
+        { timeoutMs: 2000, verifySegment: true },
+      );
+      assert.equal(htmlRes.alive, false);
+      assert.equal(htmlRes.status, "dead_segment");
+
+      const slowRes = await probeChannel(
+        makeEntry(`http://127.0.0.1:${port}/slow.m3u8`),
+        { timeoutMs: 2000, maxLatencyMs: 60, verifySegment: true },
+      );
+      assert.equal(slowRes.alive, false);
+      assert.equal(slowRes.status, "too_slow");
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe("cleanM3uPlaylist & parseCliArgs", () => {

@@ -16,4 +16,5 @@ export * from "@/lib/live-tv/radio-filter";
 export * from "@/lib/live-tv/discovery/types";
 export * from "@/lib/live-tv/discovery/github-repo.discovery";
 export * from "@/lib/live-tv/discovery/github-code.discovery";
+export * from "@/lib/live-tv/discovery/playlist-sampler";
 export * from "@/lib/live-tv/discovery/registry";

@@ -56,6 +56,7 @@ export type ChannelProbeStatus =
   | "alive"
   | "http_error"
   | "timeout"
+  | "too_slow"
   | "network_error"
   | "not_hls"
   | "empty_playlist"

@@ -2,6 +2,13 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  DEFAULT_BREAKER_MIN_SAMPLES,
+  PlaylistCircuitBreaker,
+  interleavePlaylistEntries,
+  type PlaylistBucket,
+  type TaggedPlaylistEntry,
+} from "@/lib/live-tv/discovery/playlist-sampler";
+import {
   DiscoveryRegistry,
   createDefaultDiscoveryRegistry,
 } from "@/lib/live-tv/discovery/registry";
@@ -13,15 +20,20 @@ import {
   type DiscoveredPlaylist,
 } from "@/lib/live-tv/discovery/types";
 import { parseM3u } from "@/lib/live-tv/parser";
-import { probeChannels } from "@/lib/live-tv/prober";
-import { filterOutRadioEntries } from "@/lib/live-tv/radio-filter";
+import { probeChannel } from "@/lib/live-tv/prober";
+import { isRadioEntry } from "@/lib/live-tv/radio-filter";
 import { serializeM3u } from "@/lib/live-tv/serializer";
-import type { ChannelProbeStatus, RawM3uEntry } from "@/lib/live-tv/types";
+import type {
+  ChannelProbeResult,
+  ChannelProbeStatus,
+  RawM3uEntry,
+} from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
 
 const DEFAULT_MAX_CHANNELS = 400;
 const DEFAULT_CONCURRENCY = 12;
 const DEFAULT_TIMEOUT_MS = 6_000;
+const DEFAULT_MAX_LATENCY_MS = 4_500;
 const DEFAULT_DOWNLOAD_CONCURRENCY = 6;
 const DEFAULT_OUTPUT = "discovered.clean.m3u";
 const M3U_MARKER_PATTERN = /#EXTM3U|#EXTINF/i;
@@ -36,6 +48,8 @@ export interface DiscoverCliOptions {
   maxChannels: number;
   concurrency: number;
   timeoutMs: number;
+  maxLatencyMs?: number;
+  breakerThreshold: number;
   verifySegment: boolean;
   hlsOnly: boolean;
   includeRadio: boolean;
@@ -52,6 +66,8 @@ export interface DiscoverSummary {
   rawChannels: number;
   radioSkipped: number;
   filteredChannels: number;
+  circuitBrokenPlaylists: string[];
+  circuitSkippedChannels: number;
   probedChannels: number;
   alive: number;
   aliveByFormat: { hls: number; mpegts: number };
@@ -81,6 +97,9 @@ export const USAGE_TEXT = [
   `      --max-channels <n>   Maximum deduplicated channels to probe (default: ${DEFAULT_MAX_CHANNELS})`,
   `  -c, --concurrency <n>    Concurrent channel probes (default: ${DEFAULT_CONCURRENCY})`,
   `  -t, --timeout <ms>       Per-channel probe timeout in ms (default: ${DEFAULT_TIMEOUT_MS})`,
+  `      --max-latency <ms>   Reject channels slower than N ms (default: ${DEFAULT_MAX_LATENCY_MS})`,
+  "      --no-max-latency     Disable latency filter",
+  `      --breaker-threshold  Skip rest of a playlist after N dead in a row (default: ${DEFAULT_BREAKER_MIN_SAMPLES})`,
   "      --hls-only           Keep only HLS (.m3u8) streams",
   "      --include-radio      Keep radio stations (ignored by default)",
   "      --no-verify-segment  Skip downloading the first media segment",
@@ -140,6 +159,8 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
   let maxChannels = DEFAULT_MAX_CHANNELS;
   let concurrency = DEFAULT_CONCURRENCY;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
+  let maxLatencyMs: number | undefined = DEFAULT_MAX_LATENCY_MS;
+  let breakerThreshold = DEFAULT_BREAKER_MIN_SAMPLES;
   let verifySegment = true;
   let hlsOnly = false;
   let includeRadio = false;
@@ -191,6 +212,16 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
       const read = readFlagValue(argv, i, arg, inlineValue);
       timeoutMs = parseStrictPositiveInt(read.value, arg);
       i = read.nextIndex;
+    } else if (arg === "--max-latency") {
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      maxLatencyMs = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
+    } else if (arg === "--no-max-latency") {
+      maxLatencyMs = undefined;
+    } else if (arg === "--breaker-threshold") {
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      breakerThreshold = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--hls-only") {
       hlsOnly = true;
     } else if (arg === "--include-radio") {
@@ -224,6 +255,8 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
     maxChannels,
     concurrency,
     timeoutMs,
+    maxLatencyMs,
+    breakerThreshold,
     verifySegment,
     hlsOnly,
     includeRadio,
@@ -282,9 +315,9 @@ async function downloadDiscoveredPlaylists(
   timeoutMs: number,
   maxBytes: number,
   warnings: string[],
-): Promise<{ loadedCount: number; entries: RawM3uEntry[] }> {
+): Promise<{ loadedCount: number; entries: TaggedPlaylistEntry[] }> {
   const workerCount = Math.min(DEFAULT_DOWNLOAD_CONCURRENCY, Math.max(1, playlists.length));
-  const perFileEntries: Array<RawM3uEntry[] | null> = new Array(playlists.length).fill(null);
+  const perFileBuckets: Array<PlaylistBucket | null> = new Array(playlists.length).fill(null);
   let nextIndex = 0;
 
   async function worker(): Promise<void> {
@@ -292,6 +325,7 @@ async function downloadDiscoveredPlaylists(
       const idx = nextIndex;
       nextIndex += 1;
       const playlist = playlists[idx];
+      const sourceKey = `${playlist.repo}/${playlist.path}`;
 
       try {
         const response = await fetchFn(playlist.rawUrl, {
@@ -299,43 +333,31 @@ async function downloadDiscoveredPlaylists(
           signal: AbortSignal.timeout(Math.max(timeoutMs, 10_000)),
         });
         if (!response.ok) {
-          warnings.push(
-            `Skipped ${playlist.repo}/${playlist.path}: HTTP ${response.status}`,
-          );
+          await response.body?.cancel().catch(() => undefined);
+          warnings.push(`Skipped ${sourceKey}: HTTP ${response.status}`);
           continue;
         }
         const text = await readResponseTextWithinLimit(response, maxBytes);
         if (!M3U_MARKER_PATTERN.test(text)) {
-          warnings.push(
-            `Skipped ${playlist.repo}/${playlist.path}: not a valid M3U playlist`,
-          );
+          warnings.push(`Skipped ${sourceKey}: not a valid M3U playlist`);
           continue;
         }
-        perFileEntries[idx] = parseM3u(text);
+        perFileBuckets[idx] = { sourceKey, entries: parseM3u(text) };
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        warnings.push(`Skipped ${playlist.repo}/${playlist.path}: ${message}`);
+        warnings.push(`Skipped ${sourceKey}: ${message}`);
       }
     }
   }
 
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  let loadedCount = 0;
-  const deduped: RawM3uEntry[] = [];
-  const seenUrls = new Set<string>();
+  const loadedBuckets = perFileBuckets.filter(
+    (bucket): bucket is PlaylistBucket => bucket !== null,
+  );
+  const interleaved = interleavePlaylistEntries(loadedBuckets);
 
-  for (const list of perFileEntries) {
-    if (!list) continue;
-    loadedCount += 1;
-    for (const entry of list) {
-      if (seenUrls.has(entry.url)) continue;
-      seenUrls.add(entry.url);
-      deduped.push(entry);
-    }
-  }
-
-  return { loadedCount, entries: deduped };
+  return { loadedCount: loadedBuckets.length, entries: interleaved };
 }
 
 function createEmptyStatusCounts(): Record<ChannelProbeStatus, number> {
@@ -343,6 +365,7 @@ function createEmptyStatusCounts(): Record<ChannelProbeStatus, number> {
     alive: 0,
     http_error: 0,
     timeout: 0,
+    too_slow: 0,
     network_error: 0,
     not_hls: 0,
     empty_playlist: 0,
@@ -375,7 +398,7 @@ export async function discoverAndCleanM3u(
   });
 
   const warnings = [...discovery.warnings];
-  const { loadedCount, entries: rawEntries } = await downloadDiscoveredPlaylists(
+  const { loadedCount, entries: rawTagged } = await downloadDiscoveredPlaylists(
     discovery.playlists,
     fetchFn,
     options.timeoutMs,
@@ -383,52 +406,108 @@ export async function discoverAndCleanM3u(
     warnings,
   );
 
-  const radioResult = options.includeRadio
-    ? { entries: rawEntries, radioSkipped: 0 }
-    : filterOutRadioEntries(rawEntries);
+  let radioSkipped = 0;
+  const nonRadioTagged = options.includeRadio
+    ? rawTagged
+    : rawTagged.filter((item) => {
+        if (isRadioEntry(item.entry)) {
+          radioSkipped += 1;
+          return false;
+        }
+        return true;
+      });
 
-  const filteredEntries = filterRegex
-    ? radioResult.entries.filter((entry) => filterRegex.test(`${entry.name} ${entry.group}`))
-    : radioResult.entries;
+  const filteredTagged = filterRegex
+    ? nonRadioTagged.filter((item) =>
+        filterRegex.test(`${item.entry.name} ${item.entry.group}`),
+      )
+    : nonRadioTagged;
 
-  const candidateEntries = filteredEntries.slice(0, options.maxChannels);
   const byStatus = createEmptyStatusCounts();
   const aliveByFormat = { hls: 0, mpegts: 0 };
-  let finalEntries: RawM3uEntry[] = [];
+  const breaker = new PlaylistCircuitBreaker({
+    minSamples: options.breakerThreshold,
+  });
+  let circuitSkippedChannels = 0;
   let probedChannels = 0;
+  let finalEntries: RawM3uEntry[] = [];
 
   if (options.skipClean) {
-    finalEntries = [...candidateEntries];
-  } else {
-    let aliveSoFar = 0;
-    const probeResults = await probeChannels(candidateEntries, {
-      fetchFn: deps.fetchFn,
-      concurrency: options.concurrency,
-      timeoutMs: options.timeoutMs,
-      verifySegment: options.verifySegment,
-      hlsOnly: options.hlsOnly,
-      onProgress: (completed, total, result) => {
-        if (result.alive) aliveSoFar += 1;
-        deps.onProgress?.(completed, total, aliveSoFar);
-      },
+    finalEntries = filteredTagged
+      .slice(0, options.maxChannels)
+      .map((item) => item.entry);
+    finalEntries.sort((a, b) => {
+      const groupCmp = a.group.localeCompare(b.group, "es");
+      if (groupCmp !== 0) return groupCmp;
+      return a.name.localeCompare(b.name, "es");
     });
+  } else {
+    const probeResults: ChannelProbeResult[] = [];
+    const probeTargetTotal = Math.min(filteredTagged.length, options.maxChannels);
+    const workerCount = Math.min(
+      Math.max(1, options.concurrency),
+      Math.max(1, probeTargetTotal),
+    );
+    let cursor = 0;
+    let startedProbes = 0;
+    let completedProbes = 0;
+    let aliveSoFar = 0;
+
+    const worker = async (): Promise<void> => {
+      while (cursor < filteredTagged.length && startedProbes < options.maxChannels) {
+        const item = filteredTagged[cursor];
+        cursor += 1;
+
+        if (breaker.isTripped(item.sourceKey)) {
+          circuitSkippedChannels += 1;
+          continue;
+        }
+
+        startedProbes += 1;
+        const result = await probeChannel(item.entry, {
+          fetchFn: deps.fetchFn,
+          timeoutMs: options.timeoutMs,
+          maxLatencyMs: options.maxLatencyMs,
+          verifySegment: options.verifySegment,
+          hlsOnly: options.hlsOnly,
+        });
+
+        probeResults.push(result);
+        completedProbes += 1;
+        if (result.alive) aliveSoFar += 1;
+
+        const justTripped = breaker.record(item.sourceKey, result.alive);
+        if (justTripped) {
+          warnings.push(
+            `Circuit-breaker tripped for ${item.sourceKey} (0/${options.breakerThreshold} alive); skipping remaining channels from this playlist`,
+          );
+        }
+
+        deps.onProgress?.(completedProbes, probeTargetTotal, aliveSoFar);
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
     probedChannels = probeResults.length;
 
+    const aliveWithLatency: Array<{ entry: RawM3uEntry; durationMs: number }> = [];
     for (const res of probeResults) {
       byStatus[res.status] += 1;
       if (res.alive) {
-        finalEntries.push(res.entry);
+        aliveWithLatency.push({ entry: res.entry, durationMs: res.durationMs });
         if (res.format === "mpegts") aliveByFormat.mpegts += 1;
         else aliveByFormat.hls += 1;
       }
     }
-  }
 
-  finalEntries.sort((a, b) => {
-    const groupCmp = a.group.localeCompare(b.group, "es");
-    if (groupCmp !== 0) return groupCmp;
-    return a.name.localeCompare(b.name, "es");
-  });
+    aliveWithLatency.sort((a, b) => {
+      const groupCmp = a.entry.group.localeCompare(b.entry.group, "es");
+      if (groupCmp !== 0) return groupCmp;
+      if (a.durationMs !== b.durationMs) return a.durationMs - b.durationMs;
+      return a.entry.name.localeCompare(b.entry.name, "es");
+    });
+    finalEntries = aliveWithLatency.map((item) => item.entry);
+  }
 
   const outputPath = resolve(process.cwd(), options.output);
   await mkdir(dirname(outputPath), { recursive: true });
@@ -446,9 +525,11 @@ export async function discoverAndCleanM3u(
     output: outputPath,
     playlistsDiscovered: discovery.playlists.length,
     playlistsLoaded: loadedCount,
-    rawChannels: rawEntries.length,
-    radioSkipped: radioResult.radioSkipped,
-    filteredChannels: filteredEntries.length,
+    rawChannels: rawTagged.length,
+    radioSkipped,
+    filteredChannels: filteredTagged.length,
+    circuitBrokenPlaylists: breaker.getTrippedSources(),
+    circuitSkippedChannels,
     probedChannels,
     alive: finalEntries.length,
     aliveByFormat,
@@ -500,6 +581,11 @@ async function runCli(): Promise<void> {
   console.log(
     `  Channels found: ${summary.rawChannels} unique (${summary.radioSkipped} radio skipped, ${summary.filteredChannels} matched filter, ${summary.probedChannels} probed)`,
   );
+  if (summary.circuitBrokenPlaylists.length > 0) {
+    console.log(
+      `  Circuit-broken: ${summary.circuitBrokenPlaylists.length} dead playlist(s) (${summary.circuitSkippedChannels} channels skipped)`,
+    );
+  }
   if (options.skipClean) {
     console.log(`  Written (raw):  ${summary.alive}`);
   } else {

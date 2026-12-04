@@ -26,6 +26,7 @@ const probeAgent = new Agent({
 export interface ProbeOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
+  maxLatencyMs?: number;
   verifySegment?: boolean;
   hlsOnly?: boolean;
 }
@@ -187,6 +188,36 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
   return merged;
 }
 
+const SEGMENT_HTML_CONTENT_TYPE_PATTERN = /\b(text\/html|application\/xhtml\+xml)\b/i;
+const SEGMENT_HTML_BODY_PATTERN = /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml\b)/i;
+const SEGMENT_PEEK_BYTES = 1024;
+
+async function readSegmentSample(res: Response): Promise<Uint8Array> {
+  if (!res.body) {
+    return new Uint8Array(await res.arrayBuffer()).subarray(0, SEGMENT_PEEK_BYTES);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (totalBytes < SEGMENT_PEEK_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      chunks.push(value);
+      totalBytes += value.byteLength;
+      // One non-empty media chunk is enough to verify non-empty payload and sniff HTML errors
+      if (totalBytes >= 64) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  return concatChunks(chunks, totalBytes);
+}
+
 async function verifySegmentReachable(
   segmentUrl: string,
   headers: Record<string, string>,
@@ -199,16 +230,45 @@ async function verifySegmentReachable(
       signal: AbortSignal.timeout(timeoutMs),
       redirect: "follow",
     });
-    await segRes.body?.cancel().catch(() => undefined);
 
-    if (segRes.ok || segRes.status === 206) {
-      return { ok: true, httpStatus: segRes.status };
+    if (!segRes.ok && segRes.status !== 206) {
+      await segRes.body?.cancel().catch(() => undefined);
+      return {
+        ok: false,
+        httpStatus: segRes.status,
+        reason: `Segment returned HTTP ${segRes.status}`,
+      };
     }
-    return {
-      ok: false,
-      httpStatus: segRes.status,
-      reason: `Segment returned HTTP ${segRes.status}`,
-    };
+
+    const contentType = segRes.headers.get("content-type") ?? "";
+    if (SEGMENT_HTML_CONTENT_TYPE_PATTERN.test(contentType)) {
+      await segRes.body?.cancel().catch(() => undefined);
+      return {
+        ok: false,
+        httpStatus: segRes.status,
+        reason: `Segment returned HTML content-type (${contentType})`,
+      };
+    }
+
+    const sample = await readSegmentSample(segRes);
+    if (sample.byteLength === 0) {
+      return {
+        ok: false,
+        httpStatus: segRes.status,
+        reason: "Segment returned empty body",
+      };
+    }
+
+    const textPrefix = new TextDecoder().decode(sample.subarray(0, 128));
+    if (SEGMENT_HTML_BODY_PATTERN.test(textPrefix)) {
+      return {
+        ok: false,
+        httpStatus: segRes.status,
+        reason: "Segment returned HTML error page instead of media bytes",
+      };
+    }
+
+    return { ok: true, httpStatus: segRes.status };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, reason: message };
@@ -221,6 +281,7 @@ export async function probeChannel(
 ): Promise<ChannelProbeResult> {
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxLatencyMs = options.maxLatencyMs;
   const verifySegment = options.verifySegment ?? true;
   const hlsOnly = options.hlsOnly ?? false;
   const startedAt = Date.now();
@@ -237,6 +298,31 @@ export async function probeChannel(
     durationMs: Date.now() - startedAt,
     ...extra,
   });
+
+  const makeAliveOrSlow = (
+    httpStatus: number,
+    format: LiveStreamFormat,
+  ): ChannelProbeResult => {
+    const durationMs = Date.now() - startedAt;
+    if (maxLatencyMs !== undefined && maxLatencyMs > 0 && durationMs > maxLatencyMs) {
+      return {
+        entry,
+        alive: false,
+        status: "too_slow",
+        httpStatus,
+        durationMs,
+        reason: `Probe took ${durationMs}ms (exceeds maxLatencyMs=${maxLatencyMs}ms)`,
+      };
+    }
+    return {
+      entry,
+      alive: true,
+      status: "alive",
+      httpStatus,
+      format,
+      durationMs,
+    };
+  };
 
   try {
     const response = await probeFetch(fetchFn, entry.url, {
@@ -263,10 +349,7 @@ export async function probeChannel(
           reason: "Raw MPEG-TS stream excluded by --hls-only",
         });
       }
-      return makeResult(true, "alive", {
-        httpStatus: response.status,
-        format: "mpegts",
-      });
+      return makeAliveOrSlow(response.status, "mpegts");
     }
 
     if (inspected.kind !== "hls") {
@@ -338,7 +421,7 @@ export async function probeChannel(
       }
     }
 
-    return makeResult(true, "alive", { httpStatus: response.status, format: "hls" });
+    return makeAliveOrSlow(response.status, "hls");
   } catch (error: unknown) {
     const classified = classifyError(error);
     return makeResult(false, classified.status, { reason: classified.reason });
