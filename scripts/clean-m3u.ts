@@ -3,6 +3,7 @@ import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseM3u } from "@/lib/live-tv/parser";
 import { probeChannels } from "@/lib/live-tv/prober";
+import { filterOutRadioEntries } from "@/lib/live-tv/radio-filter";
 import { serializeM3u } from "@/lib/live-tv/serializer";
 import { createDefaultSourceRegistry } from "@/lib/live-tv/sources/registry";
 import type { ChannelProbeStatus, RawM3uEntry } from "@/lib/live-tv/types";
@@ -14,6 +15,7 @@ export interface CleanCliOptions {
   timeoutMs: number;
   verifySegment: boolean;
   hlsOnly?: boolean;
+  includeRadio?: boolean;
   expandNested: boolean;
   preserveOrder: boolean;
   reportPath?: string;
@@ -23,6 +25,7 @@ export interface CleanSummary {
   input: string;
   output: string;
   total: number;
+  radioSkipped: number;
   alive: number;
   aliveByFormat: { hls: number; mpegts: number };
   dead: number;
@@ -53,6 +56,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
   let timeoutMs = 6_000;
   let verifySegment = true;
   let hlsOnly = false;
+  let includeRadio = false;
   let expandNested = false;
   let preserveOrder = false;
   let reportPath: string | undefined;
@@ -75,6 +79,8 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
       verifySegment = false;
     } else if (arg === "--hls-only") {
       hlsOnly = true;
+    } else if (arg === "--include-radio") {
+      includeRadio = true;
     } else if (arg === "--expand-nested") {
       expandNested = true;
     } else if (arg === "--preserve-order") {
@@ -88,7 +94,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
 
   if (!input) {
     throw new Error(
-      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--no-verify-segment] [--hls-only] [--expand-nested] [--preserve-order] [--report <json>]",
+      "Usage: npm run live:clean -- --input <url-or-file> [--output <file>] [--concurrency 12] [--timeout 6000] [--no-verify-segment] [--hls-only] [--include-radio] [--expand-nested] [--preserve-order] [--report <json>]",
     );
   }
 
@@ -99,6 +105,7 @@ export function parseCliArgs(argv: string[]): CleanCliOptions {
     timeoutMs,
     verifySegment,
     hlsOnly,
+    includeRadio,
     expandNested,
     preserveOrder,
     reportPath,
@@ -161,6 +168,11 @@ export async function cleanM3uPlaylist(
     entries = await expandNestedPlaylists(entries, options.timeoutMs);
   }
 
+  const radioResult = options.includeRadio
+    ? { entries, radioSkipped: 0 }
+    : filterOutRadioEntries(entries);
+  entries = radioResult.entries;
+
   let aliveSoFar = 0;
   const probeResults = await probeChannels(entries, {
     concurrency: options.concurrency,
@@ -212,6 +224,7 @@ export async function cleanM3uPlaylist(
     input: options.input,
     output: outputPath,
     total: probeResults.length,
+    radioSkipped: radioResult.radioSkipped,
     alive: aliveEntries.length,
     aliveByFormat,
     dead: probeResults.length - aliveEntries.length,
@@ -247,6 +260,9 @@ async function runCli(): Promise<void> {
 
   console.log("\nSummary:");
   console.log(`  Total channels: ${summary.total}`);
+  if (summary.radioSkipped > 0) {
+    console.log(`  Radio skipped:  ${summary.radioSkipped}`);
+  }
   console.log(
     `  Alive (kept):   ${summary.alive} (hls=${summary.aliveByFormat.hls}, mpegts=${summary.aliveByFormat.mpegts})`,
   );

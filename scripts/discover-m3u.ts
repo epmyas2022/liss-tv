@@ -14,6 +14,7 @@ import {
 } from "@/lib/live-tv/discovery/types";
 import { parseM3u } from "@/lib/live-tv/parser";
 import { probeChannels } from "@/lib/live-tv/prober";
+import { filterOutRadioEntries } from "@/lib/live-tv/radio-filter";
 import { serializeM3u } from "@/lib/live-tv/serializer";
 import type { ChannelProbeStatus, RawM3uEntry } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
@@ -37,6 +38,7 @@ export interface DiscoverCliOptions {
   timeoutMs: number;
   verifySegment: boolean;
   hlsOnly: boolean;
+  includeRadio: boolean;
   skipClean: boolean;
   token?: string;
   help: boolean;
@@ -48,6 +50,7 @@ export interface DiscoverSummary {
   playlistsDiscovered: number;
   playlistsLoaded: number;
   rawChannels: number;
+  radioSkipped: number;
   filteredChannels: number;
   probedChannels: number;
   alive: number;
@@ -79,6 +82,7 @@ export const USAGE_TEXT = [
   `  -c, --concurrency <n>    Concurrent channel probes (default: ${DEFAULT_CONCURRENCY})`,
   `  -t, --timeout <ms>       Per-channel probe timeout in ms (default: ${DEFAULT_TIMEOUT_MS})`,
   "      --hls-only           Keep only HLS (.m3u8) streams",
+  "      --include-radio      Keep radio stations (ignored by default)",
   "      --no-verify-segment  Skip downloading the first media segment",
   "      --skip-clean         Write merged/deduplicated playlist without probing",
   "      --token <token>      GitHub token (defaults to GITHUB_TOKEN env var)",
@@ -138,6 +142,7 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let verifySegment = true;
   let hlsOnly = false;
+  let includeRadio = false;
   let skipClean = false;
   let token: string | undefined;
   let help = false;
@@ -188,6 +193,8 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
       i = read.nextIndex;
     } else if (arg === "--hls-only") {
       hlsOnly = true;
+    } else if (arg === "--include-radio") {
+      includeRadio = true;
     } else if (arg === "--verify-segment") {
       verifySegment = true;
     } else if (arg === "--no-verify-segment") {
@@ -219,6 +226,7 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
     timeoutMs,
     verifySegment,
     hlsOnly,
+    includeRadio,
     skipClean,
     token,
     help,
@@ -375,9 +383,13 @@ export async function discoverAndCleanM3u(
     warnings,
   );
 
+  const radioResult = options.includeRadio
+    ? { entries: rawEntries, radioSkipped: 0 }
+    : filterOutRadioEntries(rawEntries);
+
   const filteredEntries = filterRegex
-    ? rawEntries.filter((entry) => filterRegex.test(`${entry.name} ${entry.group}`))
-    : rawEntries;
+    ? radioResult.entries.filter((entry) => filterRegex.test(`${entry.name} ${entry.group}`))
+    : radioResult.entries;
 
   const candidateEntries = filteredEntries.slice(0, options.maxChannels);
   const byStatus = createEmptyStatusCounts();
@@ -435,6 +447,7 @@ export async function discoverAndCleanM3u(
     playlistsDiscovered: discovery.playlists.length,
     playlistsLoaded: loadedCount,
     rawChannels: rawEntries.length,
+    radioSkipped: radioResult.radioSkipped,
     filteredChannels: filteredEntries.length,
     probedChannels,
     alive: finalEntries.length,
@@ -485,7 +498,7 @@ async function runCli(): Promise<void> {
     `  Playlists:      ${summary.playlistsLoaded}/${summary.playlistsDiscovered} loaded`,
   );
   console.log(
-    `  Channels found: ${summary.rawChannels} unique (${summary.filteredChannels} matched filter, ${summary.probedChannels} probed)`,
+    `  Channels found: ${summary.rawChannels} unique (${summary.radioSkipped} radio skipped, ${summary.filteredChannels} matched filter, ${summary.probedChannels} probed)`,
   );
   if (options.skipClean) {
     console.log(`  Written (raw):  ${summary.alive}`);
