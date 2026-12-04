@@ -26,14 +26,15 @@ export class DiscoveryRegistry {
         strategy.discover({
           ...options,
           onWarning: (warning) => {
-            warnings.push(`[${strategy.kind}] ${warning}`);
+            const formatted = `[${strategy.kind}] ${warning}`;
+            warnings.push(formatted);
+            options.onWarning?.(formatted);
           },
         }),
       ),
     );
 
-    const playlists: DiscoveredPlaylist[] = [];
-    const seenUrls = new Set<string>();
+    const strategyBuckets: DiscoveredPlaylist[][] = [];
 
     for (let i = 0; i < settled.length; i += 1) {
       const outcome = settled[i];
@@ -42,15 +43,35 @@ export class DiscoveryRegistry {
       if (outcome.status === "rejected") {
         const message =
           outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-        warnings.push(`[${strategy.kind}] ${message}`);
+        const formatted = `[${strategy.kind}] ${message}`;
+        warnings.push(formatted);
+        options.onWarning?.(formatted);
         continue;
       }
 
-      for (const playlist of outcome.value) {
-        if (playlists.length >= maxFiles) break;
-        if (seenUrls.has(playlist.rawUrl)) continue;
-        seenUrls.add(playlist.rawUrl);
-        playlists.push(playlist);
+      if (outcome.value.length > 0) {
+        strategyBuckets.push(outcome.value);
+      }
+    }
+
+    const playlists: DiscoveredPlaylist[] = [];
+    const seenUrls = new Set<string>();
+    const cursors = new Array<number>(strategyBuckets.length).fill(0);
+
+    let madeProgress = true;
+    while (playlists.length < maxFiles && madeProgress) {
+      madeProgress = false;
+      for (let b = 0; b < strategyBuckets.length && playlists.length < maxFiles; b += 1) {
+        const bucket = strategyBuckets[b];
+        while (cursors[b] < bucket.length) {
+          const candidate = bucket[cursors[b]];
+          cursors[b] += 1;
+          if (seenUrls.has(candidate.rawUrl)) continue;
+          seenUrls.add(candidate.rawUrl);
+          playlists.push(candidate);
+          madeProgress = true;
+          break;
+        }
       }
     }
 

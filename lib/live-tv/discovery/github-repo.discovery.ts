@@ -2,7 +2,6 @@ import {
   buildGitHubHeaders,
   buildGitHubHttpError,
   buildGitHubRawUrl,
-  isRateLimitResponse,
   resolveGitHubToken,
 } from "@/lib/live-tv/discovery/github-helpers";
 import {
@@ -163,20 +162,37 @@ export class GitHubRepoDiscovery implements PlaylistDiscoveryStrategy {
       }
 
       if (!treeResponse.ok) {
-        if (isRateLimitResponse(treeResponse)) {
+        if (treeResponse.status === 403 || treeResponse.status === 429) {
           const err = await buildGitHubHttpError(treeResponse, `tree scan (${repo.fullName})`);
-          if (discovered.length > 0) {
-            options.onWarning?.(
-              `${err.message} Returning ${discovered.length} playlist(s) found so far.`,
-            );
-            break;
+          if (/rate limit/i.test(err.message)) {
+            if (discovered.length > 0) {
+              options.onWarning?.(
+                `${err.message} Returning ${discovered.length} playlist(s) found so far.`,
+              );
+              break;
+            }
+            throw err;
           }
-          throw err;
+          options.onWarning?.(`Skipping repo ${repo.fullName}: ${err.message}`);
+          continue;
         }
+        await treeResponse.body?.cancel().catch(() => undefined);
+        options.onWarning?.(
+          `Skipping repo ${repo.fullName}: tree request returned HTTP ${treeResponse.status}`,
+        );
         continue;
       }
 
-      const entries = parseTreeEntries(await treeResponse.json());
+      let treePayload: unknown;
+      try {
+        treePayload = await treeResponse.json();
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        options.onWarning?.(`Skipping repo ${repo.fullName}: invalid tree JSON (${message})`);
+        continue;
+      }
+
+      const entries = parseTreeEntries(treePayload);
       for (const entry of entries) {
         if (discovered.length >= maxFiles) break;
         if (entry.type !== "blob") continue;

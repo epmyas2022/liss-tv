@@ -95,9 +95,35 @@ function compileFilterRegex(pattern: string | undefined): RegExp | undefined {
   }
 }
 
-function parsePositiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+function parseStrictPositiveInt(raw: string, flag: string): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`Invalid value for ${flag}: "${raw}" (expected a positive integer)`);
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid value for ${flag}: "${raw}" (expected a positive integer)`);
+  }
+  return parsed;
+}
+
+function readFlagValue(
+  argv: string[],
+  index: number,
+  flag: string,
+  inlineValue: string | undefined,
+): { value: string; nextIndex: number } {
+  if (inlineValue !== undefined) {
+    if (inlineValue.length === 0) {
+      throw new Error(`Missing value for ${flag}`);
+    }
+    return { value: inlineValue, nextIndex: index };
+  }
+
+  const next = argv[index + 1];
+  if (next === undefined || next.length === 0 || next.startsWith("-")) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return { value: next, nextIndex: index + 1 };
 }
 
 export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
@@ -117,27 +143,49 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
   let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
+    const rawArg = argv[i];
+    const eqIdx = rawArg.startsWith("--") ? rawArg.indexOf("=") : -1;
+    const arg = eqIdx > 0 ? rawArg.slice(0, eqIdx) : rawArg;
+    const inlineValue = eqIdx > 0 ? rawArg.slice(eqIdx + 1) : undefined;
+
     if (arg === "--help" || arg === "-h") {
       help = true;
     } else if (arg === "--query" || arg === "-q") {
-      query = argv[++i] ?? "";
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      query = read.value;
+      i = read.nextIndex;
     } else if (arg === "--days" || arg === "-d") {
-      days = parsePositiveInt(argv[++i], days);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      days = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--filter" || arg === "-f") {
-      filter = argv[++i] ?? undefined;
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      filter = read.value;
+      i = read.nextIndex;
     } else if (arg === "--output" || arg === "-o") {
-      output = argv[++i] || output;
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      output = read.value;
+      i = read.nextIndex;
     } else if (arg === "--max-repos") {
-      maxRepos = parsePositiveInt(argv[++i], maxRepos);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      maxRepos = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--max-files") {
-      maxFiles = parsePositiveInt(argv[++i], maxFiles);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      maxFiles = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--max-channels") {
-      maxChannels = parsePositiveInt(argv[++i], maxChannels);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      maxChannels = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--concurrency" || arg === "-c") {
-      concurrency = parsePositiveInt(argv[++i], concurrency);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      concurrency = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--timeout" || arg === "-t") {
-      timeoutMs = parsePositiveInt(argv[++i], timeoutMs);
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      timeoutMs = parseStrictPositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--hls-only") {
       hlsOnly = true;
     } else if (arg === "--verify-segment") {
@@ -147,9 +195,13 @@ export function parseDiscoverArgs(argv: string[]): DiscoverCliOptions {
     } else if (arg === "--skip-clean") {
       skipClean = true;
     } else if (arg === "--token") {
-      token = argv[++i] ?? undefined;
-    } else if (!arg.startsWith("-") && !query) {
-      query = arg;
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      token = read.value;
+      i = read.nextIndex;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown option: ${arg}\n\n${USAGE_TEXT}`);
+    } else if (!query) {
+      query = rawArg;
     }
   }
 
@@ -338,6 +390,7 @@ export async function discoverAndCleanM3u(
   } else {
     let aliveSoFar = 0;
     const probeResults = await probeChannels(candidateEntries, {
+      fetchFn: deps.fetchFn,
       concurrency: options.concurrency,
       timeoutMs: options.timeoutMs,
       verifySegment: options.verifySegment,

@@ -144,6 +144,58 @@ describe("GitHubRepoDiscovery", () => {
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /rate limit/i);
   });
+
+  it("handles body-only secondary 403 rate limits and malformed tree JSON without losing partial results", async () => {
+    const warnings: string[] = [];
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes("/search/repositories")) {
+        return jsonResponse({
+          items: [
+            { full_name: "alice/ok", default_branch: "main" },
+            { full_name: "bob/corrupt", default_branch: "main" },
+            { full_name: "carol/secondary-rl", default_branch: "main" },
+            { full_name: "dave/never-called", default_branch: "main" },
+          ],
+        });
+      }
+      if (url.includes("/repos/alice/ok/git/trees/main")) {
+        return jsonResponse({ tree: [{ path: "live.m3u", type: "blob", size: 500 }] });
+      }
+      if (url.includes("/repos/bob/corrupt/git/trees/main")) {
+        return new Response("{invalid json", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/repos/carol/secondary-rl/git/trees/main")) {
+        return jsonResponse(
+          { message: "You have exceeded a secondary rate limit. Please wait." },
+          403,
+          { "x-ratelimit-remaining": "50" },
+        );
+      }
+      return jsonResponse({ tree: [] });
+    };
+
+    const strategy = new GitHubRepoDiscovery({ fetchFn: mockFetch });
+    const results = await strategy.discover({
+      maxRepos: 4,
+      maxFiles: 5,
+      onWarning: (warning) => warnings.push(warning),
+    });
+
+    assert.equal(results.length, 1);
+    assert.equal(results[0].repo, "alice/ok");
+    assert.ok(warnings.some((w) => /bob\/corrupt/i.test(w)));
+    assert.ok(warnings.some((w) => /rate limit/i.test(w)));
+    assert.equal(
+      requestedUrls.some((u) => u.includes("dave/never-called")),
+      false,
+    );
+  });
 });
 
 describe("GitHubCodeDiscovery", () => {
@@ -249,6 +301,40 @@ describe("DiscoveryRegistry", () => {
     const registry = createDefaultDiscoveryRegistry();
     assert.ok(registry instanceof DiscoveryRegistry);
   });
+
+  it("interleaves playlists across strategies so repo search does not starve code search and forwards onWarning", async () => {
+    const forwardedWarnings: string[] = [];
+    const repoStrategy: PlaylistDiscoveryStrategy = {
+      kind: "github-repo",
+      isEnabled: () => true,
+      discover: async (opts): Promise<DiscoveredPlaylist[]> => {
+        opts.onWarning?.("repo note");
+        return [
+          { rawUrl: "https://raw.githubusercontent.com/a/r/main/1.m3u", repo: "a/r", path: "1.m3u", sourceKind: "github-repo" },
+          { rawUrl: "https://raw.githubusercontent.com/a/r/main/2.m3u", repo: "a/r", path: "2.m3u", sourceKind: "github-repo" },
+        ];
+      },
+    };
+    const codeStrategy: PlaylistDiscoveryStrategy = {
+      kind: "github-code",
+      isEnabled: () => true,
+      discover: async (): Promise<DiscoveredPlaylist[]> => [
+        { rawUrl: "https://raw.githubusercontent.com/b/c/main/3.m3u", repo: "b/c", path: "3.m3u", sourceKind: "github-code" },
+      ],
+    };
+
+    const registry = new DiscoveryRegistry([repoStrategy, codeStrategy]);
+    const result = await registry.discover({
+      maxFiles: 2,
+      onWarning: (warning) => forwardedWarnings.push(warning),
+    });
+
+    assert.equal(result.playlists.length, 2);
+    assert.equal(result.playlists[0].sourceKind, "github-repo");
+    assert.equal(result.playlists[1].sourceKind, "github-code");
+    assert.equal(forwardedWarnings.length, 1);
+    assert.match(forwardedWarnings[0], /\[github-repo\] repo note/);
+  });
 });
 
 describe("parseDiscoverArgs", () => {
@@ -303,6 +389,19 @@ describe("parseDiscoverArgs", () => {
       () => parseDiscoverArgs(["--filter", "[unclosed"]),
       /Invalid --filter regex/i,
     );
+  });
+
+  it("supports --flag=value and rejects missing values, non-positive integers, and unknown flags", () => {
+    const inlineOpts = parseDiscoverArgs(["--query=latino", "--max-channels=25", "--days=5"]);
+    assert.equal(inlineOpts.query, "latino");
+    assert.equal(inlineOpts.maxChannels, 25);
+    assert.equal(inlineOpts.days, 5);
+
+    assert.throws(() => parseDiscoverArgs(["--output", "--skip-clean"]), /Missing value for --output/i);
+    assert.throws(() => parseDiscoverArgs(["--token"]), /Missing value for --token/i);
+    assert.throws(() => parseDiscoverArgs(["--max-channels", "0"]), /Invalid value for --max-channels/i);
+    assert.throws(() => parseDiscoverArgs(["--days", "10abc"]), /Invalid value for --days/i);
+    assert.throws(() => parseDiscoverArgs(["--max-channel", "10"]), /Unknown option: --max-channel/i);
   });
 });
 
@@ -429,6 +528,57 @@ describe("discoverAndCleanM3u", () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true });
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
+  it("forwards deps.fetchFn to probeChannels so custom fetch isolates probing", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "liss-discover-fetch-"));
+    const probedUrls: string[] = [];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      probedUrls.push(url);
+      if (url === "https://stub.invalid/list.m3u") {
+        return new Response(
+          "#EXTM3U\n#EXTINF:-1 group-title=\"TV\",Stub Channel\nhttps://stub.invalid/live.m3u8\n",
+          { status: 200, headers: { "content-type": "audio/x-mpegurl" } },
+        );
+      }
+      if (url === "https://stub.invalid/live.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nhttps://stub.invalid/seg.ts\n", {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+      }
+      if (url === "https://stub.invalid/seg.ts") {
+        const pkt = Buffer.alloc(188, 0);
+        pkt[0] = 0x47;
+        return new Response(pkt, { status: 200, headers: { "content-type": "video/mp2t" } });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    try {
+      const mockRegistry = new DiscoveryRegistry([
+        {
+          kind: "stub",
+          isEnabled: () => true,
+          discover: async () => [
+            { rawUrl: "https://stub.invalid/list.m3u", repo: "stub/r", path: "list.m3u", sourceKind: "stub" },
+          ],
+        },
+      ]);
+      const outputPath = join(tempDir, "stub.m3u");
+      const summary = await discoverAndCleanM3u(
+        parseDiscoverArgs(["--output", outputPath]),
+        { registry: mockRegistry, fetchFn: stubFetch },
+      );
+
+      assert.equal(summary.alive, 1);
+      assert.ok(probedUrls.includes("https://stub.invalid/live.m3u8"));
+      assert.ok(probedUrls.includes("https://stub.invalid/seg.ts"));
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
     }
   });
 });
