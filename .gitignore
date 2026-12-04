@@ -53,3 +53,6 @@ state.json
 *.bak
 *.log
 .superpowers/
+
+
+*.m3u
