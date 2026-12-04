@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubCodeDiscovery } from "@/lib/live-tv/discovery/github-code.discovery";
 import { GitHubRepoDiscovery } from "@/lib/live-tv/discovery/github-repo.discovery";
@@ -11,6 +16,10 @@ import type {
   DiscoveryQueryOptions,
   PlaylistDiscoveryStrategy,
 } from "@/lib/live-tv/discovery/types";
+import {
+  discoverAndCleanM3u,
+  parseDiscoverArgs,
+} from "@/scripts/discover-m3u";
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -240,5 +249,187 @@ describe("DiscoveryRegistry", () => {
   it("createDefaultDiscoveryRegistry wires repo and code strategies", () => {
     const registry = createDefaultDiscoveryRegistry();
     assert.ok(registry instanceof DiscoveryRegistry);
+  });
+});
+
+describe("parseDiscoverArgs", () => {
+  it("parses all CLI flags and short aliases", () => {
+    const opts = parseDiscoverArgs([
+      "-q",
+      "deportes",
+      "-d",
+      "7",
+      "-f",
+      "espn|fox",
+      "-o",
+      "data/out.m3u",
+      "--max-repos",
+      "5",
+      "--max-files",
+      "12",
+      "--max-channels",
+      "150",
+      "-c",
+      "8",
+      "-t",
+      "4500",
+      "--hls-only",
+      "--no-verify-segment",
+      "--skip-clean",
+      "--token",
+      "ghp_abc",
+    ]);
+
+    assert.equal(opts.query, "deportes");
+    assert.equal(opts.days, 7);
+    assert.equal(opts.filter, "espn|fox");
+    assert.equal(opts.output, "data/out.m3u");
+    assert.equal(opts.maxRepos, 5);
+    assert.equal(opts.maxFiles, 12);
+    assert.equal(opts.maxChannels, 150);
+    assert.equal(opts.concurrency, 8);
+    assert.equal(opts.timeoutMs, 4500);
+    assert.equal(opts.hlsOnly, true);
+    assert.equal(opts.verifySegment, false);
+    assert.equal(opts.skipClean, true);
+    assert.equal(opts.token, "ghp_abc");
+    assert.equal(opts.help, false);
+  });
+
+  it("supports --help and rejects invalid --filter regex", () => {
+    const helpOpts = parseDiscoverArgs(["--help"]);
+    assert.equal(helpOpts.help, true);
+
+    assert.throws(
+      () => parseDiscoverArgs(["--filter", "[unclosed"]),
+      /Invalid --filter regex/i,
+    );
+  });
+});
+
+describe("discoverAndCleanM3u", () => {
+  it("downloads discovered playlists, skips oversized/broken files, deduplicates, filters, probes, and writes nested output", async () => {
+    const server = createServer((req, res) => {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      if (req.url === "/list-a.m3u") {
+        res.writeHead(200, { "content-type": "audio/x-mpegurl" });
+        res.end(
+          [
+            "#EXTM3U",
+            '#EXTINF:-1 group-title="Deportes",ESPN Live',
+            `${base}/alive.m3u8`,
+            '#EXTINF:-1 group-title="Deportes",ESPN Dead',
+            `${base}/dead.m3u8`,
+            '#EXTINF:-1 group-title="Noticias",Noticias 24',
+            `${base}/alive.m3u8?other=1`,
+          ].join("\n"),
+        );
+        return;
+      }
+
+      if (req.url === "/list-b.m3u") {
+        res.writeHead(200, { "content-type": "audio/x-mpegurl" });
+        res.end(
+          [
+            "#EXTM3U",
+            '#EXTINF:-1 group-title="Deportes",ESPN Duplicate',
+            `${base}/alive.m3u8`,
+            '#EXTINF:-1 group-title="Deportes",Deportes Extra',
+            `${base}/alive2.m3u8`,
+          ].join("\n"),
+        );
+        return;
+      }
+
+      if (req.url === "/huge.m3u") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`#EXTM3U\n${"a".repeat(2048)}`);
+        return;
+      }
+
+      if (req.url === "/broken.m3u") {
+        res.writeHead(500, { "content-type": "text/plain" });
+        res.end("Internal Error");
+        return;
+      }
+
+      if (req.url === "/alive.m3u8" || req.url === "/alive2.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\n/seg.ts\n");
+        return;
+      }
+
+      if (req.url === "/seg.ts") {
+        const tsPacket = Buffer.alloc(188, 0);
+        tsPacket[0] = 0x47;
+        res.writeHead(200, { "content-type": "video/mp2t" });
+        res.end(tsPacket);
+        return;
+      }
+
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+
+    await new Promise<void>((resolvePromise) => server.listen(0, "127.0.0.1", resolvePromise));
+    const tempDir = await mkdtemp(join(tmpdir(), "liss-discover-"));
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${port}`;
+      const outputPath = join(tempDir, "nested", "dir", "discovered.clean.m3u");
+
+      const mockRegistry = new DiscoveryRegistry([
+        {
+          kind: "mock",
+          isEnabled: () => true,
+          discover: async (): Promise<DiscoveredPlaylist[]> => [
+            { rawUrl: `${base}/list-a.m3u`, repo: "test/a", path: "list-a.m3u", sourceKind: "mock" },
+            { rawUrl: `${base}/list-b.m3u`, repo: "test/b", path: "list-b.m3u", sourceKind: "mock" },
+            { rawUrl: `${base}/huge.m3u`, repo: "test/c", path: "huge.m3u", sourceKind: "mock" },
+            { rawUrl: `${base}/broken.m3u`, repo: "test/d", path: "broken.m3u", sourceKind: "mock" },
+          ],
+        },
+      ]);
+
+      const summary = await discoverAndCleanM3u(
+        {
+          ...parseDiscoverArgs(["--filter", "espn|deportes", "--max-channels", "10", "--output", outputPath]),
+          timeoutMs: 3000,
+          concurrency: 4,
+        },
+        { registry: mockRegistry, maxPlaylistBytes: 512 },
+      );
+
+      assert.equal(summary.playlistsDiscovered, 4);
+      assert.equal(summary.playlistsLoaded, 2);
+      assert.equal(summary.rawChannels, 4); // 5 entries across list-a+list-b minus 1 duplicate URL
+      assert.equal(summary.filteredChannels, 3); // Noticias 24 excluded
+      assert.equal(summary.probedChannels, 3);
+      assert.equal(summary.alive, 2);
+      assert.equal(summary.dead, 1);
+      assert.ok(summary.warnings.length >= 2);
+
+      const content = await readFile(outputPath, "utf8");
+      assert.ok(content.startsWith("#EXTM3U"));
+      assert.ok(content.includes("ESPN Live"));
+      assert.ok(content.includes("Deportes Extra"));
+      assert.ok(!content.includes("ESPN Dead"));
+      assert.ok(!content.includes("Noticias 24"));
+
+      // Verify --skip-clean writes deduplicated + filtered entries without probing
+      const rawOutPath = join(tempDir, "raw", "out.m3u");
+      const rawSummary = await discoverAndCleanM3u(
+        parseDiscoverArgs(["--filter", "espn|deportes", "--skip-clean", "--output", rawOutPath]),
+        { registry: mockRegistry, maxPlaylistBytes: 512 },
+      );
+      assert.equal(rawSummary.probedChannels, 0);
+      assert.equal(rawSummary.alive, 3);
+      const rawContent = await readFile(rawOutPath, "utf8");
+      assert.ok(rawContent.includes("ESPN Dead"));
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
   });
 });
