@@ -197,6 +197,57 @@ describe("GitHubRepoDiscovery", () => {
       false,
     );
   });
+
+  it("avoids over-restrictive 'iptv m3u' AND-conjunction and prioritizes query-matching paths in repo trees", async () => {
+    const searchQueries: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/search/repositories")) {
+        const parsed = new URL(url);
+        const q = parsed.searchParams.get("q") ?? "";
+        searchQueries.push(q);
+        if (q.includes("m3u")) {
+          return jsonResponse({
+            items: [{ full_name: "bob/latino-m3u", default_branch: "main" }],
+          });
+        }
+        return jsonResponse({
+          items: [{ full_name: "alice/iptv-world", default_branch: "main" }],
+        });
+      }
+      if (url.includes("/repos/alice/iptv-world/git/trees/main")) {
+        return jsonResponse({
+          tree: [
+            { path: "countries/afghanistan.m3u", type: "blob", size: 1000 },
+            { path: "countries/albania.m3u", type: "blob", size: 1000 },
+            { path: "lists/latino-hd.m3u", type: "blob", size: 1000 },
+          ],
+        });
+      }
+      if (url.includes("/repos/bob/latino-m3u/git/trees/main")) {
+        return jsonResponse({
+          tree: [{ path: "canales.m3u", type: "blob", size: 1000 }],
+        });
+      }
+      return jsonResponse({ tree: [] });
+    };
+
+    const strategy = new GitHubRepoDiscovery({ fetchFn: mockFetch });
+    const results = await strategy.discover({
+      query: "latino",
+      maxRepos: 5,
+      maxFiles: 2,
+    });
+
+    assert.equal(
+      searchQueries.some((q) => /\biptv\b/i.test(q) && /\bm3u\b/i.test(q)),
+      false,
+      `Expected separate iptv/m3u queries, got: ${JSON.stringify(searchQueries)}`,
+    );
+    assert.equal(results.length, 2);
+    assert.equal(results[0].path, "lists/latino-hd.m3u");
+    assert.equal(results[1].repo, "bob/latino-m3u");
+  });
 });
 
 describe("GitHubCodeDiscovery", () => {
@@ -278,6 +329,7 @@ describe("GitHubCodeDiscovery", () => {
       });
       await codeStrategy.discover({ query: "latino", token: "ghp_test", maxFiles: 50 });
       assert.ok(codeUrl.includes("per_page=50"));
+      assert.equal(decodeURIComponent(codeUrl).includes("extension:m3u"), false);
     } finally {
       if (originalToken !== undefined) process.env.GITHUB_TOKEN = originalToken;
       await rm(dir, { recursive: true, force: true });

@@ -14,7 +14,7 @@ import {
 } from "@/lib/live-tv/discovery/types";
 
 const GITHUB_API_BASE = "https://api.github.com";
-const PLAYLIST_EXTENSION_PATTERN = /\.m3u8?$/i;
+const PLAYLIST_EXTENSION_PATTERN = /\.(m3u8?|txt)$/i;
 
 interface CodeSearchItem {
   repoFullName: string;
@@ -32,9 +32,6 @@ function buildCodeSearchQuery(query?: string): string {
   const raw = (query ?? "").trim();
   const terms: string[] = ['"#EXTM3U"'];
   if (raw) terms.push(raw);
-  if (!/\bextension:\s*m3u8?\b/i.test(raw)) {
-    terms.push("extension:m3u");
-  }
   return terms.join(" ");
 }
 

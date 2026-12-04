@@ -39,17 +39,58 @@ function formatCutoffDate(nowMs: number, days: number): string {
   return cutoff.toISOString().slice(0, 10);
 }
 
-function buildRepoSearchQuery(query: string | undefined, cutoffDate: string): string {
+function buildRepoSearchQueries(query: string | undefined, cutoffDate: string): string[] {
   const rawQuery = (query ?? "").trim();
   const lower = rawQuery.toLowerCase();
-  const terms: string[] = [];
 
-  if (rawQuery) terms.push(rawQuery);
-  if (!/\biptv\b/.test(lower)) terms.push("iptv");
-  if (!/\bm3u8?\b/.test(lower)) terms.push("m3u");
-  terms.push(`pushed:>${cutoffDate}`);
+  if (!rawQuery) {
+    return [`iptv pushed:>${cutoffDate}`];
+  }
 
-  return terms.join(" ");
+  const hasIptv = /\biptv\b/.test(lower);
+  const hasM3u = /\bm3u8?\b/.test(lower);
+  if (hasIptv || hasM3u) {
+    return [`${rawQuery} pushed:>${cutoffDate}`];
+  }
+
+  return [
+    `${rawQuery} iptv pushed:>${cutoffDate}`,
+    `${rawQuery} m3u pushed:>${cutoffDate}`,
+  ];
+}
+
+function extractQueryTokens(query: string | undefined): string[] {
+  if (!query) return [];
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9áéíóúüñ]+/i)
+    .filter((token) => token.length >= 3 && token !== "iptv" && token !== "m3u" && token !== "m3u8");
+}
+
+function selectRepoPlaylistEntries(
+  entries: GitTreeEntry[],
+  maxFileBytes: number,
+  queryTokens: string[],
+): GitTreeEntry[] {
+  const candidates = entries.filter(
+    (entry) =>
+      entry.type === "blob" &&
+      PLAYLIST_EXTENSION_PATTERN.test(entry.path) &&
+      !IGNORED_PATH_PATTERN.test(entry.path) &&
+      (entry.size === undefined || entry.size <= maxFileBytes),
+  );
+
+  if (queryTokens.length === 0 || candidates.length <= 1) {
+    return candidates;
+  }
+
+  const matching = candidates.filter((entry) => {
+    const lowerPath = entry.path.toLowerCase();
+    return queryTokens.some((token) => lowerPath.includes(token));
+  });
+
+  // In multi-playlist repos (e.g. per-country indexes), prefer only files matching the user's query
+  return matching.length > 0 ? matching : candidates;
 }
 
 function parseRepoItems(payload: unknown): RepoSearchItem[] {
@@ -126,18 +167,36 @@ export class GitHubRepoDiscovery implements PlaylistDiscoveryStrategy {
     const headers = buildGitHubHeaders(token);
 
     const cutoffDate = formatCutoffDate(nowMs, days);
-    const searchQuery = buildRepoSearchQuery(options.query, cutoffDate);
-    const searchUrl = `${GITHUB_API_BASE}/search/repositories?q=${encodeURIComponent(searchQuery)}&sort=updated&order=desc&per_page=${Math.min(maxRepos, 100)}`;
+    const searchQueries = buildRepoSearchQueries(options.query, cutoffDate);
+    const queryTokens = extractQueryTokens(options.query);
+    const repos: RepoSearchItem[] = [];
+    const seenRepos = new Set<string>();
 
-    const searchResponse = await this.fetchFn(searchUrl, {
-      headers,
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    if (!searchResponse.ok) {
-      throw await buildGitHubHttpError(searchResponse, "repository search");
+    for (let qIdx = 0; qIdx < searchQueries.length && repos.length < maxRepos; qIdx += 1) {
+      const searchQuery = searchQueries[qIdx];
+      const searchUrl = `${GITHUB_API_BASE}/search/repositories?q=${encodeURIComponent(searchQuery)}&sort=updated&order=desc&per_page=${Math.min(maxRepos, 100)}`;
+
+      const searchResponse = await this.fetchFn(searchUrl, {
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!searchResponse.ok) {
+        const err = await buildGitHubHttpError(searchResponse, "repository search");
+        if (repos.length > 0) {
+          options.onWarning?.(`${err.message} Continuing with ${repos.length} repo(s) found.`);
+          break;
+        }
+        throw err;
+      }
+
+      for (const item of parseRepoItems(await searchResponse.json())) {
+        if (repos.length >= maxRepos) break;
+        if (seenRepos.has(item.fullName)) continue;
+        seenRepos.add(item.fullName);
+        repos.push(item);
+      }
     }
 
-    const repos = parseRepoItems(await searchResponse.json()).slice(0, maxRepos);
     const discovered: DiscoveredPlaylist[] = [];
 
     for (const repo of repos) {
@@ -192,13 +251,13 @@ export class GitHubRepoDiscovery implements PlaylistDiscoveryStrategy {
         continue;
       }
 
-      const entries = parseTreeEntries(treePayload);
+      const entries = selectRepoPlaylistEntries(
+        parseTreeEntries(treePayload),
+        this.maxFileBytes,
+        queryTokens,
+      );
       for (const entry of entries) {
         if (discovered.length >= maxFiles) break;
-        if (entry.type !== "blob") continue;
-        if (!PLAYLIST_EXTENSION_PATTERN.test(entry.path)) continue;
-        if (IGNORED_PATH_PATTERN.test(entry.path)) continue;
-        if (entry.size !== undefined && entry.size > this.maxFileBytes) continue;
 
         discovered.push({
           rawUrl: buildGitHubRawUrl(repo.fullName, repo.defaultBranch, entry.path),
