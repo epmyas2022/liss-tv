@@ -12,3 +12,7 @@ export * from "@/lib/live-tv/prober";
 export * from "@/lib/live-tv/mpegts";
 export * from "@/lib/live-tv/token";
 export * from "@/lib/live-tv/manifest-rewriter";
+export * from "@/lib/live-tv/discovery/types";
+export * from "@/lib/live-tv/discovery/github-repo.discovery";
+export * from "@/lib/live-tv/discovery/github-code.discovery";
+export * from "@/lib/live-tv/discovery/registry";
