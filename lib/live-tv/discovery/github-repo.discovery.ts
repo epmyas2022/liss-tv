@@ -127,7 +127,7 @@ export class GitHubRepoDiscovery implements PlaylistDiscoveryStrategy {
 
     const cutoffDate = formatCutoffDate(nowMs, days);
     const searchQuery = buildRepoSearchQuery(options.query, cutoffDate);
-    const searchUrl = `${GITHUB_API_BASE}/search/repositories?q=${encodeURIComponent(searchQuery)}&sort=updated&order=desc&per_page=${Math.min(maxRepos, 30)}`;
+    const searchUrl = `${GITHUB_API_BASE}/search/repositories?q=${encodeURIComponent(searchQuery)}&sort=updated&order=desc&per_page=${Math.min(maxRepos, 100)}`;
 
     const searchResponse = await this.fetchFn(searchUrl, {
       headers,

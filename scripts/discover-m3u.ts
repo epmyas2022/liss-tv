@@ -1,6 +1,7 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolveGitHubToken } from "@/lib/live-tv/discovery/github-helpers";
 import {
   DEFAULT_BREAKER_MIN_SAMPLES,
   PlaylistCircuitBreaker,
@@ -547,8 +548,18 @@ async function runCli(): Promise<void> {
     return;
   }
 
+  const resolvedToken = resolveGitHubToken(options.token, process.cwd());
+  if (resolvedToken) {
+    options.token = resolvedToken;
+  }
+
   console.log(
     `Discovering GitHub IPTV playlists (query="${options.query || "iptv"}", days=${options.days}, maxRepos=${options.maxRepos}, maxFiles=${options.maxFiles})...`,
+  );
+  console.log(
+    resolvedToken
+      ? "GitHub auth: GITHUB_TOKEN detected (repo + code search enabled)"
+      : "GitHub auth: unauthenticated (repo search only; set GITHUB_TOKEN in .env or --token for code search)",
   );
   if (options.filter) {
     console.log(`Channel filter: /${options.filter}/i`);

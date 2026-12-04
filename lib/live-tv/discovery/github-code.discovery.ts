@@ -93,7 +93,7 @@ export class GitHubCodeDiscovery implements PlaylistDiscoveryStrategy {
 
     const maxFiles = Math.max(1, options.maxFiles ?? DEFAULT_MAX_FILES);
     const searchQuery = buildCodeSearchQuery(options.query);
-    const url = `${GITHUB_API_BASE}/search/code?q=${encodeURIComponent(searchQuery)}&per_page=${Math.min(maxFiles, 30)}`;
+    const url = `${GITHUB_API_BASE}/search/code?q=${encodeURIComponent(searchQuery)}&per_page=${Math.min(maxFiles, 100)}`;
 
     const response = await this.fetchFn(url, {
       headers: buildGitHubHeaders(token),

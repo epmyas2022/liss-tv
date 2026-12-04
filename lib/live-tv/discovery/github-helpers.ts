@@ -1,9 +1,55 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 const GITHUB_USER_AGENT = "liss-tv-live-discover/1.0";
 const GITHUB_API_VERSION = "2022-11-28";
+const ENV_FILE_CANDIDATES = [".env.local", ".env"] as const;
 
-export function resolveGitHubToken(explicitToken?: string): string | undefined {
-  const candidate = (explicitToken ?? process.env.GITHUB_TOKEN ?? "").trim();
-  return candidate.length > 0 ? candidate : undefined;
+function readEnvKeyFromFile(filePath: string, key: string): string | undefined {
+  if (!existsSync(filePath)) return undefined;
+  try {
+    const content = readFileSync(filePath, "utf8");
+    const lines = content.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eqIdx = line.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const name = line.slice(0, eqIdx).trim().replace(/^export\s+/, "");
+      if (name !== key) continue;
+      let value = line.slice(eqIdx + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1).trim();
+      }
+      if (value.length > 0) return value;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function resolveGitHubToken(
+  explicitToken?: string,
+  envDir?: string,
+): string | undefined {
+  const fromArg = (explicitToken ?? "").trim();
+  if (fromArg.length > 0) return fromArg;
+
+  const fromEnv = (process.env.GITHUB_TOKEN ?? "").trim();
+  if (fromEnv.length > 0) return fromEnv;
+
+  if (envDir) {
+    for (const filename of ENV_FILE_CANDIDATES) {
+      const found = readEnvKeyFromFile(join(envDir, filename), "GITHUB_TOKEN");
+      if (found) return found;
+    }
+  }
+
+  return undefined;
 }
 
 export function buildGitHubHeaders(token?: string): Record<string, string> {

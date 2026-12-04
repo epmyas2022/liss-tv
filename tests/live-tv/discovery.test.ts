@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubCodeDiscovery } from "@/lib/live-tv/discovery/github-code.discovery";
+import { resolveGitHubToken } from "@/lib/live-tv/discovery/github-helpers";
 import { GitHubRepoDiscovery } from "@/lib/live-tv/discovery/github-repo.discovery";
 import {
   DiscoveryRegistry,
@@ -253,6 +254,34 @@ describe("GitHubCodeDiscovery", () => {
       "https://raw.githubusercontent.com/carol/streams/abc123def/channels/espn%20deportes.m3u",
     );
     assert.equal(results[0].sourceKind, "github-code");
+  });
+
+  it("loads GITHUB_TOKEN from .env.local / .env when not set in process.env and allows per_page up to 100", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "liss-env-"));
+    const originalToken = process.env.GITHUB_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+
+    try {
+      await writeFile(join(dir, ".env"), 'GITHUB_TOKEN="ghp_from_dotenv"\n', "utf8");
+      assert.equal(resolveGitHubToken(undefined, dir), "ghp_from_dotenv");
+
+      await writeFile(join(dir, ".env.local"), "GITHUB_TOKEN=ghp_from_local\n", "utf8");
+      assert.equal(resolveGitHubToken(undefined, dir), "ghp_from_local");
+      assert.equal(resolveGitHubToken("ghp_explicit", dir), "ghp_explicit");
+
+      let codeUrl = "";
+      const codeStrategy = new GitHubCodeDiscovery({
+        fetchFn: async (input) => {
+          codeUrl = typeof input === "string" ? input : input.toString();
+          return jsonResponse({ items: [] });
+        },
+      });
+      await codeStrategy.discover({ query: "latino", token: "ghp_test", maxFiles: 50 });
+      assert.ok(codeUrl.includes("per_page=50"));
+    } finally {
+      if (originalToken !== undefined) process.env.GITHUB_TOKEN = originalToken;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
