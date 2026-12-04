@@ -13,7 +13,6 @@ import {
 } from "@/lib/live-tv/discovery/registry";
 import type {
   DiscoveredPlaylist,
-  DiscoveryQueryOptions,
   PlaylistDiscoveryStrategy,
 } from "@/lib/live-tv/discovery/types";
 import {
@@ -231,7 +230,7 @@ describe("DiscoveryRegistry", () => {
     const failing: PlaylistDiscoveryStrategy = {
       kind: "rate-limited",
       isEnabled: () => true,
-      discover: async (_options: DiscoveryQueryOptions): Promise<DiscoveredPlaylist[]> => {
+      discover: async (): Promise<DiscoveredPlaylist[]> => {
         throw new Error("GitHub API rate limit exceeded (HTTP 403)");
       },
     };

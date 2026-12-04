@@ -113,7 +113,8 @@ export class GitHubRepoDiscovery implements PlaylistDiscoveryStrategy {
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_PLAYLIST_BYTES;
   }
 
-  isEnabled(): boolean {
+  isEnabled(options: DiscoveryQueryOptions = {}): boolean {
+    void options;
     return true;
   }
 
