@@ -1,0 +1,178 @@
+import { repairMojibake } from "@/lib/live-tv/encoding";
+import type { RawM3uEntry } from "@/lib/live-tv/types";
+
+export interface LatinoFilterResult {
+  allowed: boolean;
+  affinityScore: number;
+  reason?: string;
+}
+
+export interface LatinoFilterOptions {
+  allowSpain?: boolean;
+}
+
+const NON_LATINO_TVG_TLDS = new Set<string>([
+  "br",
+  "pt",
+  "de",
+  "uk",
+  "gb",
+  "fr",
+  "it",
+  "mk",
+  "au",
+  "nz",
+  "pl",
+  "ru",
+  "tr",
+  "in",
+  "jp",
+  "kr",
+  "cn",
+  "nl",
+  "ro",
+  "gr",
+  "se",
+  "no",
+  "dk",
+  "fi",
+  "cz",
+  "sk",
+  "hu",
+  "bg",
+  "hr",
+  "rs",
+  "al",
+  "ua",
+  "za",
+  "ae",
+  "sa",
+  "eg",
+  "il",
+  "id",
+  "th",
+  "vn",
+  "ph",
+]);
+
+const LATAM_TVG_TLDS = new Set<string>([
+  "mx",
+  "co",
+  "ar",
+  "cl",
+  "pe",
+  "gt",
+  "hn",
+  "cr",
+  "pa",
+  "ni",
+  "ec",
+  "ve",
+  "uy",
+  "py",
+  "bo",
+  "do",
+  "pr",
+  "cu",
+]);
+
+const FOREIGN_PREFIX_PATTERN =
+  /(?:^|[\s|[(-])(de|uk|fr|it|br|pt|pl|ru|tr|nl|ro|gr|au|nz|mk)\s*[:|\-]/i;
+const SPAIN_PREFIX_PATTERN = /(?:^|[\s|[(-])es\s*[:|\-]/i;
+const SPAIN_TVG_TLD_PATTERN = /\.es(?:@|$)/i;
+const TVG_TLD_PATTERN = /\.([a-z]{2})(?:@|$)/i;
+
+const EL_SALVADOR_HINT_PATTERN =
+  /(?:\.sv(?:@|$)|\bel\s+salvador\b|\bsalvador\b|\btcs\b|\bmegavision\b|\bteleprensa\b)/i;
+const LATAM_HINT_PATTERN =
+  /(?:\blatino(?:america)?\b|\blatam\b|\bespanol\b|\bmexico\b|\bcolombia\b|\bargentina\b|\bchile\b|\bperu\b|\bpanregional\b|\bguatemala\b|\bhonduras\b|\bcosta\s+rica\b|\bpanama\b|\bsur\b|\bnorte\b)/i;
+const SPAIN_URL_HOST_PATTERN = /^https?:\/\/[^/]*\.es(?:\/|:|$)/i;
+
+function foldText(value: string): string {
+  return repairMojibake(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsTokenPattern(haystack: string, rawPattern: string): boolean {
+  const folded = foldText(rawPattern).trim();
+  if (!folded) return false;
+  const regex = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(folded)}(?:$|[^a-z0-9])`, "i");
+  return regex.test(haystack);
+}
+
+export function evaluateLatinoFilter(
+  entry: RawM3uEntry,
+  globalExcludePatterns: string[],
+  options: LatinoFilterOptions = {},
+): LatinoFilterResult {
+  const allowSpain = options.allowSpain ?? false;
+  const tvgId = (entry.tvgId ?? "").trim();
+  const combinedText = foldText(
+    [entry.name, entry.tvgName ?? "", entry.group, tvgId].filter(Boolean).join(" "),
+  );
+
+  if (tvgId) {
+    if (!allowSpain && SPAIN_TVG_TLD_PATTERN.test(tvgId)) {
+      return { allowed: false, affinityScore: 0, reason: `Excluded Spain tvg-id (${tvgId})` };
+    }
+    const tldMatch = tvgId.match(TVG_TLD_PATTERN);
+    const tld = tldMatch?.[1]?.toLowerCase();
+    if (tld && NON_LATINO_TVG_TLDS.has(tld)) {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: `Excluded non-Latino tvg-id country (.${tld})`,
+      };
+    }
+  }
+
+  if (!allowSpain && SPAIN_URL_HOST_PATTERN.test(entry.url)) {
+    return { allowed: false, affinityScore: 0, reason: "Excluded Spain (.es) stream host" };
+  }
+
+  if (FOREIGN_PREFIX_PATTERN.test(entry.name) || FOREIGN_PREFIX_PATTERN.test(entry.group)) {
+    return { allowed: false, affinityScore: 0, reason: "Excluded non-Spanish region prefix" };
+  }
+
+  if (
+    !allowSpain &&
+    (SPAIN_PREFIX_PATTERN.test(entry.name) || SPAIN_PREFIX_PATTERN.test(entry.group))
+  ) {
+    return { allowed: false, affinityScore: 0, reason: "Excluded Spain (ES) prefix" };
+  }
+
+  for (const pattern of globalExcludePatterns) {
+    const foldedPattern = foldText(pattern);
+    if (
+      allowSpain &&
+      (foldedPattern === "espana" || foldedPattern === "spain" || foldedPattern === "movistar")
+    ) {
+      continue;
+    }
+    if (containsTokenPattern(combinedText, foldedPattern)) {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: `Excluded by global pattern "${pattern}"`,
+      };
+    }
+  }
+
+  if (EL_SALVADOR_HINT_PATTERN.test(combinedText)) {
+    return { allowed: true, affinityScore: 3 };
+  }
+
+  const tldMatch = tvgId.match(TVG_TLD_PATTERN);
+  const tld = tldMatch?.[1]?.toLowerCase();
+  if ((tld && LATAM_TVG_TLDS.has(tld)) || LATAM_HINT_PATTERN.test(combinedText)) {
+    return { allowed: true, affinityScore: 2 };
+  }
+
+  return { allowed: true, affinityScore: 1 };
+}

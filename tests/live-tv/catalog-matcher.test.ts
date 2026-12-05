@@ -1,0 +1,126 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { evaluateLatinoFilter } from "@/lib/live-tv/catalog/language-filter";
+import { matchCatalogChannel, normalizeChannelName } from "@/lib/live-tv/catalog/matcher";
+import type { LiveCatalogConfig } from "@/lib/live-tv/catalog/schema";
+import type { RawM3uEntry } from "@/lib/live-tv/types";
+
+const makeEntry = (overrides: Partial<RawM3uEntry>): RawM3uEntry => ({
+  name: "Test",
+  url: "https://example.com/live.m3u8",
+  group: "General",
+  headers: {},
+  rawExtinfAttributes: {},
+  rawVlcOpts: [],
+  ...overrides,
+});
+
+const sampleCatalog: LiveCatalogConfig = {
+  version: 1,
+  sources: { curatedUrls: [], githubQueries: [] },
+  globalExcludePatterns: [
+    "españa",
+    "spain",
+    "movistar",
+    "brasil",
+    "macedonia",
+    "australia",
+    "germany",
+    "bundesliga",
+  ],
+  channels: [
+    { id: "canal-2-sv", name: "Canal 2", group: "El Salvador", aliases: ["canal 2", "tcs canal 2"] },
+    {
+      id: "canal-21-sv",
+      name: "Canal 21",
+      group: "El Salvador",
+      aliases: ["canal 21", "megavision canal 21"],
+    },
+    { id: "espn", name: "ESPN", group: "Deportes", aliases: ["espn", "espn latino", "espn sur", "espn norte"] },
+    { id: "espn-2", name: "ESPN 2", group: "Deportes", aliases: ["espn 2", "espn2"] },
+    { id: "hbo", name: "HBO", group: "Cine y Series", aliases: ["hbo", "hbo latino", "hbo este"] },
+    { id: "hbo-2", name: "HBO 2", group: "Cine y Series", aliases: ["hbo 2", "hbo2"] },
+    {
+      id: "sky-sports",
+      name: "Sky Sports",
+      group: "Deportes",
+      aliases: ["sky sports", "sky sport laliga"],
+      allowSpain: false,
+    },
+  ],
+};
+
+describe("catalog language filter & matcher", () => {
+  it("normalizes quality tags, brackets, emojis, accents, and leading channel numbers", () => {
+    assert.equal(
+      normalizeChannelName("228 | HBO Latino (1080p) FHD [Not 24/7] 🎬"),
+      "hbo latino",
+    );
+    assert.equal(normalizeChannelName("ESPN 2 HD (720p)"), "espn 2");
+  });
+
+  it("prevents numeric collisions between ESPN vs ESPN 2, HBO vs HBO 2, and Canal 2 vs Canal 21", () => {
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "ESPN 2 HD (1080p)" }), sampleCatalog)?.channel.id,
+      "espn-2",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "ESPN Latino HD" }), sampleCatalog)?.channel.id,
+      "espn",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "HBO 2 (720p)" }), sampleCatalog)?.channel.id,
+      "hbo-2",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "Canal 21 El Salvador" }), sampleCatalog)?.channel.id,
+      "canal-21-sv",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "Canal 2 TCS" }), sampleCatalog)?.channel.id,
+      "canal-2-sv",
+    );
+  });
+
+  it("rejects Spain (.es / España) and non-Spanish feeds while boosting Latino/El Salvador feeds", () => {
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({ name: "HBO España HD", tvgId: "HBO.es@HD" }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({ name: "Sky Folk TV", tvgId: "SkyFolkTV.mk@SD" }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({ name: "Sky Sport Bundesliga 1", group: "DE Sports" }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    const latam = evaluateLatinoFilter(
+      makeEntry({ name: "HBO Latino HD", tvgId: "HBO.mx@HD", group: "Cine Latino" }),
+      sampleCatalog.globalExcludePatterns,
+    );
+    const neutral = evaluateLatinoFilter(
+      makeEntry({ name: "HBO HD", group: "Cine" }),
+      sampleCatalog.globalExcludePatterns,
+    );
+    assert.equal(latam.allowed, true);
+    assert.equal(neutral.allowed, true);
+    assert.ok(latam.affinityScore > neutral.affinityScore);
+  });
+
+  it("returns null for uncatalogued channels", () => {
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "Random Local TV Ecuador" }), sampleCatalog),
+      null,
+    );
+  });
+});
