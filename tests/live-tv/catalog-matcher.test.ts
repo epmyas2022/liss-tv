@@ -146,6 +146,13 @@ describe("catalog language filter & matcher", () => {
     );
     assert.equal(
       matchCatalogChannel(
+        makeEntry({ name: "Canal 2 El Salvador", tvgId: "Canal2Gualeguay.ar@SD", group: "El Salvador" }),
+        svCatalog,
+      ),
+      null,
+    );
+    assert.equal(
+      matchCatalogChannel(
         makeEntry({ name: "Canal 2", tvgId: "Canal2.sv@HD", group: "El Salvador" }),
         svCatalog,
       )?.channel.id,

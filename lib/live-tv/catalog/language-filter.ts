@@ -122,6 +122,15 @@ export function evaluateLatinoFilter(
   );
 
   if (requireCountry === "sv") {
+    const tldMatch = tvgId.match(TVG_TLD_PATTERN);
+    const tld = tldMatch?.[1]?.toLowerCase();
+    if (tld && tld !== "sv") {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: `Excluded non-SV tvg-id country (.${tld}) for El Salvador channel`,
+      };
+    }
     const hasSvSignal =
       /\.sv(?:@|$)/i.test(tvgId) || EL_SALVADOR_HINT_PATTERN.test(combinedText);
     if (!hasSvSignal) {
