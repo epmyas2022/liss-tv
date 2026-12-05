@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { inspectMpegTsCodecs, isMpegTsBytes } from "@/lib/live-tv/mpegts";
+import {
+  inspectMpegTsCodecs,
+  isInterlacedH264Sample,
+  isMpegTsBytes,
+} from "@/lib/live-tv/mpegts";
 
 function buildPatPacket(pmtPid: number): Uint8Array {
   const pkt = new Uint8Array(188).fill(0xff);
@@ -66,5 +70,18 @@ describe("mpegts codec inspection", () => {
     const aacInfo = inspectMpegTsCodecs(aacStream);
     assert.deepEqual(aacInfo.streamTypes, [0x1b, 0x0f]);
     assert.equal(aacInfo.needsAudioTranscode, false);
+  });
+
+  it("detects interlaced H.264 (frame_mbs_only_flag=0) vs progressive H.264 (frame_mbs_only_flag=1)", () => {
+    // Baseline profile (66), level 3.1 (31):
+    // seq_parameter_set_id=0 (1), log2_max_frame_num_minus4=0 (1), pic_order_cnt_type=0 (1),
+    // log2_max_pic_order_cnt_lsb_minus4=0 (1), max_num_ref_frames=0 (1), gaps=0 (0),
+    // width=0 (1), height=0 (1), frame_mbs_only_flag=0 (interlaced) vs 1 (progressive)
+    // Bits: 1111 1011 0... => 0xfb 0x00 (interlaced) vs 1111 1011 1... => 0xfb 0x80 (progressive)
+    const interlaced = new Uint8Array([0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1f, 0xfb, 0x00]);
+    const progressive = new Uint8Array([0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1f, 0xfb, 0x80]);
+
+    assert.equal(isInterlacedH264Sample(interlaced), true);
+    assert.equal(isInterlacedH264Sample(progressive), false);
   });
 });

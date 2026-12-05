@@ -1,5 +1,9 @@
 import { Agent } from "undici";
-import { inspectMpegTsCodecs, isMpegTsBytes } from "@/lib/live-tv/mpegts";
+import {
+  inspectMpegTsCodecs,
+  isInterlacedH264Sample,
+  isMpegTsBytes,
+} from "@/lib/live-tv/mpegts";
 import type {
   ChannelProbeResult,
   ChannelProbeStatus,
@@ -255,8 +259,8 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
 
 const SEGMENT_HTML_CONTENT_TYPE_PATTERN = /\b(text\/html|application\/xhtml\+xml)\b/i;
 const SEGMENT_HTML_BODY_PATTERN = /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml\b)/i;
-const SEGMENT_PEEK_BYTES = 8 * 1024;
-const SEGMENT_RANGE_HEADER = "bytes=0-8191";
+const SEGMENT_PEEK_BYTES = 16 * 1024;
+const SEGMENT_RANGE_HEADER = "bytes=0-16383";
 const AAC_STREAM_TYPES = new Set<number>([0x0f, 0x11]);
 const INCOMPATIBLE_HLS_AUDIO_TYPES = new Set<number>([0x03, 0x04, 0x81, 0x87]);
 const INCOMPATIBLE_HLS_VIDEO_TYPES = new Set<number>([0x02, 0x24]);
@@ -290,6 +294,10 @@ function findIncompatibleHlsCodecReason(sample: Uint8Array): string | null {
     return `Segment uses browser-incompatible video codec (PMT: ${formatted})`;
   }
 
+  if (hasH264Video && isInterlacedH264Sample(sample)) {
+    return "Segment uses interlaced H.264 (1080i/576i) incompatible with browser MSE";
+  }
+
   return null;
 }
 
@@ -315,7 +323,10 @@ async function readSegmentSample(res: Response): Promise<Uint8Array> {
         if (!isMpegTsBytes(merged)) {
           break;
         }
-        if (inspectMpegTsCodecs(merged).streamTypes.length > 0) {
+        if (isInterlacedH264Sample(merged)) {
+          return merged;
+        }
+        if (totalBytes >= 4096 && inspectMpegTsCodecs(merged).streamTypes.length > 0) {
           return merged;
         }
       }

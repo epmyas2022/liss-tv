@@ -17,6 +17,155 @@ export interface MpegTsCodecInfo {
   needsAudioTranscode: boolean;
 }
 
+const HIGH_PROFILE_IDCS = new Set<number>([
+  100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134,
+]);
+
+function stripEmulationPreventionBytes(nalPayload: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < nalPayload.byteLength; i += 1) {
+    if (i >= 2 && nalPayload[i] === 0x03 && nalPayload[i - 1] === 0x00 && nalPayload[i - 2] === 0x00) {
+      continue;
+    }
+    out.push(nalPayload[i]);
+  }
+  return Uint8Array.from(out);
+}
+
+class BitReader {
+  private bitPos = 0;
+  private readonly buf: Uint8Array;
+  private readonly totalBits: number;
+
+  constructor(buf: Uint8Array) {
+    this.buf = buf;
+    this.totalBits = buf.byteLength * 8;
+  }
+
+  readBits(count: number): number | null {
+    if (this.bitPos + count > this.totalBits) return null;
+    let value = 0;
+    for (let i = 0; i < count; i += 1) {
+      const byteIdx = this.bitPos >> 3;
+      const bitIdx = 7 - (this.bitPos & 7);
+      value = (value << 1) | ((this.buf[byteIdx] >> bitIdx) & 1);
+      this.bitPos += 1;
+    }
+    return value;
+  }
+
+  readUE(): number | null {
+    let zeros = 0;
+    while (this.bitPos < this.totalBits) {
+      const bit = this.readBits(1);
+      if (bit === null) return null;
+      if (bit === 1) break;
+      zeros += 1;
+      if (zeros > 31) return null;
+    }
+    if (zeros === 0) return 0;
+    const suffix = this.readBits(zeros);
+    if (suffix === null) return null;
+    return ((1 << zeros) - 1) + suffix;
+  }
+
+  readSE(): number | null {
+    const ue = this.readUE();
+    if (ue === null) return null;
+    return (ue & 1) === 1 ? (ue + 1) >> 1 : -(ue >> 1);
+  }
+}
+
+function parseH264SpsFrameMbsOnlyFlag(rawSpsNal: Uint8Array): number | null {
+  if (rawSpsNal.byteLength < 5) return null;
+  const rbsp = stripEmulationPreventionBytes(rawSpsNal.subarray(1));
+  const reader = new BitReader(rbsp);
+
+  const profileIdc = reader.readBits(8);
+  const constraints = reader.readBits(8);
+  const levelIdc = reader.readBits(8);
+  if (profileIdc === null || constraints === null || levelIdc === null) return null;
+
+  if (reader.readUE() === null) return null; // seq_parameter_set_id
+
+  if (HIGH_PROFILE_IDCS.has(profileIdc)) {
+    const chromaFormatIdc = reader.readUE();
+    if (chromaFormatIdc === null) return null;
+    if (chromaFormatIdc === 3 && reader.readBits(1) === null) return null;
+    if (reader.readUE() === null || reader.readUE() === null) return null;
+    if (reader.readBits(1) === null) return null;
+    const scalingMatrixPresent = reader.readBits(1);
+    if (scalingMatrixPresent === null) return null;
+    if (scalingMatrixPresent === 1) {
+      const listCount = chromaFormatIdc !== 3 ? 8 : 12;
+      for (let i = 0; i < listCount; i += 1) {
+        const listPresent = reader.readBits(1);
+        if (listPresent === null) return null;
+        if (listPresent === 1) {
+          const size = i < 6 ? 16 : 64;
+          let lastScale = 8;
+          let nextScale = 8;
+          for (let j = 0; j < size; j += 1) {
+            if (nextScale !== 0) {
+              const delta = reader.readSE();
+              if (delta === null) return null;
+              nextScale = (lastScale + delta + 256) % 256;
+            }
+            lastScale = nextScale === 0 ? lastScale : nextScale;
+          }
+        }
+      }
+    }
+  }
+
+  if (reader.readUE() === null) return null; // log2_max_frame_num_minus4
+  const picOrderCntType = reader.readUE();
+  if (picOrderCntType === null) return null;
+  if (picOrderCntType === 0) {
+    if (reader.readUE() === null) return null;
+  } else if (picOrderCntType === 1) {
+    if (reader.readBits(1) === null || reader.readSE() === null || reader.readSE() === null) {
+      return null;
+    }
+    const numRefFramesInCycle = reader.readUE();
+    if (numRefFramesInCycle === null || numRefFramesInCycle > 256) return null;
+    for (let i = 0; i < numRefFramesInCycle; i += 1) {
+      if (reader.readSE() === null) return null;
+    }
+  }
+
+  if (reader.readUE() === null) return null; // max_num_ref_frames
+  if (reader.readBits(1) === null) return null; // gaps_in_frame_num_value_allowed_flag
+  if (reader.readUE() === null) return null; // pic_width_in_mbs_minus1
+  if (reader.readUE() === null) return null; // pic_height_in_map_units_minus1
+
+  return reader.readBits(1); // frame_mbs_only_flag (0 = interlaced, 1 = progressive)
+}
+
+/**
+ * Inspects a media sample (MPEG-TS or Annex-B H.264) for an H.264 SPS NAL unit
+ * with `frame_mbs_only_flag === 0` (interlaced PAFF/MBAFF), which Chrome/Edge MSE
+ * fails to decode with PIPELINE_ERROR_DECODE.
+ */
+export function isInterlacedH264Sample(bytes: Uint8Array): boolean {
+  const limit = bytes.byteLength - 6;
+  for (let i = 0; i < limit; i += 1) {
+    if (
+      bytes[i] === 0x00 &&
+      bytes[i + 1] === 0x00 &&
+      bytes[i + 2] === 0x01 &&
+      (bytes[i + 3] & 0x1f) === 7
+    ) {
+      const sliceEnd = Math.min(bytes.byteLength, i + 3 + 96);
+      const frameMbsOnly = parseH264SpsFrameMbsOnlyFlag(bytes.subarray(i + 3, sliceEnd));
+      if (frameMbsOnly !== null) {
+        return frameMbsOnly === 0;
+      }
+    }
+  }
+  return false;
+}
+
 let cachedFfmpegAvailable: boolean | null = null;
 
 export function isFfmpegAvailable(): boolean {
