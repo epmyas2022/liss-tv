@@ -21,6 +21,7 @@
       { "query": "deportes latino", "days": 45, "maxRepos": 12, "maxFiles": 30 },
       { "query": "espn fox sports", "days": 45, "maxRepos": 12, "maxFiles": 30 },
       { "query": "sky sports tudn", "days": 60, "maxRepos": 12, "maxFiles": 25 },
+      { "query": "sky sport laliga", "days": 90, "maxRepos": 15, "maxFiles": 30 },
       { "query": "hbo cinemax tnt", "days": 60, "maxRepos": 12, "maxFiles": 30 },
       { "query": "mexico iptv", "days": 30, "maxRepos": 12, "maxFiles": 30 },
       { "query": "cable latino", "days": 60, "maxRepos": 12, "maxFiles": 25 }
@@ -89,7 +90,7 @@
     { "id": "fox-sports-premium", "name": "FOX Sports Premium", "group": "Deportes", "aliases": ["fox sports premium", "fox sports premium mexico"] },
     { "id": "fox-deportes", "name": "FOX Deportes", "group": "Deportes", "aliases": ["fox deportes"] },
     { "id": "sky-sports", "name": "Sky Sports", "group": "Deportes", "aliases": ["sky sports", "sky sports mx", "sky sports mexico", "sky sports latino", "sky sports 1"] },
-    { "id": "sky-sports-laliga", "name": "Sky Sports LaLiga", "group": "Deportes", "aliases": ["sky sports laliga", "sky sport laliga", "sky sports la liga"] },
+    { "id": "sky-sports-laliga", "name": "Sky Sports LaLiga", "group": "Deportes", "allowSpain": true, "aliases": ["sky sports laliga", "sky sport laliga", "sky sports la liga", "sky sport la liga", "sky laliga", "sky la liga", "sky sports laliga mx", "sky sports la liga mx", "sky sport la liga mx"] },
     { "id": "sky-sports-f1", "name": "Sky Sports F1", "group": "Deportes", "aliases": ["sky sports f1", "sky sport f1"] },
     { "id": "tudn", "name": "TUDN", "group": "Deportes", "aliases": ["tudn", "tudn mexico", "tudn usa", "tudn latino"] },
     { "id": "claro-sports", "name": "Claro Sports", "group": "Deportes", "aliases": ["claro sports", "claro sports 1", "claro sports latino"] },
