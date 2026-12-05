@@ -87,8 +87,13 @@ const TVG_TLD_PATTERN = /\.([a-z]{2})(?:@|$)/i;
 const EL_SALVADOR_HINT_PATTERN =
   /(?:\.sv(?:@|$)|\bel\s+salvador\b|\bsalvador\b|\btcs\b|\bmegavision\b|\bteleprensa\b)/i;
 const LATAM_HINT_PATTERN =
-  /(?:\blatino(?:america)?\b|\blatam\b|\bespanol\b|\bmexico\b|\bcolombia\b|\bargentina\b|\bchile\b|\bperu\b|\bpanregional\b|\bguatemala\b|\bhonduras\b|\bcosta\s+rica\b|\bpanama\b|\bsur\b|\bnorte\b)/i;
+  /(?:latinamerica|latam|panregional|\blatino(?:america)?\b|\bespanol\b|\bspanish\b|\bmexico\b|\bcolombia\b|\bargentina\b|\bchile\b|\bperu\b|andes|\bguatemala\b|\bhonduras\b|\bcosta\s+rica\b|\bpanama\b|\bsur\b|\bnorte\b|\bdeportes\b|telemundo|univision|unimas|galavision|estrellas|azteca)/i;
 const SPAIN_URL_HOST_PATTERN = /^https?:\/\/[^/]*\.es(?:\/|:|$)/i;
+const ENGLISH_URL_HINT_PATTERN =
+  /(?:\/usa[_-]|content_language=en\b|appname=xumo|xumo_web|duckhunting|goldenboy|cricket)/i;
+const FOREIGN_AT_REGION_PATTERN =
+  /@(?:czech|poland|hungary|romania|bulgaria|germany|france|italy|uk|australia|canada|asia|india|africa|middleeast|turkey|russia|brazil|portugal)/i;
+const US_TVG_TLD_PATTERN = /\.us\d*(?:@|$)/i;
 
 function foldText(value: string): string {
   return repairMojibake(value)
@@ -146,6 +151,13 @@ export function evaluateLatinoFilter(
     if (!allowSpain && SPAIN_TVG_TLD_PATTERN.test(tvgId)) {
       return { allowed: false, affinityScore: 0, reason: `Excluded Spain tvg-id (${tvgId})` };
     }
+    if (!allowForeignTld && FOREIGN_AT_REGION_PATTERN.test(tvgId)) {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: `Excluded foreign region suffix in tvg-id (${tvgId})`,
+      };
+    }
     const tldMatch = tvgId.match(TVG_TLD_PATTERN);
     const tld = tldMatch?.[1]?.toLowerCase();
     if (tld && NON_LATINO_TVG_TLDS.has(tld) && !allowForeignTld) {
@@ -155,6 +167,25 @@ export function evaluateLatinoFilter(
         reason: `Excluded non-Latino tvg-id country (.${tld})`,
       };
     }
+    if (
+      US_TVG_TLD_PATTERN.test(tvgId) &&
+      !LATAM_HINT_PATTERN.test(combinedText) &&
+      !EL_SALVADOR_HINT_PATTERN.test(combinedText)
+    ) {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: `Excluded non-Latino US tvg-id (${tvgId})`,
+      };
+    }
+  }
+
+  if (
+    ENGLISH_URL_HINT_PATTERN.test(entry.url) &&
+    !LATAM_HINT_PATTERN.test(combinedText) &&
+    !EL_SALVADOR_HINT_PATTERN.test(combinedText)
+  ) {
+    return { allowed: false, affinityScore: 0, reason: "Excluded English/US stream URL" };
   }
 
   if (!allowSpain && SPAIN_URL_HOST_PATTERN.test(entry.url)) {

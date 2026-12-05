@@ -204,4 +204,42 @@ describe("catalog language filter & matcher", () => {
       null,
     );
   });
+
+  it("rejects US-English / Czech / Xumo-EN / Cricket feeds while keeping US-origin LatAm/Panregional feeds", () => {
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({
+          name: "Syfy",
+          tvgId: "Syfy.HD.us2",
+          url: "http://23.237.104.106:8080/USA_SYFY/index.m3u8",
+        }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({ name: "AXN", tvgId: "AXNWhite.us@CzechRepublic" }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({
+          name: "Space",
+          url: "https://x.example/playlist.m3u8?ads._fw_content_language=en&ads.appName=xumo",
+        }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateLatinoFilter(
+        makeEntry({ name: "HBO", tvgId: "HBOLatinAmerica.us@HD" }),
+        sampleCatalog.globalExcludePatterns,
+      ).allowed,
+      true,
+    );
+  });
 });
