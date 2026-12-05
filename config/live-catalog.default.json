@@ -8,9 +8,44 @@
         "regionHint": "sv"
       },
       {
+        "name": "iptv-org Mexico",
+        "url": "https://iptv-org.github.io/iptv/countries/mx.m3u",
+        "regionHint": "latam"
+      },
+      {
+        "name": "iptv-org Colombia",
+        "url": "https://iptv-org.github.io/iptv/countries/co.m3u",
+        "regionHint": "latam"
+      },
+      {
+        "name": "iptv-org Argentina",
+        "url": "https://iptv-org.github.io/iptv/countries/ar.m3u",
+        "regionHint": "latam"
+      },
+      {
+        "name": "iptv-org Chile",
+        "url": "https://iptv-org.github.io/iptv/countries/cl.m3u",
+        "regionHint": "latam"
+      },
+      {
+        "name": "iptv-org Peru",
+        "url": "https://iptv-org.github.io/iptv/countries/pe.m3u",
+        "regionHint": "latam"
+      },
+      {
         "name": "iptv-org Spanish",
         "url": "https://iptv-org.github.io/iptv/languages/spa.m3u",
         "regionHint": "latam"
+      },
+      {
+        "name": "Free-TV IPTV",
+        "url": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+        "regionHint": "global"
+      },
+      {
+        "name": "TDTChannels TV",
+        "url": "https://www.tdtchannels.com/lists/tv.m3u8",
+        "regionHint": "es"
       }
     ],
     "githubQueries": [
@@ -26,6 +61,13 @@
       { "query": "hbo cinemax tnt", "days": 60, "maxRepos": 12, "maxFiles": 30 },
       { "query": "mexico iptv", "days": 30, "maxRepos": 12, "maxFiles": 30 },
       { "query": "cable latino", "days": 60, "maxRepos": 12, "maxFiles": 25 }
+    ],
+    "gitlabQueries": [
+      { "query": "iptv latino", "days": 90, "maxRepos": 10, "maxFiles": 25 },
+      { "query": "iptv deportes", "days": 90, "maxRepos": 10, "maxFiles": 25 },
+      { "query": "iptv mexico", "days": 90, "maxRepos": 10, "maxFiles": 25 },
+      { "query": "laliga m3u", "days": 120, "maxRepos": 10, "maxFiles": 20 },
+      { "query": "canales m3u", "days": 90, "maxRepos": 10, "maxFiles": 20 }
     ]
   },
   "globalExcludePatterns": [

@@ -21,6 +21,7 @@ import {
 import { CuratedUrlDiscovery } from "@/lib/live-tv/discovery/curated-url.discovery";
 import { GitHubCodeDiscovery } from "@/lib/live-tv/discovery/github-code.discovery";
 import { GitHubRepoDiscovery } from "@/lib/live-tv/discovery/github-repo.discovery";
+import { GitLabRepoDiscovery } from "@/lib/live-tv/discovery/gitlab-repo.discovery";
 import { DiscoveryRegistry } from "@/lib/live-tv/discovery/registry";
 import {
   DEFAULT_MAX_PLAYLIST_BYTES,
@@ -241,6 +242,23 @@ async function discoverAllPlaylists(
         maxRepos: q.maxRepos,
         maxFiles: q.maxFiles,
         token: options.token,
+      });
+      warnings.push(...result.warnings);
+      addPlaylists(result.playlists);
+    }
+  }
+
+  if (catalog.sources.gitlabQueries && catalog.sources.gitlabQueries.length > 0) {
+    const gitlabRegistry = new DiscoveryRegistry([
+      new GitLabRepoDiscovery({ fetchFn }),
+    ]);
+
+    for (const q of catalog.sources.gitlabQueries) {
+      const result = await gitlabRegistry.discover({
+        query: q.query,
+        days: q.days,
+        maxRepos: q.maxRepos,
+        maxFiles: q.maxFiles,
       });
       warnings.push(...result.warnings);
       addPlaylists(result.playlists);

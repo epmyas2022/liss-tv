@@ -31,6 +31,7 @@ export interface LiveCatalogConfig {
   sources: {
     curatedUrls: CuratedSourceDef[];
     githubQueries: GitHubQueryDef[];
+    gitlabQueries?: GitHubQueryDef[];
   };
   globalExcludePatterns: string[];
   channels: CatalogChannelDef[];
@@ -114,23 +115,23 @@ function parseCuratedSources(raw: unknown): CuratedSourceDef[] {
   });
 }
 
-function parseGitHubQueries(raw: unknown): GitHubQueryDef[] {
+function parseRepoQueries(raw: unknown, fieldName: string): GitHubQueryDef[] {
   if (!Array.isArray(raw)) {
-    throw new Error('Invalid catalog config: "sources.githubQueries" must be an array');
+    throw new Error(`Invalid catalog config: "sources.${fieldName}" must be an array`);
   }
   return raw.map((item, idx) => {
     if (!isRecord(item)) {
-      throw new Error(`Invalid catalog config: "sources.githubQueries[${idx}]" must be an object`);
+      throw new Error(`Invalid catalog config: "sources.${fieldName}[${idx}]" must be an object`);
     }
-    const query = readNonEmptyString(item.query, `sources.githubQueries[${idx}].query`);
-    const days = readOptionalPositiveInt(item.days, `sources.githubQueries[${idx}].days`);
+    const query = readNonEmptyString(item.query, `sources.${fieldName}[${idx}].query`);
+    const days = readOptionalPositiveInt(item.days, `sources.${fieldName}[${idx}].days`);
     const maxRepos = readOptionalPositiveInt(
       item.maxRepos,
-      `sources.githubQueries[${idx}].maxRepos`,
+      `sources.${fieldName}[${idx}].maxRepos`,
     );
     const maxFiles = readOptionalPositiveInt(
       item.maxFiles,
-      `sources.githubQueries[${idx}].maxFiles`,
+      `sources.${fieldName}[${idx}].maxFiles`,
     );
     return {
       query,
@@ -214,7 +215,11 @@ export function parseLiveCatalogConfig(raw: unknown): LiveCatalogConfig {
   }
 
   const curatedUrls = parseCuratedSources(raw.sources.curatedUrls);
-  const githubQueries = parseGitHubQueries(raw.sources.githubQueries);
+  const githubQueries = parseRepoQueries(raw.sources.githubQueries, "githubQueries");
+  const gitlabQueries =
+    raw.sources.gitlabQueries !== undefined
+      ? parseRepoQueries(raw.sources.gitlabQueries, "gitlabQueries")
+      : undefined;
   const globalExcludePatterns = readStringArray(
     raw.globalExcludePatterns,
     "globalExcludePatterns",
@@ -223,7 +228,11 @@ export function parseLiveCatalogConfig(raw: unknown): LiveCatalogConfig {
 
   return {
     version: 1,
-    sources: { curatedUrls, githubQueries },
+    sources: {
+      curatedUrls,
+      githubQueries,
+      ...(gitlabQueries ? { gitlabQueries } : {}),
+    },
     globalExcludePatterns,
     channels,
   };
