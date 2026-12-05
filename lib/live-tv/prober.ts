@@ -88,6 +88,71 @@ function isMediaPlaylist(body: string): boolean {
   return body.includes("#EXTINF") || body.includes("#EXT-X-TARGETDURATION");
 }
 
+export interface HlsMasterVariant {
+  url: string;
+  resolutionHeight?: number;
+  bandwidth?: number;
+}
+
+const STREAM_INF_RESOLUTION_PATTERN = /RESOLUTION=\s*\d+\s*x\s*(\d+)/i;
+const STREAM_INF_BANDWIDTH_PATTERN = /(?:^|,)BANDWIDTH=\s*(\d+)/i;
+const MAX_MASTER_VARIANT_ATTEMPTS = 3;
+
+export function parseMasterVariants(body: string, baseUrl: string): HlsMasterVariant[] {
+  const lines = body.split(/\r?\n/);
+  const variants: HlsMasterVariant[] = [];
+  let pendingAttrs: { resolutionHeight?: number; bandwidth?: number } | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (trimmed.startsWith("#EXT-X-STREAM-INF:")) {
+      const attrs = trimmed.slice("#EXT-X-STREAM-INF:".length);
+      const resMatch = attrs.match(STREAM_INF_RESOLUTION_PATTERN);
+      const bwMatch = attrs.match(STREAM_INF_BANDWIDTH_PATTERN);
+      const parsedHeight = resMatch ? Number.parseInt(resMatch[1], 10) : undefined;
+      const parsedBandwidth = bwMatch ? Number.parseInt(bwMatch[1], 10) : undefined;
+      pendingAttrs = {
+        resolutionHeight:
+          parsedHeight !== undefined && Number.isFinite(parsedHeight) && parsedHeight > 0
+            ? parsedHeight
+            : undefined,
+        bandwidth:
+          parsedBandwidth !== undefined && Number.isFinite(parsedBandwidth) && parsedBandwidth > 0
+            ? parsedBandwidth
+            : undefined,
+      };
+      continue;
+    }
+
+    if (trimmed.startsWith("#")) continue;
+
+    let resolved: string;
+    try {
+      resolved = resolveUrl(trimmed, baseUrl);
+    } catch {
+      pendingAttrs = null;
+      continue;
+    }
+
+    variants.push({
+      url: resolved,
+      resolutionHeight: pendingAttrs?.resolutionHeight,
+      bandwidth: pendingAttrs?.bandwidth,
+    });
+    pendingAttrs = null;
+  }
+
+  variants.sort((a, b) => {
+    const heightDiff = (b.resolutionHeight ?? -1) - (a.resolutionHeight ?? -1);
+    if (heightDiff !== 0) return heightDiff;
+    return (b.bandwidth ?? -1) - (a.bandwidth ?? -1);
+  });
+
+  return variants;
+}
+
 function extractFirstUri(body: string, baseUrl: string): string | null {
   const lines = body.split(/\r?\n/);
   for (const rawLine of lines) {
@@ -355,6 +420,7 @@ export async function probeChannel(
   const makeAliveOrSlow = (
     httpStatus: number,
     format: LiveStreamFormat,
+    quality: { resolutionHeight?: number; bandwidth?: number } = {},
   ): ChannelProbeResult => {
     const durationMs = Date.now() - startedAt;
     if (maxLatencyMs !== undefined && maxLatencyMs > 0 && durationMs > maxLatencyMs) {
@@ -374,6 +440,10 @@ export async function probeChannel(
       httpStatus,
       format,
       durationMs,
+      ...(quality.resolutionHeight !== undefined
+        ? { resolutionHeight: quality.resolutionHeight }
+        : {}),
+      ...(quality.bandwidth !== undefined ? { bandwidth: quality.bandwidth } : {}),
     };
   };
 
@@ -414,38 +484,70 @@ export async function probeChannel(
 
     let mediaBody = inspected.body;
     let mediaUrl = effectiveUrl;
+    let selectedQuality: { resolutionHeight?: number; bandwidth?: number } = {};
 
     if (isMasterPlaylist(mediaBody)) {
-      const variantUrl = extractFirstUri(mediaBody, effectiveUrl);
-      if (!variantUrl) {
+      const variants = parseMasterVariants(mediaBody, effectiveUrl);
+      if (variants.length === 0) {
         return makeResult(false, "empty_playlist", {
           reason: "Master playlist has no variant streams",
         });
       }
 
-      const variantRes = await probeFetch(fetchFn, variantUrl, {
-        headers,
-        signal: AbortSignal.timeout(timeoutMs),
-        redirect: "follow",
-      });
+      const maxAttempts = Math.min(variants.length, MAX_MASTER_VARIANT_ATTEMPTS);
+      let resolvedVariant = false;
+      let lastFailure: { httpStatus?: number; reason: string } = {
+        reason: "Variant is not a valid HLS media playlist",
+      };
 
-      if (!variantRes.ok) {
-        await variantRes.body?.cancel().catch(() => undefined);
-        return makeResult(false, "dead_variant", {
-          httpStatus: variantRes.status,
-          reason: `Variant returned HTTP ${variantRes.status}`,
-        });
+      for (let i = 0; i < maxAttempts; i += 1) {
+        const candidate = variants[i];
+        let variantRes: Response;
+        try {
+          variantRes = await probeFetch(fetchFn, candidate.url, {
+            headers,
+            signal: AbortSignal.timeout(timeoutMs),
+            redirect: "follow",
+          });
+        } catch (error: unknown) {
+          lastFailure = {
+            reason: error instanceof Error ? error.message : String(error),
+          };
+          continue;
+        }
+
+        if (!variantRes.ok) {
+          await variantRes.body?.cancel().catch(() => undefined);
+          lastFailure = {
+            httpStatus: variantRes.status,
+            reason: `Variant returned HTTP ${variantRes.status}`,
+          };
+          continue;
+        }
+
+        const candidateUrl = variantRes.url || candidate.url;
+        const variantInspected = await inspectInitialResponse(variantRes);
+        if (variantInspected.kind !== "hls" || !isMediaPlaylist(variantInspected.body)) {
+          lastFailure = {
+            httpStatus: variantRes.status,
+            reason: "Variant is not a valid HLS media playlist",
+          };
+          continue;
+        }
+
+        mediaUrl = candidateUrl;
+        mediaBody = variantInspected.body;
+        selectedQuality = {
+          resolutionHeight: candidate.resolutionHeight,
+          bandwidth: candidate.bandwidth,
+        };
+        resolvedVariant = true;
+        break;
       }
 
-      mediaUrl = variantRes.url || variantUrl;
-      const variantInspected = await inspectInitialResponse(variantRes);
-      if (variantInspected.kind !== "hls" || !isMediaPlaylist(variantInspected.body)) {
-        return makeResult(false, "dead_variant", {
-          httpStatus: variantRes.status,
-          reason: "Variant is not a valid HLS media playlist",
-        });
+      if (!resolvedVariant) {
+        return makeResult(false, "dead_variant", lastFailure);
       }
-      mediaBody = variantInspected.body;
     } else if (!isMediaPlaylist(mediaBody)) {
       return makeResult(false, "empty_playlist", {
         reason: "HLS manifest contains no media segments or variants",
@@ -474,7 +576,7 @@ export async function probeChannel(
       }
     }
 
-    return makeAliveOrSlow(response.status, "hls");
+    return makeAliveOrSlow(response.status, "hls", selectedQuality);
   } catch (error: unknown) {
     const classified = classifyError(error);
     return makeResult(false, classified.status, { reason: classified.reason });

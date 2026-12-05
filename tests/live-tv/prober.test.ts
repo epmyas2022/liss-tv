@@ -52,6 +52,77 @@ describe("probeChannel & probeChannels", () => {
     assert.equal(result.status, "alive");
   });
 
+  it("picks the highest-resolution HLS master variant and reports resolutionHeight & bandwidth", async () => {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://tv.example/master.m3u8") {
+        return new Response(
+          [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+            "low.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080",
+            "high.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2200000,RESOLUTION=1280x720",
+            "mid.m3u8",
+          ].join("\n"),
+          { status: 200 },
+        );
+      }
+      if (url === "https://tv.example/high.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n", { status: 200 });
+      }
+      if (url === "https://tv.example/seg.ts") {
+        return new Response(new Uint8Array([0x47, 0x40, 0x00]), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await probeChannel(makeEntry("https://tv.example/master.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+    assert.equal(result.alive, true);
+    assert.equal(result.resolutionHeight, 1080);
+    assert.equal(result.bandwidth, 4_500_000);
+  });
+
+  it("falls back to next highest HLS variant when the top variant returns HTTP error", async () => {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://tv.example/master.m3u8") {
+        return new Response(
+          [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080",
+            "dead-1080.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720",
+            "alive-720.m3u8",
+          ].join("\n"),
+          { status: 200 },
+        );
+      }
+      if (url === "https://tv.example/dead-1080.m3u8") {
+        return new Response("gone", { status: 404 });
+      }
+      if (url === "https://tv.example/alive-720.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg720.ts\n", { status: 200 });
+      }
+      if (url === "https://tv.example/seg720.ts") {
+        return new Response(new Uint8Array([0x47, 0x40, 0x00]), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await probeChannel(makeEntry("https://tv.example/master.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+    assert.equal(result.alive, true);
+    assert.equal(result.resolutionHeight, 720);
+    assert.equal(result.bandwidth, 2_500_000);
+  });
+
   it("classifies http_error, not_hls, dead_segment, and timeout accurately", async () => {
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
