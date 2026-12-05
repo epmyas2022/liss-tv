@@ -1,0 +1,115 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  classifyQualityTier,
+  inferNameResolutionHeight,
+  resolveEffectiveHeight,
+} from "@/lib/live-tv/catalog/quality";
+import {
+  buildCanonicalOutputEntry,
+  selectBestCandidate,
+  type ProbedCatalogCandidate,
+} from "@/lib/live-tv/catalog/ranker";
+import type { CatalogChannelDef } from "@/lib/live-tv/catalog/schema";
+import type { ChannelProbeResult, RawM3uEntry } from "@/lib/live-tv/types";
+
+const makeCandidate = (
+  name: string,
+  url: string,
+  overrides: Partial<ChannelProbeResult> & { affinityScore?: number; fromSeed?: boolean } = {},
+): ProbedCatalogCandidate => {
+  const entry: RawM3uEntry = {
+    name,
+    url,
+    group: "Cine",
+    logo: "https://logo.example/hbo.png",
+    headers: {},
+    rawExtinfAttributes: {},
+    rawVlcOpts: [],
+  };
+  return {
+    affinityScore: overrides.affinityScore ?? 2,
+    fromSeed: overrides.fromSeed ?? false,
+    probe: {
+      entry,
+      alive: overrides.alive ?? true,
+      status: overrides.status ?? "alive",
+      format: overrides.format ?? "hls",
+      durationMs: overrides.durationMs ?? 400,
+      resolutionHeight: overrides.resolutionHeight,
+      bandwidth: overrides.bandwidth,
+    },
+  };
+};
+
+describe("quality & HD-first candidate ranker", () => {
+  it("classifies resolution heights and trusts probed resolutionHeight over misleading name labels", () => {
+    assert.equal(classifyQualityTier(2160), "4k");
+    assert.equal(classifyQualityTier(1080), "fhd");
+    assert.equal(classifyQualityTier(720), "hd");
+    assert.equal(classifyQualityTier(480), "sd");
+    assert.equal(classifyQualityTier(undefined), "unknown");
+
+    const lyingHd = makeCandidate("HBO FHD 1080p", "https://a.example/fake.m3u8", {
+      resolutionHeight: 480,
+      durationMs: 120,
+    });
+    assert.equal(inferNameResolutionHeight(lyingHd.probe.entry), 1080);
+    assert.equal(resolveEffectiveHeight(lyingHd.probe.entry, 480), 480);
+
+    const realHd = makeCandidate("HBO", "https://b.example/real.m3u8", {
+      resolutionHeight: 1080,
+      durationMs: 600,
+    });
+    const winner = selectBestCandidate([lyingHd, realHd]);
+    assert.equal(winner?.candidate.probe.entry.url, "https://b.example/real.m3u8");
+    assert.equal(winner?.tier, "fhd");
+  });
+
+  it("ranks Latino affinity > quality tier > HLS over MPEG-TS > lowest latency, ignoring dead streams", () => {
+    const dead4k = makeCandidate("HBO 4K", "https://dead.example/4k.m3u8", {
+      alive: false,
+      status: "timeout",
+      resolutionHeight: 2160,
+    });
+    const mpegts1080 = makeCandidate("HBO HD", "https://ts.example/live.ts", {
+      format: "mpegts",
+      resolutionHeight: 1080,
+      durationMs: 100,
+    });
+    const hls1080Slow = makeCandidate("HBO HD", "https://hls-slow.example/live.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 900,
+    });
+    const hls1080Fast = makeCandidate("HBO HD", "https://hls-fast.example/live.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 250,
+    });
+
+    const winner = selectBestCandidate([dead4k, mpegts1080, hls1080Slow, hls1080Fast]);
+    assert.equal(winner?.candidate.probe.entry.url, "https://hls-fast.example/live.m3u8");
+  });
+
+  it("builds a clean canonical M3U entry preserving catalog name, group, and preferred logo", () => {
+    const channel: CatalogChannelDef = {
+      id: "hbo",
+      name: "HBO",
+      group: "Cine y Series",
+      aliases: ["hbo"],
+      logo: "https://preferred.example/hbo.png",
+    };
+    const winner = selectBestCandidate([
+      makeCandidate("HBO Latino (1080p)", "https://hls.example/hbo.m3u8", {
+        resolutionHeight: 1080,
+      }),
+    ]);
+    assert.ok(winner);
+    const entry = buildCanonicalOutputEntry(channel, winner);
+    assert.equal(entry.name, "HBO");
+    assert.equal(entry.group, "Cine y Series");
+    assert.equal(entry.logo, "https://preferred.example/hbo.png");
+    assert.equal(entry.url, "https://hls.example/hbo.m3u8");
+  });
+});
