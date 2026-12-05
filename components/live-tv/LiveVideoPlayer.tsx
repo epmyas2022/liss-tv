@@ -1,12 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  MediaPlayer,
-  MediaProvider,
-  type HLSProvider,
-  type MediaPlayerInstance,
-} from "@vidstack/react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Loader2,
   Maximize2,
@@ -17,19 +11,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
+import { LiveHlsPlayer } from "@/components/live-tv/LiveHlsPlayer";
 import { LiveMpegTsPlayer } from "@/components/live-tv/LiveMpegTsPlayer";
 import type { LiveStreamFormat, PublicLiveChannel } from "@/lib/live-tv/types";
-
-const MAX_LIVE_RECOVERIES = 4;
-
-interface HlsErrorPayload {
-  fatal?: boolean;
-  type?: string;
-  details?: string;
-  response?: {
-    code?: number;
-  };
-}
 
 interface LiveVideoPlayerProps {
   channel: PublicLiveChannel;
@@ -52,9 +36,6 @@ export function LiveVideoPlayer({
   onErrorStateChange,
   onNextChannel,
 }: LiveVideoPlayerProps) {
-  const playerRef = useRef<MediaPlayerInstance | null>(null);
-  const recoveryAttemptsRef = useRef(0);
-  const recoveringRef = useRef(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [resolvedFormat, setResolvedFormat] = useState<LiveStreamFormat | null>(
     channel.streamHint === "auto" ? null : channel.streamHint,
@@ -127,41 +108,7 @@ export function LiveVideoPlayer({
     retryNonce,
   ]);
 
-  useEffect(() => {
-    recoveryAttemptsRef.current = 0;
-    recoveringRef.current = false;
-  }, [channel.id, retryNonce]);
-
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    player.muted = muted;
-  }, [muted]);
-
-  const handleCanPlay = useCallback(() => {
-    setIsBuffering(false);
-    setHasError(false);
-    onErrorStateChange(false);
-
-    const player = playerRef.current;
-    if (!player) return;
-
-    player.play().catch(() => {
-      player.muted = true;
-      onMutedChange(true);
-      setAutoplayMuted(true);
-      player.play().catch(() => {
-        onPlayingStateChange(false);
-      });
-    });
-  }, [onErrorStateChange, onMutedChange, onPlayingStateChange]);
-
   const handleError = useCallback(() => {
-    if (recoveringRef.current) {
-      recoveringRef.current = false;
-      setIsBuffering(true);
-      return;
-    }
     setIsBuffering(false);
     setHasError(true);
     onErrorStateChange(true);
@@ -179,116 +126,39 @@ export function LiveVideoPlayer({
   }, [channel.streamHint, onErrorStateChange]);
 
   const handleUnmute = useCallback(() => {
-    const player = playerRef.current;
-    if (player) {
-      player.muted = false;
-    }
     onMutedChange(false);
     setAutoplayMuted(false);
   }, [onMutedChange]);
 
-  const handleMpegTsAutoplayMuted = useCallback(() => {
+  const handleAutoplayMuted = useCallback(() => {
     onMutedChange(true);
     setAutoplayMuted(true);
   }, [onMutedChange]);
 
+  const handlePlayingChange = useCallback(
+    (playing: boolean) => {
+      if (playing) {
+        setHasError(false);
+        onErrorStateChange(false);
+      }
+      onPlayingStateChange(playing);
+    },
+    [onErrorStateChange, onPlayingStateChange],
+  );
+
   return (
     <div className="relative w-full h-full bg-[#050507] overflow-hidden">
       {resolvedFormat === "hls" && (
-        <MediaPlayer
+        <LiveHlsPlayer
           key={playerKey}
-          ref={playerRef}
-          src={{
-            src: channel.playbackUrl,
-            type: "application/x-mpegurl",
-          }}
+          src={channel.playbackUrl}
           title={channel.name}
-          viewType="video"
-          streamType="live"
-          load="eager"
-          playsInline
-          autoPlay
           muted={muted}
-          logLevel="warn"
-          className="w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-contain"
-          onProviderChange={(provider) => {
-            if (provider?.type === "hls") {
-              const hls = provider as HLSProvider;
-              hls.config = {
-                enableWorker: true,
-                lowLatencyMode: false,
-                liveSyncDurationCount: 3,
-                liveMaxLatencyDurationCount: 10,
-                liveDurationInfinity: true,
-                maxBufferLength: 24,
-                maxMaxBufferLength: 40,
-                backBufferLength: 10,
-                maxBufferHole: 1.5,
-                nudgeMaxRetry: 8,
-                manifestLoadingMaxRetry: 4,
-                manifestLoadingTimeOut: 10000,
-                levelLoadingMaxRetry: 4,
-                fragLoadingMaxRetry: 2,
-                fragLoadingRetryDelay: 400,
-                fragLoadingTimeOut: 12000,
-              };
-              hls.onInstance((instance) => {
-                const hlsEvents = hls.ctor?.Events;
-                const hlsErrorTypes = hls.ctor?.ErrorTypes;
-                if (!hlsEvents || !hlsErrorTypes) return;
-
-                instance.on(
-                  hlsEvents.ERROR,
-                  (_event: string, data: HlsErrorPayload) => {
-                  const isExpiredSegment =
-                    data.details === "fragLoadError" &&
-                    data.response?.code === 404;
-
-                  if (!data.fatal && !isExpiredSegment) {
-                    return;
-                  }
-
-                  if (recoveryAttemptsRef.current >= MAX_LIVE_RECOVERIES) {
-                    recoveringRef.current = false;
-                    return;
-                  }
-
-                  if (
-                    isExpiredSegment ||
-                    data.type === hlsErrorTypes.NETWORK_ERROR
-                  ) {
-                    recoveryAttemptsRef.current += 1;
-                    recoveringRef.current = true;
-                    setIsBuffering(true);
-                    instance.startLoad(-1);
-                    return;
-                  }
-
-                  if (data.type === hlsErrorTypes.MEDIA_ERROR) {
-                    recoveryAttemptsRef.current += 1;
-                    recoveringRef.current = true;
-                    setIsBuffering(true);
-                    instance.recoverMediaError();
-                  }
-                });
-              });
-            }
-          }}
-          onWaiting={() => setIsBuffering(true)}
-          onPlaying={() => {
-            recoveryAttemptsRef.current = 0;
-            recoveringRef.current = false;
-            setIsBuffering(false);
-            setHasError(false);
-            onErrorStateChange(false);
-            onPlayingStateChange(true);
-          }}
-          onPause={() => onPlayingStateChange(false)}
-          onCanPlay={handleCanPlay}
+          onBufferingChange={setIsBuffering}
+          onPlayingChange={handlePlayingChange}
+          onAutoplayMuted={handleAutoplayMuted}
           onError={handleError}
-        >
-          <MediaProvider />
-        </MediaPlayer>
+        />
       )}
 
       {resolvedFormat === "mpegts" && (
@@ -298,14 +168,8 @@ export function LiveVideoPlayer({
           title={channel.name}
           muted={muted}
           onBufferingChange={setIsBuffering}
-          onPlayingChange={(playing) => {
-            if (playing) {
-              setHasError(false);
-              onErrorStateChange(false);
-            }
-            onPlayingStateChange(playing);
-          }}
-          onAutoplayMuted={handleMpegTsAutoplayMuted}
+          onPlayingChange={handlePlayingChange}
+          onAutoplayMuted={handleAutoplayMuted}
           onError={handleError}
         />
       )}
