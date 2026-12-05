@@ -414,11 +414,17 @@ export async function maintainLiveCatalog(
   registerEntries(discoveredEntries, { fromPreviousOutput: false, fromSeed: false });
 
   const probeQueue: MatchedCandidate[] = [];
+  const cap = Math.max(1, options.maxCandidatesPerChannel);
   for (const channel of catalog.channels) {
     const bucket = candidatesByChannel.get(channel.id);
     if (!bucket || bucket.length === 0) continue;
-    bucket.sort((a, b) => preliminaryCandidateScore(b) - preliminaryCandidateScore(a));
-    probeQueue.push(...bucket.slice(0, Math.max(1, options.maxCandidatesPerChannel)));
+    bucket.sort((a, b) => {
+      if (a.fromPreviousOutput !== b.fromPreviousOutput) {
+        return a.fromPreviousOutput ? -1 : 1;
+      }
+      return preliminaryCandidateScore(b) - preliminaryCandidateScore(a);
+    });
+    probeQueue.push(...bucket.slice(0, cap));
   }
 
   const matchedCandidates = probeQueue.length;

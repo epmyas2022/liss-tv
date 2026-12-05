@@ -496,6 +496,7 @@ export async function probeChannel(
 
       const maxAttempts = Math.min(variants.length, MAX_MASTER_VARIANT_ATTEMPTS);
       let resolvedVariant = false;
+      let lastFailureStatus: ChannelProbeStatus = "dead_variant";
       let lastFailure: { httpStatus?: number; reason: string } = {
         reason: "Variant is not a valid HLS media playlist",
       };
@@ -510,6 +511,7 @@ export async function probeChannel(
             redirect: "follow",
           });
         } catch (error: unknown) {
+          lastFailureStatus = "dead_variant";
           lastFailure = {
             reason: error instanceof Error ? error.message : String(error),
           };
@@ -518,6 +520,7 @@ export async function probeChannel(
 
         if (!variantRes.ok) {
           await variantRes.body?.cancel().catch(() => undefined);
+          lastFailureStatus = "dead_variant";
           lastFailure = {
             httpStatus: variantRes.status,
             reason: `Variant returned HTTP ${variantRes.status}`,
@@ -528,11 +531,38 @@ export async function probeChannel(
         const candidateUrl = variantRes.url || candidate.url;
         const variantInspected = await inspectInitialResponse(variantRes);
         if (variantInspected.kind !== "hls" || !isMediaPlaylist(variantInspected.body)) {
+          lastFailureStatus = "dead_variant";
           lastFailure = {
             httpStatus: variantRes.status,
             reason: "Variant is not a valid HLS media playlist",
           };
           continue;
+        }
+
+        if (verifySegment) {
+          const segmentUrl = extractFirstUri(variantInspected.body, candidateUrl);
+          if (!segmentUrl) {
+            lastFailureStatus = "empty_playlist";
+            lastFailure = {
+              reason: "Media playlist contains no segment URLs",
+            };
+            continue;
+          }
+
+          const segCheck = await verifySegmentReachable(
+            segmentUrl,
+            headers,
+            timeoutMs,
+            fetchFn,
+          );
+          if (!segCheck.ok) {
+            lastFailureStatus = "dead_segment";
+            lastFailure = {
+              httpStatus: segCheck.httpStatus,
+              reason: segCheck.reason ?? "Segment check failed",
+            };
+            continue;
+          }
         }
 
         mediaUrl = candidateUrl;
@@ -546,8 +576,10 @@ export async function probeChannel(
       }
 
       if (!resolvedVariant) {
-        return makeResult(false, "dead_variant", lastFailure);
+        return makeResult(false, lastFailureStatus, lastFailure);
       }
+
+      return makeAliveOrSlow(response.status, "hls", selectedQuality);
     } else if (!isMediaPlaylist(mediaBody)) {
       return makeResult(false, "empty_playlist", {
         reason: "HLS manifest contains no media segments or variants",

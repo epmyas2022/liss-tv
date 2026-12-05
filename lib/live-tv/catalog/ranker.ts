@@ -39,14 +39,14 @@ export function selectBestCandidate(
   }
 
   scored.sort((a, b) => {
-    const affinityDiff = b.candidate.affinityScore - a.candidate.affinityScore;
-    if (affinityDiff !== 0) return affinityDiff;
-
     const tierDiff = qualityTierRank(b.tier) - qualityTierRank(a.tier);
     if (tierDiff !== 0) return tierDiff;
 
     const heightDiff = (b.effectiveHeight ?? 0) - (a.effectiveHeight ?? 0);
     if (heightDiff !== 0) return heightDiff;
+
+    const affinityDiff = b.candidate.affinityScore - a.candidate.affinityScore;
+    if (affinityDiff !== 0) return affinityDiff;
 
     const aIsHls = a.candidate.probe.format === "hls" ? 1 : 0;
     const bIsHls = b.candidate.probe.format === "hls" ? 1 : 0;

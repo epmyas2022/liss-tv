@@ -21,6 +21,8 @@ export interface CatalogChannelDef {
   aliases: string[];
   excludeAliases?: string[];
   allowSpain?: boolean;
+  allowForeignTld?: boolean;
+  requireCountry?: string;
   logo?: string;
 }
 
@@ -171,6 +173,15 @@ function parseChannels(raw: unknown): CatalogChannelDef[] {
     if (item.allowSpain !== undefined && typeof item.allowSpain !== "boolean") {
       throw new Error(`Invalid catalog config: "channels[${i}].allowSpain" must be a boolean`);
     }
+    if (item.allowForeignTld !== undefined && typeof item.allowForeignTld !== "boolean") {
+      throw new Error(
+        `Invalid catalog config: "channels[${i}].allowForeignTld" must be a boolean`,
+      );
+    }
+    const requireCountry = readOptionalNonEmptyString(
+      item.requireCountry,
+      `channels[${i}].requireCountry`,
+    )?.toLowerCase();
     const logo = readOptionalNonEmptyString(item.logo, `channels[${i}].logo`);
 
     channels.push({
@@ -180,6 +191,10 @@ function parseChannels(raw: unknown): CatalogChannelDef[] {
       aliases,
       ...(excludeAliases ? { excludeAliases } : {}),
       ...(item.allowSpain !== undefined ? { allowSpain: item.allowSpain } : {}),
+      ...(item.allowForeignTld !== undefined
+        ? { allowForeignTld: item.allowForeignTld }
+        : {}),
+      ...(requireCountry ? { requireCountry } : {}),
       ...(logo ? { logo } : {}),
     });
   }

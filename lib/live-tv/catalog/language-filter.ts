@@ -9,6 +9,8 @@ export interface LatinoFilterResult {
 
 export interface LatinoFilterOptions {
   allowSpain?: boolean;
+  allowForeignTld?: boolean;
+  requireCountry?: string;
 }
 
 const NON_LATINO_TVG_TLDS = new Set<string>([
@@ -77,8 +79,8 @@ const LATAM_TVG_TLDS = new Set<string>([
 ]);
 
 const FOREIGN_PREFIX_PATTERN =
-  /(?:^|[\s|[(-])(de|uk|fr|it|br|pt|pl|ru|tr|nl|ro|gr|au|nz|mk)\s*[:|\-]/i;
-const SPAIN_PREFIX_PATTERN = /(?:^|[\s|[(-])es\s*[:|\-]/i;
+  /(?:^|[\s|[(-])(DE|UK|FR|IT|BR|PT|PL|RU|TR|NL|RO|GR|AU|NZ|MK)\s*[:|\-]/;
+const SPAIN_PREFIX_PATTERN = /(?:^|[\s|[(-])ES\s*[:|\-]/;
 const SPAIN_TVG_TLD_PATTERN = /\.es(?:@|$)/i;
 const TVG_TLD_PATTERN = /\.([a-z]{2})(?:@|$)/i;
 
@@ -112,10 +114,24 @@ export function evaluateLatinoFilter(
   options: LatinoFilterOptions = {},
 ): LatinoFilterResult {
   const allowSpain = options.allowSpain ?? false;
+  const allowForeignTld = options.allowForeignTld ?? false;
+  const requireCountry = options.requireCountry?.toLowerCase();
   const tvgId = (entry.tvgId ?? "").trim();
   const combinedText = foldText(
     [entry.name, entry.tvgName ?? "", entry.group, tvgId].filter(Boolean).join(" "),
   );
+
+  if (requireCountry === "sv") {
+    const hasSvSignal =
+      /\.sv(?:@|$)/i.test(tvgId) || EL_SALVADOR_HINT_PATTERN.test(combinedText);
+    if (!hasSvSignal) {
+      return {
+        allowed: false,
+        affinityScore: 0,
+        reason: "Missing required El Salvador (.sv) country signal",
+      };
+    }
+  }
 
   if (tvgId) {
     if (!allowSpain && SPAIN_TVG_TLD_PATTERN.test(tvgId)) {
@@ -123,7 +139,7 @@ export function evaluateLatinoFilter(
     }
     const tldMatch = tvgId.match(TVG_TLD_PATTERN);
     const tld = tldMatch?.[1]?.toLowerCase();
-    if (tld && NON_LATINO_TVG_TLDS.has(tld)) {
+    if (tld && NON_LATINO_TVG_TLDS.has(tld) && !allowForeignTld) {
       return {
         allowed: false,
         affinityScore: 0,
@@ -136,7 +152,10 @@ export function evaluateLatinoFilter(
     return { allowed: false, affinityScore: 0, reason: "Excluded Spain (.es) stream host" };
   }
 
-  if (FOREIGN_PREFIX_PATTERN.test(entry.name) || FOREIGN_PREFIX_PATTERN.test(entry.group)) {
+  if (
+    !allowForeignTld &&
+    (FOREIGN_PREFIX_PATTERN.test(entry.name) || FOREIGN_PREFIX_PATTERN.test(entry.group))
+  ) {
     return { allowed: false, affinityScore: 0, reason: "Excluded non-Spanish region prefix" };
   }
 
@@ -152,6 +171,12 @@ export function evaluateLatinoFilter(
     if (
       allowSpain &&
       (foldedPattern === "espana" || foldedPattern === "spain" || foldedPattern === "movistar")
+    ) {
+      continue;
+    }
+    if (
+      allowForeignTld &&
+      (foldedPattern === "france" || foldedPattern === "germany" || foldedPattern === "deutsch")
     ) {
       continue;
     }

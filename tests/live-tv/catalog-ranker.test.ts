@@ -92,6 +92,20 @@ describe("quality & HD-first candidate ranker", () => {
     assert.equal(winner?.candidate.probe.entry.url, "https://hls-fast.example/live.m3u8");
   });
 
+  it("prioritizes HD resolution over higher affinityScore so an SD feed never downgrades a working 1080p stream", () => {
+    const prev1080 = makeCandidate("HBO", "https://prev.example/1080.m3u8", {
+      affinityScore: 1,
+      resolutionHeight: 1080,
+      fromSeed: true,
+    });
+    const new480Latam = makeCandidate("HBO Latino 480p", "https://new.example/480.m3u8", {
+      affinityScore: 2,
+      resolutionHeight: 480,
+    });
+    const winner = selectBestCandidate([prev1080, new480Latam]);
+    assert.equal(winner?.candidate.probe.entry.url, "https://prev.example/1080.m3u8");
+  });
+
   it("builds a clean canonical M3U entry preserving catalog name, group, and preferred logo", () => {
     const channel: CatalogChannelDef = {
       id: "hbo",

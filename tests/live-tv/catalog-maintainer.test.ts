@@ -188,4 +188,71 @@ describe("maintainLiveCatalog", () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("never evicts the previous working stream from probing even when more than maxCandidatesPerChannel new candidates exist", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "liss-seed-pin-"));
+    try {
+      const catalogPath = join(tempDir, "catalog.json");
+      const outputPath = join(tempDir, "canales.m3u");
+      const catalog: LiveCatalogConfig = {
+        version: 1,
+        sources: {
+          curatedUrls: [{ name: "LatAm", url: "https://src.example/latam.m3u" }],
+          githubQueries: [],
+        },
+        globalExcludePatterns: [],
+        channels: [{ id: "hbo", name: "HBO", group: "Cine y Series", aliases: ["hbo", "hbo latino"] }],
+      };
+      await writeFile(catalogPath, JSON.stringify(catalog), "utf8");
+      await writeFile(
+        outputPath,
+        ["#EXTM3U", '#EXTINF:-1 group-title="Cine y Series",HBO', "https://prev.example/hbo.m3u8"].join("\n"),
+        "utf8",
+      );
+
+      const fakeFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url === "https://src.example/latam.m3u") {
+          return new Response(
+            [
+              "#EXTM3U",
+              '#EXTINF:-1 group-title="Cine",HBO Latino 1080p',
+              "https://dead1.example/hbo.m3u8",
+              '#EXTINF:-1 group-title="Cine",HBO Latino 1080p',
+              "https://dead2.example/hbo.m3u8",
+            ].join("\n"),
+            { status: 200 },
+          );
+        }
+        if (url === "https://prev.example/hbo.m3u8") {
+          return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n", { status: 200 });
+        }
+        if (url.endsWith("/seg.ts")) {
+          return new Response(new Uint8Array([0x47, 0x40, 0x00]), { status: 200 });
+        }
+        return new Response("dead", { status: 404 });
+      };
+
+      const summary = await maintainLiveCatalog(
+        {
+          catalogPath,
+          output: outputPath,
+          cleanOnly: false,
+          force: false,
+          minSurvivalRatio: 0.3,
+          concurrency: 2,
+          timeoutMs: 2000,
+          maxCandidatesPerChannel: 1,
+          verifySegment: true,
+        },
+        { fetchFn: fakeFetch },
+      );
+
+      assert.equal(summary.foundTotal, 1);
+      assert.equal(summary.keptFromPrevious, 1);
+      assert.ok((await readFile(outputPath, "utf8")).includes("https://prev.example/hbo.m3u8"));
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

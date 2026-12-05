@@ -123,4 +123,78 @@ describe("catalog language filter & matcher", () => {
       null,
     );
   });
+
+  it("enforces requireCountry='sv' so foreign Canal 2/4/6 never match El Salvador channels", () => {
+    const svCatalog: LiveCatalogConfig = {
+      ...sampleCatalog,
+      channels: [
+        {
+          id: "canal-2-sv",
+          name: "Canal 2 El Salvador",
+          group: "El Salvador",
+          aliases: ["canal 2", "canal 2 el salvador", "tcs canal 2"],
+          requireCountry: "sv",
+        },
+      ],
+    };
+    assert.equal(
+      matchCatalogChannel(
+        makeEntry({ name: "Canal 2", tvgId: "Canal2Gualeguay.ar@SD", group: "Argentina" }),
+        svCatalog,
+      ),
+      null,
+    );
+    assert.equal(
+      matchCatalogChannel(
+        makeEntry({ name: "Canal 2", tvgId: "Canal2.sv@HD", group: "El Salvador" }),
+        svCatalog,
+      )?.channel.id,
+      "canal-2-sv",
+    );
+  });
+
+  it("allows France 24 Español / DW Español and does not false-positive on Spanish preposition 'de'", () => {
+    const newsCatalog: LiveCatalogConfig = {
+      ...sampleCatalog,
+      globalExcludePatterns: [...sampleCatalog.globalExcludePatterns, "france", "uk"],
+      channels: [
+        {
+          id: "france-24-espanol",
+          name: "France 24 Español",
+          group: "Noticias",
+          aliases: ["france 24 espanol", "france 24 en espanol"],
+          allowForeignTld: true,
+        },
+        {
+          id: "de-pelicula",
+          name: "De Película",
+          group: "Cine y Series",
+          aliases: ["de pelicula"],
+        },
+        {
+          id: "sky-sports",
+          name: "Sky Sports",
+          group: "Deportes",
+          aliases: ["sky sports"],
+        },
+      ],
+    };
+
+    assert.equal(
+      matchCatalogChannel(
+        makeEntry({ name: "France 24 Español", tvgId: "France24Spanish.fr@HD" }),
+        newsCatalog,
+      )?.channel.id,
+      "france-24-espanol",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "De-Película HD", group: "Cine" }), newsCatalog)
+        ?.channel.id,
+      "de-pelicula",
+    );
+    assert.equal(
+      matchCatalogChannel(makeEntry({ name: "Sky Sports UK HD", group: "Sports" }), newsCatalog),
+      null,
+    );
+  });
 });

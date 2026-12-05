@@ -50,20 +50,22 @@
     "china",
     "netherlands",
     "romania",
-    "greece"
+    "greece",
+    "uk",
+    "english"
   ],
   "channels": [
-    { "id": "canal-2-sv", "name": "Canal 2 El Salvador", "group": "El Salvador", "aliases": ["canal 2 el salvador", "canal 2 sv", "tcs canal 2", "canal 2 tcs", "canal 2"] },
-    { "id": "canal-4-sv", "name": "Canal 4 El Salvador", "group": "El Salvador", "aliases": ["canal 4 el salvador", "canal 4 sv", "tcs canal 4", "canal 4 tcs", "canal 4"] },
-    { "id": "canal-6-sv", "name": "Canal 6 El Salvador", "group": "El Salvador", "aliases": ["canal 6 el salvador", "canal 6 sv", "tcs canal 6", "canal 6 tcs", "canal 6"] },
-    { "id": "canal-10-sv", "name": "Canal 10 El Salvador", "group": "El Salvador", "aliases": ["canal 10 el salvador", "canal 10 sv", "tv el salvador", "tves el salvador"] },
-    { "id": "canal-12-sv", "name": "Canal 12 El Salvador", "group": "El Salvador", "aliases": ["canal 12 el salvador", "canal 12 sv", "canal 12 rsm"] },
-    { "id": "canal-19-sv", "name": "Canal 19 El Salvador", "group": "El Salvador", "aliases": ["canal 19 el salvador", "canal 19 sv", "megavision 19", "canal 19 megavision"] },
-    { "id": "canal-21-sv", "name": "Canal 21 El Salvador", "group": "El Salvador", "aliases": ["canal 21 el salvador", "canal 21 sv", "megavision 21", "canal 21 megavision", "megavision"] },
-    { "id": "canal-33-sv", "name": "Canal 33 El Salvador", "group": "El Salvador", "aliases": ["canal 33 el salvador", "canal 33 sv", "teleprensa 33"] },
-    { "id": "tcs-plus-sv", "name": "TCS+", "group": "El Salvador", "aliases": ["tcs+", "tcs plus", "tcs el salvador"] },
-    { "id": "agape-tv-sv", "name": "Ágape TV Canal 8", "group": "El Salvador", "aliases": ["agape tv", "canal 8 el salvador", "agape tv canal 8"] },
-    { "id": "tvx-sv", "name": "TVX El Salvador", "group": "El Salvador", "aliases": ["tvx", "tvx el salvador", "canal 23 el salvador"] },
+    { "id": "canal-2-sv", "name": "Canal 2 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 2 el salvador", "canal 2 sv", "tcs canal 2", "canal 2 tcs", "canal 2"] },
+    { "id": "canal-4-sv", "name": "Canal 4 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 4 el salvador", "canal 4 sv", "tcs canal 4", "canal 4 tcs", "canal 4"] },
+    { "id": "canal-6-sv", "name": "Canal 6 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 6 el salvador", "canal 6 sv", "tcs canal 6", "canal 6 tcs", "canal 6"] },
+    { "id": "canal-10-sv", "name": "Canal 10 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 10 el salvador", "canal 10 sv", "tv el salvador", "tves el salvador", "canal 10"] },
+    { "id": "canal-12-sv", "name": "Canal 12 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 12 el salvador", "canal 12 sv", "canal 12 rsm", "canal 12"] },
+    { "id": "canal-19-sv", "name": "Canal 19 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 19 el salvador", "canal 19 sv", "megavision 19", "canal 19 megavision", "canal 19"] },
+    { "id": "canal-21-sv", "name": "Canal 21 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 21 el salvador", "canal 21 sv", "megavision 21", "canal 21 megavision", "megavision", "canal 21"] },
+    { "id": "canal-33-sv", "name": "Canal 33 El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["canal 33 el salvador", "canal 33 sv", "teleprensa 33", "canal 33"] },
+    { "id": "tcs-plus-sv", "name": "TCS+", "group": "El Salvador", "requireCountry": "sv", "aliases": ["tcs+", "tcs plus", "tcs el salvador"] },
+    { "id": "agape-tv-sv", "name": "Ágape TV Canal 8", "group": "El Salvador", "requireCountry": "sv", "aliases": ["agape tv", "canal 8 el salvador", "agape tv canal 8"] },
+    { "id": "tvx-sv", "name": "TVX El Salvador", "group": "El Salvador", "requireCountry": "sv", "aliases": ["tvx", "tvx el salvador", "canal 23 el salvador"] },
 
     { "id": "espn", "name": "ESPN", "group": "Deportes", "aliases": ["espn", "espn latino", "espn latin america", "espn norte", "espn sur", "espn mexico", "espn colombia", "espn argentina"] },
     { "id": "espn-2", "name": "ESPN 2", "group": "Deportes", "aliases": ["espn 2", "espn2", "espn 2 latino", "espn 2 norte", "espn 2 sur", "espn 2 mexico"] },
@@ -172,8 +174,8 @@
     { "id": "dreamworks", "name": "DreamWorks Channel", "group": "Infantiles", "aliases": ["dreamworks", "dreamworks channel", "dreamworks latino"] },
 
     { "id": "cnn-espanol", "name": "CNN en Español", "group": "Noticias", "aliases": ["cnn en espanol", "cnn espanol"] },
-    { "id": "dw-espanol", "name": "DW Español", "group": "Noticias", "aliases": ["dw espanol", "dw en espanol"] },
-    { "id": "france-24-espanol", "name": "France 24 Español", "group": "Noticias", "aliases": ["france 24 espanol", "france 24 en espanol"] },
+    { "id": "dw-espanol", "name": "DW Español", "group": "Noticias", "allowForeignTld": true, "aliases": ["dw espanol", "dw en espanol"] },
+    { "id": "france-24-espanol", "name": "France 24 Español", "group": "Noticias", "allowForeignTld": true, "aliases": ["france 24 espanol", "france 24 en espanol"] },
     { "id": "noticias-telemundo", "name": "Noticias Telemundo", "group": "Noticias", "aliases": ["noticias telemundo", "telemundo noticias"] }
   ]
 }

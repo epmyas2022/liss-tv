@@ -57,6 +57,15 @@ const VARIANT_DISCRIMINATOR_TOKENS = new Set<string>([
   "hits",
   "classic",
   "clasico",
+  "+",
+  "+1",
+  "+2",
+  "football",
+  "arena",
+  "world",
+  "extra",
+  "caribbean",
+  "uk",
 ]);
 
 export function normalizeChannelName(raw: string): string {
@@ -70,6 +79,8 @@ export function normalizeChannelName(raw: string): string {
     .replace(LEADING_CHANNEL_NUMBER_PATTERN, "")
     .replace(BRACKET_TAG_PATTERN, " ")
     .replace(QUALITY_TOKEN_PATTERN, " ")
+    .replace(/\s*&\s*/g, "&")
+    .replace(/\s+\+(?=\s|$)/g, "+")
     .replace(NON_ALNUM_PATTERN, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -188,6 +199,8 @@ export function matchCatalogChannel(
 
   const filter = evaluateLatinoFilter(entry, catalog.globalExcludePatterns, {
     allowSpain: bestMatch.channel.allowSpain,
+    allowForeignTld: bestMatch.channel.allowForeignTld,
+    requireCountry: bestMatch.channel.requireCountry,
   });
   if (!filter.allowed) {
     return null;
