@@ -89,4 +89,26 @@ describe("rewriteLiveManifest", () => {
     assert.ok(mediaLine?.includes("&kind=manifest"));
     assert.ok(iframeLine?.includes("&kind=manifest"));
   });
+
+  it("strips redundant #EXT-X-MEDIA audio tracks on Flussonic muxed variants (tracks-v1a1) to prevent hls.js mediaSourceRequiresReset", () => {
+    const flussonicMaster = [
+      "#EXTM3U",
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="spa a1",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="spa",URI="tracks-a1/mono.m3u8"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="eng a2",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE="eng",URI="tracks-a2/mono.m3u8"',
+      '#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1050000,BANDWIDTH=1310000,AUDIO="aac",RESOLUTION=1920x1080,FRAME-RATE=29.970,CODECS="avc1.640028,mp4a.40.2",CLOSED-CAPTIONS=NONE',
+      "tracks-v1a1/mono.m3u8",
+    ].join("\n");
+
+    const rewritten = rewriteLiveManifest(
+      flussonicMaster,
+      "http://15.204.246.24:8080/DisneyHD/index.m3u8",
+      { secret: "test-secret" },
+    );
+
+    assert.equal(rewritten.includes("#EXT-X-MEDIA:TYPE=AUDIO"), false);
+    assert.equal(rewritten.includes('AUDIO="aac"'), false);
+    assert.ok(rewritten.includes("#EXT-X-STREAM-INF:"));
+    assert.ok(rewritten.includes("/api/live/stream?t="));
+    assert.ok(rewritten.includes("&kind=manifest"));
+  });
 });
