@@ -8,10 +8,10 @@ import { resolveGitHubToken } from "@/lib/live-tv/discovery/github-helpers";
 
 const DEFAULT_OUTPUT = "data/canales.m3u";
 const DEFAULT_REPORT = "data/live-maintenance-report.json";
-const DEFAULT_CONCURRENCY = 12;
-const DEFAULT_TIMEOUT_MS = 6_000;
-const DEFAULT_MAX_LATENCY_MS = 4_500;
-const DEFAULT_MAX_CANDIDATES_PER_CHANNEL = 12;
+const DEFAULT_CONCURRENCY = 16;
+const DEFAULT_TIMEOUT_MS = 7_500;
+const DEFAULT_MAX_LATENCY_MS = 6_000;
+const DEFAULT_MAX_CANDIDATES_PER_CHANNEL = 25;
 const DEFAULT_MIN_SURVIVAL_RATIO = 0.3;
 
 export interface MaintainCliOptions extends MaintainOptions {

@@ -413,7 +413,7 @@ export async function maintainLiveCatalog(
   registerEntries(extraSeedEntries, { fromPreviousOutput: false, fromSeed: true });
   registerEntries(discoveredEntries, { fromPreviousOutput: false, fromSeed: false });
 
-  const probeQueue: MatchedCandidate[] = [];
+  const cappedBuckets: MatchedCandidate[][] = [];
   const cap = Math.max(1, options.maxCandidatesPerChannel);
   for (const channel of catalog.channels) {
     const bucket = candidatesByChannel.get(channel.id);
@@ -424,7 +424,20 @@ export async function maintainLiveCatalog(
       }
       return preliminaryCandidateScore(b) - preliminaryCandidateScore(a);
     });
-    probeQueue.push(...bucket.slice(0, cap));
+    cappedBuckets.push(bucket.slice(0, cap));
+  }
+
+  // Round-robin interleave across channels so early-stop skips redundant candidates effectively
+  const probeQueue: MatchedCandidate[] = [];
+  for (let round = 0; round < cap; round += 1) {
+    let addedInRound = false;
+    for (const bucket of cappedBuckets) {
+      if (round < bucket.length) {
+        probeQueue.push(bucket[round]);
+        addedInRound = true;
+      }
+    }
+    if (!addedInRound) break;
   }
 
   const matchedCandidates = probeQueue.length;
