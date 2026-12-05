@@ -189,6 +189,94 @@ describe("probeChannel & probeChannels", () => {
       server.close();
     }
   });
+
+  it("rejects HLS TS segments with browser-incompatible audio (MP2/AC-3) and accepts AAC", async () => {
+    const buildPatPmtSegment = (streamTypes: number[]): Uint8Array<ArrayBuffer> => {
+      const buf = new Uint8Array(new ArrayBuffer(188 * 2));
+      // Packet 0: PAT (PID 0x0000) -> program 1 on PMT PID 0x0100
+      buf[0] = 0x47;
+      buf[1] = 0x40;
+      buf[2] = 0x00;
+      buf[3] = 0x10;
+      buf[4] = 0x00; // pointer_field
+      buf[5] = 0x00; // table_id = PAT
+      buf[6] = 0xb0;
+      buf[7] = 13; // section_length (9 + 4 CRC)
+      buf[13] = 0x00;
+      buf[14] = 0x01; // program_number = 1
+      buf[15] = 0xe1;
+      buf[16] = 0x00; // PMT PID = 0x0100
+
+      // Packet 1: PMT (PID 0x0100)
+      const o = 188;
+      buf[o] = 0x47;
+      buf[o + 1] = 0x41;
+      buf[o + 2] = 0x00;
+      buf[o + 3] = 0x10;
+      buf[o + 4] = 0x00; // pointer_field
+      buf[o + 5] = 0x02; // table_id = PMT
+      const sectionLen = 9 + streamTypes.length * 5 + 4;
+      buf[o + 6] = 0xb0;
+      buf[o + 7] = sectionLen;
+      buf[o + 15] = 0xf0;
+      buf[o + 16] = 0x00; // program_info_length = 0
+      let p = o + 17;
+      streamTypes.forEach((st, idx) => {
+        buf[p] = st;
+        buf[p + 1] = 0xe1;
+        buf[p + 2] = 0x10 + idx;
+        buf[p + 3] = 0xf0;
+        buf[p + 4] = 0x00;
+        p += 5;
+      });
+      return buf;
+    };
+
+    const mp2Segment = buildPatPmtSegment([0x1b, 0x04]);
+    const aacSegment = buildPatPmtSegment([0x1b, 0x0f]);
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/mp2.m3u8")) {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nmp2.ts\n", {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/mp2.ts")) {
+        return new Response(mp2Segment, {
+          status: 200,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      if (url.endsWith("/aac.m3u8")) {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\naac.ts\n", {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/aac.ts")) {
+        return new Response(aacSegment, {
+          status: 200,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const mp2Result = await probeChannel(makeEntry("https://cdn.example/mp2.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+    assert.equal(mp2Result.alive, false);
+    assert.equal(mp2Result.status, "dead_segment");
+    assert.match(mp2Result.reason ?? "", /incompatible audio codec/i);
+
+    const aacResult = await probeChannel(makeEntry("https://cdn.example/aac.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+    assert.equal(aacResult.alive, true);
+    assert.equal(aacResult.status, "alive");
+  });
 });
 
 describe("cleanM3uPlaylist & parseCliArgs", () => {

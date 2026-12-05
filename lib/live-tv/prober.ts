@@ -1,5 +1,5 @@
 import { Agent } from "undici";
-import { isMpegTsBytes } from "@/lib/live-tv/mpegts";
+import { inspectMpegTsCodecs, isMpegTsBytes } from "@/lib/live-tv/mpegts";
 import type {
   ChannelProbeResult,
   ChannelProbeStatus,
@@ -190,7 +190,43 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
 
 const SEGMENT_HTML_CONTENT_TYPE_PATTERN = /\b(text\/html|application\/xhtml\+xml)\b/i;
 const SEGMENT_HTML_BODY_PATTERN = /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml\b)/i;
-const SEGMENT_PEEK_BYTES = 1024;
+const SEGMENT_PEEK_BYTES = 8 * 1024;
+const SEGMENT_RANGE_HEADER = "bytes=0-8191";
+const AAC_STREAM_TYPES = new Set<number>([0x0f, 0x11]);
+const INCOMPATIBLE_HLS_AUDIO_TYPES = new Set<number>([0x03, 0x04, 0x81, 0x87]);
+const INCOMPATIBLE_HLS_VIDEO_TYPES = new Set<number>([0x02, 0x24]);
+const H264_STREAM_TYPE = 0x1b;
+
+function findIncompatibleHlsCodecReason(sample: Uint8Array): string | null {
+  if (!isMpegTsBytes(sample)) {
+    return null;
+  }
+
+  const { streamTypes } = inspectMpegTsCodecs(sample);
+  if (streamTypes.length === 0) {
+    return null;
+  }
+
+  const hasAacAudio = streamTypes.some((type) => AAC_STREAM_TYPES.has(type));
+  const hasIncompatibleAudio = streamTypes.some((type) =>
+    INCOMPATIBLE_HLS_AUDIO_TYPES.has(type),
+  );
+  if (hasIncompatibleAudio && !hasAacAudio) {
+    const formatted = streamTypes.map((t) => `0x${t.toString(16)}`).join(", ");
+    return `Segment uses browser-incompatible audio codec (PMT: ${formatted})`;
+  }
+
+  const hasH264Video = streamTypes.includes(H264_STREAM_TYPE);
+  const hasIncompatibleVideo = streamTypes.some((type) =>
+    INCOMPATIBLE_HLS_VIDEO_TYPES.has(type),
+  );
+  if (hasIncompatibleVideo && !hasH264Video) {
+    const formatted = streamTypes.map((t) => `0x${t.toString(16)}`).join(", ");
+    return `Segment uses browser-incompatible video codec (PMT: ${formatted})`;
+  }
+
+  return null;
+}
 
 async function readSegmentSample(res: Response): Promise<Uint8Array> {
   if (!res.body) {
@@ -208,8 +244,16 @@ async function readSegmentSample(res: Response): Promise<Uint8Array> {
       if (!value || value.byteLength === 0) continue;
       chunks.push(value);
       totalBytes += value.byteLength;
-      // One non-empty media chunk is enough to verify non-empty payload and sniff HTML errors
-      if (totalBytes >= 64) break;
+
+      if (totalBytes >= 64) {
+        const merged = concatChunks(chunks, totalBytes);
+        if (!isMpegTsBytes(merged)) {
+          break;
+        }
+        if (inspectMpegTsCodecs(merged).streamTypes.length > 0) {
+          return merged;
+        }
+      }
     }
   } finally {
     await reader.cancel().catch(() => undefined);
@@ -226,7 +270,7 @@ async function verifySegmentReachable(
 ): Promise<{ ok: boolean; httpStatus?: number; reason?: string }> {
   try {
     const segRes = await probeFetch(fetchFn, segmentUrl, {
-      headers: { ...headers, range: "bytes=0-1023" },
+      headers: { ...headers, range: SEGMENT_RANGE_HEADER },
       signal: AbortSignal.timeout(timeoutMs),
       redirect: "follow",
     });
@@ -265,6 +309,15 @@ async function verifySegmentReachable(
         ok: false,
         httpStatus: segRes.status,
         reason: "Segment returned HTML error page instead of media bytes",
+      };
+    }
+
+    const incompatibleReason = findIncompatibleHlsCodecReason(sample);
+    if (incompatibleReason) {
+      return {
+        ok: false,
+        httpStatus: segRes.status,
+        reason: incompatibleReason,
       };
     }
 

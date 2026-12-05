@@ -20,6 +20,17 @@ import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { LiveMpegTsPlayer } from "@/components/live-tv/LiveMpegTsPlayer";
 import type { LiveStreamFormat, PublicLiveChannel } from "@/lib/live-tv/types";
 
+const MAX_LIVE_RECOVERIES = 4;
+
+interface HlsErrorPayload {
+  fatal?: boolean;
+  type?: string;
+  details?: string;
+  response?: {
+    code?: number;
+  };
+}
+
 interface LiveVideoPlayerProps {
   channel: PublicLiveChannel;
   muted: boolean;
@@ -42,6 +53,8 @@ export function LiveVideoPlayer({
   onNextChannel,
 }: LiveVideoPlayerProps) {
   const playerRef = useRef<MediaPlayerInstance | null>(null);
+  const recoveryAttemptsRef = useRef(0);
+  const recoveringRef = useRef(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [resolvedFormat, setResolvedFormat] = useState<LiveStreamFormat | null>(
     channel.streamHint === "auto" ? null : channel.streamHint,
@@ -115,6 +128,11 @@ export function LiveVideoPlayer({
   ]);
 
   useEffect(() => {
+    recoveryAttemptsRef.current = 0;
+    recoveringRef.current = false;
+  }, [channel.id, retryNonce]);
+
+  useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
     player.muted = muted;
@@ -139,6 +157,11 @@ export function LiveVideoPlayer({
   }, [onErrorStateChange, onMutedChange, onPlayingStateChange]);
 
   const handleError = useCallback(() => {
+    if (recoveringRef.current) {
+      recoveringRef.current = false;
+      setIsBuffering(true);
+      return;
+    }
     setIsBuffering(false);
     setHasError(true);
     onErrorStateChange(true);
@@ -195,20 +218,66 @@ export function LiveVideoPlayer({
                 enableWorker: true,
                 lowLatencyMode: false,
                 liveSyncDurationCount: 3,
-                liveMaxLatencyDurationCount: 8,
-                maxBufferLength: 20,
-                maxMaxBufferLength: 35,
+                liveMaxLatencyDurationCount: 10,
+                liveDurationInfinity: true,
+                maxBufferLength: 24,
+                maxMaxBufferLength: 40,
                 backBufferLength: 10,
-                manifestLoadingMaxRetry: 3,
+                maxBufferHole: 1.5,
+                nudgeMaxRetry: 8,
+                manifestLoadingMaxRetry: 4,
                 manifestLoadingTimeOut: 10000,
-                levelLoadingMaxRetry: 3,
-                fragLoadingMaxRetry: 3,
+                levelLoadingMaxRetry: 4,
+                fragLoadingMaxRetry: 2,
+                fragLoadingRetryDelay: 400,
                 fragLoadingTimeOut: 12000,
               };
+              hls.onInstance((instance) => {
+                const hlsEvents = hls.ctor?.Events;
+                const hlsErrorTypes = hls.ctor?.ErrorTypes;
+                if (!hlsEvents || !hlsErrorTypes) return;
+
+                instance.on(
+                  hlsEvents.ERROR,
+                  (_event: string, data: HlsErrorPayload) => {
+                  const isExpiredSegment =
+                    data.details === "fragLoadError" &&
+                    data.response?.code === 404;
+
+                  if (!data.fatal && !isExpiredSegment) {
+                    return;
+                  }
+
+                  if (recoveryAttemptsRef.current >= MAX_LIVE_RECOVERIES) {
+                    recoveringRef.current = false;
+                    return;
+                  }
+
+                  if (
+                    isExpiredSegment ||
+                    data.type === hlsErrorTypes.NETWORK_ERROR
+                  ) {
+                    recoveryAttemptsRef.current += 1;
+                    recoveringRef.current = true;
+                    setIsBuffering(true);
+                    instance.startLoad(-1);
+                    return;
+                  }
+
+                  if (data.type === hlsErrorTypes.MEDIA_ERROR) {
+                    recoveryAttemptsRef.current += 1;
+                    recoveringRef.current = true;
+                    setIsBuffering(true);
+                    instance.recoverMediaError();
+                  }
+                });
+              });
             }
           }}
           onWaiting={() => setIsBuffering(true)}
           onPlaying={() => {
+            recoveryAttemptsRef.current = 0;
+            recoveringRef.current = false;
             setIsBuffering(false);
             setHasError(false);
             onErrorStateChange(false);
