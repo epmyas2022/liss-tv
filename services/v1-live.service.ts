@@ -9,6 +9,7 @@ import type {
   LiveChannel,
   LiveStreamFormat,
   LiveStreamHint,
+  PublicLiveChannelSource,
 } from "@/lib/live-tv/types";
 import { V1ApiError } from "@/utils/api-v1";
 
@@ -25,6 +26,7 @@ export interface V1LiveChannelItem {
   logo: string;
   streamHint: LiveStreamHint;
   playbackUrl: string;
+  sources: PublicLiveChannelSource[];
 }
 
 export interface V1LiveChannelsResponse {
@@ -151,6 +153,16 @@ export async function getV1LiveChannelsPayload(
       logo: ch.logo ?? FALLBACK_LOGO_PATH,
       streamHint: ch.streamHint,
       playbackUrl: ch.playbackUrl,
+      sources:
+        ch.sources && ch.sources.length > 0
+          ? ch.sources
+          : [
+              {
+                id: ch.id,
+                playbackUrl: ch.playbackUrl,
+                streamHint: ch.streamHint,
+              },
+            ],
     })),
   };
 }

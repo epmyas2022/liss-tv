@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Maximize2,
   Minimize2,
+  Radio,
   Search,
   Volume2,
   VolumeX,
@@ -22,6 +23,7 @@ export const CATEGORY_FAVORITES = "__FAVORITES__";
 interface LiveChannelShelfProps {
   visible: boolean;
   activeChannel: PublicLiveChannel;
+  activeSourceIndex: number;
   filteredChannels: PublicLiveChannel[];
   categories: string[];
   selectedCategory: string;
@@ -32,6 +34,7 @@ interface LiveChannelShelfProps {
   isFavorite: (id: string) => boolean;
   onSelectCategory: (category: string) => void;
   onSelectChannel: (channel: PublicLiveChannel) => void;
+  onSelectSourceIndex: (index: number) => void;
   onToggleFavorite: (channelId: string) => void;
   onPrevChannel: () => void;
   onNextChannel: () => void;
@@ -47,6 +50,7 @@ const FROSTED_BTN =
 export function LiveChannelShelf({
   visible,
   activeChannel,
+  activeSourceIndex,
   filteredChannels,
   categories,
   selectedCategory,
@@ -57,6 +61,7 @@ export function LiveChannelShelf({
   isFavorite,
   onSelectCategory,
   onSelectChannel,
+  onSelectSourceIndex,
   onToggleFavorite,
   onPrevChannel,
   onNextChannel,
@@ -131,6 +136,48 @@ export function LiveChannelShelf({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {activeChannel.sources.length > 1 && (
+              <div
+                role="group"
+                aria-label="Seleccionar señal"
+                className="inline-flex items-center gap-1 h-9 pl-3 pr-1 rounded-full bg-[#1c1c20]/60 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(0,0,0,0.45)]"
+              >
+                <Radio className="w-3.5 h-3.5 text-white/70 shrink-0" />
+                <span className="text-[11px] font-medium text-white/75 mr-1">
+                  Señal
+                </span>
+                {activeChannel.sources.map((source, idx) => {
+                  const isSelected = idx === activeSourceIndex;
+                  return (
+                    <FocusElementProvider
+                      key={source.id}
+                      strokeSize={0}
+                      className="rounded-full"
+                      styleFocus={{
+                        outline: "2px solid rgba(255,255,255,0.92)",
+                        outlineOffset: "2px",
+                      }}
+                      onEnterPress={() => onSelectSourceIndex(idx)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectSourceIndex(idx)}
+                        aria-pressed={isSelected}
+                        aria-label={`Señal ${idx + 1}`}
+                        className={`inline-flex items-center justify-center min-w-[28px] h-7 px-2 rounded-full text-xs font-semibold tabular-nums transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-white text-[#0a0a0c] shadow-[0_2px_8px_rgba(0,0,0,0.35)]"
+                            : "text-white/75 hover:text-white hover:bg-white/15"
+                        }`}
+                      >
+                        {idx + 1}
+                      </button>
+                    </FocusElementProvider>
+                  );
+                })}
+              </div>
+            )}
+
             <FocusElementProvider
               strokeSize={0}
               className="rounded-full"

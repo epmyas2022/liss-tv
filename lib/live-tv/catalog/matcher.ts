@@ -9,6 +9,7 @@ export interface CatalogMatchResult {
   matchedAlias: string;
 }
 
+const LEADING_BOX_TAG_PATTERN = /^\s*[|┃│¦]\s*[a-z]{2,4}\s*[|┃│¦]\s*/i;
 const LEADING_CHANNEL_NUMBER_PATTERN = /^\s*\d{1,4}\s*[|:\-.]\s*/;
 const BRACKET_TAG_PATTERN = /\[[^\]]*\]|\([^)]*\)/g;
 const QUALITY_TOKEN_PATTERN =
@@ -76,6 +77,7 @@ export function normalizeChannelName(raw: string): string {
     .toLowerCase();
 
   return folded
+    .replace(LEADING_BOX_TAG_PATTERN, "")
     .replace(LEADING_CHANNEL_NUMBER_PATTERN, "")
     .replace(BRACKET_TAG_PATTERN, " ")
     .replace(QUALITY_TOKEN_PATTERN, " ")

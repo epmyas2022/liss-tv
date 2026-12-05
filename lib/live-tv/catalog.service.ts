@@ -11,6 +11,7 @@ import type {
   LiveStreamHint,
   PlaylistConfigEntry,
   PublicLiveChannel,
+  PublicLiveChannelSource,
 } from "@/lib/live-tv/types";
 
 export const LIVE_STREAM_BASE_PATH = "/api/live/stream";
@@ -35,16 +36,55 @@ function inferStreamHint(streamUrl: string): LiveStreamHint {
   return "auto";
 }
 
-function toPublicChannel(channel: LiveChannel): PublicLiveChannel {
+function toPublicSource(channel: LiveChannel): PublicLiveChannelSource {
   return {
     id: channel.id,
-    number: channel.number,
-    name: channel.name,
-    group: channel.group,
-    logo: channel.logo,
     playbackUrl: `${LIVE_STREAM_BASE_PATH}?channelId=${encodeURIComponent(channel.id)}`,
     streamHint: inferStreamHint(channel.streamUrl),
   };
+}
+
+function buildPublicChannelGroupKey(channel: LiveChannel): string {
+  const normalizedGroup = channel.group.trim().toLowerCase();
+  const normalizedTvgId = channel.tvgId?.trim().toLowerCase();
+  if (normalizedTvgId) {
+    return `id:${normalizedTvgId}::${normalizedGroup}`;
+  }
+  return `name:${channel.name.trim().toLowerCase()}::${normalizedGroup}`;
+}
+
+function groupPublicChannels(channels: LiveChannel[]): PublicLiveChannel[] {
+  const grouped: PublicLiveChannel[] = [];
+  const byKey = new Map<string, PublicLiveChannel>();
+
+  for (const channel of channels) {
+    const source = toPublicSource(channel);
+    const key = buildPublicChannelGroupKey(channel);
+    const existing = byKey.get(key);
+
+    if (existing) {
+      if (!existing.logo && channel.logo) {
+        existing.logo = channel.logo;
+      }
+      existing.sources.push(source);
+      continue;
+    }
+
+    const publicChannel: PublicLiveChannel = {
+      id: source.id,
+      number: grouped.length + 1,
+      name: channel.name,
+      group: channel.group,
+      logo: channel.logo,
+      playbackUrl: source.playbackUrl,
+      streamHint: source.streamHint,
+      sources: [source],
+    };
+    byKey.set(key, publicChannel);
+    grouped.push(publicChannel);
+  }
+
+  return grouped;
 }
 
 export class LiveCatalogService {
@@ -104,6 +144,7 @@ export class LiveCatalogService {
           name: entry.name,
           group: entry.group,
           logo: entry.logo ?? null,
+          tvgId: entry.tvgId,
           playlistId: descriptor.id,
           playlistName: descriptor.name,
           streamUrl: entry.url,
@@ -119,7 +160,7 @@ export class LiveCatalogService {
   public async getPublicCatalog(): Promise<LiveCatalogResult> {
     const { channels, partialErrors } = await this.getCatalog();
     return {
-      channels: channels.map(toPublicChannel),
+      channels: groupPublicChannels(channels),
       partialErrors,
     };
   }

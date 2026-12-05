@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Heart, LayoutGrid, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Heart, LayoutGrid, Radio, Search } from "lucide-react";
 import { LiveChannelCard } from "@/components/live-tv/LiveChannelCard";
 import {
   CATEGORY_ALL,
@@ -10,6 +10,7 @@ import type { PublicLiveChannel } from "@/lib/live-tv/types";
 
 interface LiveMobileChannelPanelProps {
   activeChannel: PublicLiveChannel;
+  activeSourceIndex: number;
   filteredChannels: PublicLiveChannel[];
   categories: string[];
   selectedCategory: string;
@@ -18,6 +19,7 @@ interface LiveMobileChannelPanelProps {
   isFavorite: (id: string) => boolean;
   onSelectCategory: (category: string) => void;
   onSelectChannel: (channel: PublicLiveChannel) => void;
+  onSelectSourceIndex: (index: number) => void;
   onToggleFavorite: (channelId: string) => void;
   onPrevChannel: () => void;
   onNextChannel: () => void;
@@ -30,6 +32,7 @@ const MOBILE_ICON_BTN =
 
 export function LiveMobileChannelPanel({
   activeChannel,
+  activeSourceIndex,
   filteredChannels,
   categories,
   selectedCategory,
@@ -38,6 +41,7 @@ export function LiveMobileChannelPanel({
   isFavorite,
   onSelectCategory,
   onSelectChannel,
+  onSelectSourceIndex,
   onToggleFavorite,
   onPrevChannel,
   onNextChannel,
@@ -97,6 +101,40 @@ export function LiveMobileChannelPanel({
             </button>
           </div>
         </div>
+
+        {/* Signal switcher pill (only shown when backup signals exist) */}
+        {activeChannel.sources.length > 1 && (
+          <div className="flex items-center justify-between gap-2 mt-2.5">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/60">
+              <Radio className="w-3 h-3 text-white/60 shrink-0" />
+              <span>Señal</span>
+            </div>
+            <div
+              role="group"
+              aria-label="Seleccionar señal"
+              className="inline-flex items-center gap-1 p-0.5 rounded-full bg-white/[0.06] border border-white/10"
+            >
+              {activeChannel.sources.map((source, idx) => {
+                const isSelected = idx === activeSourceIndex;
+                return (
+                  <button
+                    key={source.id}
+                    type="button"
+                    onClick={() => onSelectSourceIndex(idx)}
+                    aria-pressed={isSelected}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-white text-[#0a0a0c]"
+                        : "text-white/70 active:bg-white/15"
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Quick Search + Full Guide Row */}
         <div className="flex items-center gap-2 mt-3">

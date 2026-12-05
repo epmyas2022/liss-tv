@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Loader2,
   Maximize2,
@@ -11,10 +11,16 @@ import {
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { LiveHlsPlayer } from "@/components/live-tv/LiveHlsPlayer";
 import { LiveMpegTsPlayer } from "@/components/live-tv/LiveMpegTsPlayer";
-import type { LiveStreamFormat, PublicLiveChannel } from "@/lib/live-tv/types";
+import type {
+  LiveStreamFormat,
+  PublicLiveChannel,
+  PublicLiveChannelSource,
+} from "@/lib/live-tv/types";
 
 interface LiveVideoPlayerProps {
   channel: PublicLiveChannel;
+  activeSourceIndex: number;
+  onSelectSourceIndex: (index: number) => void;
   muted: boolean;
   isFullscreen?: boolean;
   onMutedChange: (muted: boolean) => void;
@@ -26,6 +32,8 @@ interface LiveVideoPlayerProps {
 
 export function LiveVideoPlayer({
   channel,
+  activeSourceIndex,
+  onSelectSourceIndex,
   muted,
   isFullscreen = false,
   onMutedChange,
@@ -33,13 +41,43 @@ export function LiveVideoPlayer({
   onPlayingStateChange,
   onErrorStateChange,
 }: LiveVideoPlayerProps) {
+  const sources = useMemo<PublicLiveChannelSource[]>(() => {
+    if (channel.sources && channel.sources.length > 0) {
+      return channel.sources;
+    }
+    return [
+      {
+        id: channel.id,
+        playbackUrl: channel.playbackUrl,
+        streamHint: channel.streamHint,
+      },
+    ];
+  }, [channel.id, channel.playbackUrl, channel.sources, channel.streamHint]);
+
+  const safeSourceIndex =
+    activeSourceIndex >= 0 && activeSourceIndex < sources.length
+      ? activeSourceIndex
+      : 0;
+  const activeSource = sources[safeSourceIndex];
+
   const [resolvedFormat, setResolvedFormat] = useState<LiveStreamFormat | null>(
-    channel.streamHint === "auto" ? null : channel.streamHint,
+    activeSource.streamHint === "auto" ? null : activeSource.streamHint,
   );
   const [isBuffering, setIsBuffering] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [prevMuted, setPrevMuted] = useState(muted);
+  const [prevSourceId, setPrevSourceId] = useState(activeSource.id);
+  const failedSourceIdsRef = useRef<Set<string>>(new Set());
+
+  if (activeSource.id !== prevSourceId) {
+    setPrevSourceId(activeSource.id);
+    setResolvedFormat(
+      activeSource.streamHint === "auto" ? null : activeSource.streamHint,
+    );
+    setIsBuffering(true);
+    setHasError(false);
+  }
 
   if (muted !== prevMuted) {
     setPrevMuted(muted);
@@ -48,12 +86,40 @@ export function LiveVideoPlayer({
     }
   }
 
-  const playerKey = channel.id;
+  const playerKey = activeSource.id;
   const showAutoplayUnmutePill = autoplayMuted && muted && !hasError;
+
+  const handleError = useCallback(() => {
+    failedSourceIdsRef.current.add(activeSource.id);
+
+    if (sources.length > 1) {
+      for (let offset = 1; offset < sources.length; offset += 1) {
+        const candidateIdx = (safeSourceIndex + offset) % sources.length;
+        if (!failedSourceIdsRef.current.has(sources[candidateIdx].id)) {
+          setIsBuffering(true);
+          setHasError(false);
+          onSelectSourceIndex(candidateIdx);
+          return;
+        }
+      }
+    }
+
+    setIsBuffering(false);
+    setHasError(true);
+    onErrorStateChange(true);
+    onPlayingStateChange(false);
+  }, [
+    activeSource.id,
+    onErrorStateChange,
+    onPlayingStateChange,
+    onSelectSourceIndex,
+    safeSourceIndex,
+    sources,
+  ]);
 
   // Probe unknown/extensionless channels once to route cleanly to HLS vs MPEG-TS
   useEffect(() => {
-    if (channel.streamHint !== "auto") {
+    if (activeSource.streamHint !== "auto") {
       return;
     }
 
@@ -61,8 +127,8 @@ export function LiveVideoPlayer({
 
     const detectFormat = async () => {
       try {
-        const probeUrl = `${channel.playbackUrl}${
-          channel.playbackUrl.includes("?") ? "&" : "?"
+        const probeUrl = `${activeSource.playbackUrl}${
+          activeSource.playbackUrl.includes("?") ? "&" : "?"
         }probe=1`;
         const res = await fetch(probeUrl, {
           signal: controller.signal,
@@ -71,10 +137,7 @@ export function LiveVideoPlayer({
 
         if (!res.ok) {
           if (!controller.signal.aborted) {
-            setIsBuffering(false);
-            setHasError(true);
-            onErrorStateChange(true);
-            onPlayingStateChange(false);
+            handleError();
           }
           return;
         }
@@ -85,10 +148,7 @@ export function LiveVideoPlayer({
         }
       } catch {
         if (!controller.signal.aborted) {
-          setIsBuffering(false);
-          setHasError(true);
-          onErrorStateChange(true);
-          onPlayingStateChange(false);
+          handleError();
         }
       }
     };
@@ -96,19 +156,7 @@ export function LiveVideoPlayer({
     void detectFormat();
 
     return () => controller.abort();
-  }, [
-    channel.playbackUrl,
-    channel.streamHint,
-    onErrorStateChange,
-    onPlayingStateChange,
-  ]);
-
-  const handleError = useCallback(() => {
-    setIsBuffering(false);
-    setHasError(true);
-    onErrorStateChange(true);
-    onPlayingStateChange(false);
-  }, [onErrorStateChange, onPlayingStateChange]);
+  }, [activeSource.playbackUrl, activeSource.streamHint, handleError]);
 
   const handleUnmute = useCallback(() => {
     onMutedChange(false);
@@ -123,6 +171,7 @@ export function LiveVideoPlayer({
   const handlePlayingChange = useCallback(
     (playing: boolean) => {
       if (playing) {
+        failedSourceIdsRef.current.clear();
         setHasError(false);
         onErrorStateChange(false);
       }
@@ -136,7 +185,7 @@ export function LiveVideoPlayer({
       {resolvedFormat === "hls" && (
         <LiveHlsPlayer
           key={playerKey}
-          src={channel.playbackUrl}
+          src={activeSource.playbackUrl}
           title={channel.name}
           muted={muted}
           onBufferingChange={setIsBuffering}
@@ -149,7 +198,7 @@ export function LiveVideoPlayer({
       {resolvedFormat === "mpegts" && (
         <LiveMpegTsPlayer
           key={playerKey}
-          src={channel.playbackUrl}
+          src={activeSource.playbackUrl}
           title={channel.name}
           muted={muted}
           onBufferingChange={setIsBuffering}
@@ -212,6 +261,7 @@ export function LiveVideoPlayer({
             <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-white animate-spin shrink-0" />
             <span className="text-[11px] md:text-xs font-medium tracking-wide text-white/90 truncate max-w-[200px] md:max-w-none">
               Sintonizando {channel.name}
+              {sources.length > 1 ? ` · Señal ${safeSourceIndex + 1}` : ""}
             </span>
           </div>
         </div>

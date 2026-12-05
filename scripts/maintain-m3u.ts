@@ -12,6 +12,7 @@ const DEFAULT_CONCURRENCY = 16;
 const DEFAULT_TIMEOUT_MS = 7_500;
 const DEFAULT_MAX_LATENCY_MS = 6_000;
 const DEFAULT_MAX_CANDIDATES_PER_CHANNEL = 25;
+const DEFAULT_MAX_SOURCES_PER_CHANNEL = 3;
 const DEFAULT_MIN_SURVIVAL_RATIO = 0.3;
 
 export interface MaintainCliOptions extends MaintainOptions {
@@ -34,6 +35,7 @@ export const USAGE_TEXT = [
   "      --force                    Bypass empty/degradation overwrite protection",
   `      --min-survival-ratio <n>   Minimum survival ratio vs previous playlist (0..1, default: ${DEFAULT_MIN_SURVIVAL_RATIO})`,
   `      --max-candidates <n>       Max candidates to probe per catalog channel (default: ${DEFAULT_MAX_CANDIDATES_PER_CHANNEL})`,
+  `      --max-sources <n>          Max backup signals to keep per channel (default: ${DEFAULT_MAX_SOURCES_PER_CHANNEL})`,
   `  -c, --concurrency <n>          Concurrent channel probes (default: ${DEFAULT_CONCURRENCY})`,
   `  -t, --timeout <ms>             Per-channel probe timeout in ms (default: ${DEFAULT_TIMEOUT_MS})`,
   `      --max-latency <ms>         Reject channels slower than N ms (default: ${DEFAULT_MAX_LATENCY_MS})`,
@@ -93,6 +95,7 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let maxLatencyMs: number | undefined = DEFAULT_MAX_LATENCY_MS;
   let maxCandidatesPerChannel = DEFAULT_MAX_CANDIDATES_PER_CHANNEL;
+  let maxSourcesPerChannel = DEFAULT_MAX_SOURCES_PER_CHANNEL;
   let verifySegment = true;
   let token: string | undefined;
   let help = false;
@@ -135,6 +138,10 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
       const read = readFlagValue(argv, i, arg, inlineValue);
       maxCandidatesPerChannel = parsePositiveInt(read.value, arg);
       i = read.nextIndex;
+    } else if (arg === "--max-sources") {
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      maxSourcesPerChannel = parsePositiveInt(read.value, arg);
+      i = read.nextIndex;
     } else if (arg === "--concurrency" || arg === "-c") {
       const read = readFlagValue(argv, i, arg, inlineValue);
       concurrency = parsePositiveInt(read.value, arg);
@@ -174,6 +181,7 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
     timeoutMs,
     maxLatencyMs,
     maxCandidatesPerChannel,
+    maxSourcesPerChannel,
     verifySegment,
     token,
     help,
@@ -231,7 +239,7 @@ async function runCli(): Promise<void> {
     `  Candidates:      ${summary.rawCandidates} raw -> ${summary.matchedCandidates} matched -> ${summary.probedCandidates} probed`,
   );
   console.log(
-    `  Alive channels:  ${summary.foundTotal}/${summary.catalogTotal} (HD=${summary.foundHd}, SD=${summary.foundSd}, unknown=${summary.foundUnknownQuality})`,
+    `  Alive channels:  ${summary.foundTotal}/${summary.catalogTotal} (${summary.totalSources} total signals; HD=${summary.foundHd}, SD=${summary.foundSd}, unknown=${summary.foundUnknownQuality})`,
   );
   console.log(
     `  Changes:         kept=${summary.keptFromPrevious}, replacedDead=${summary.replacedDead}, upgradedToHd=${summary.upgradedToHd}`,

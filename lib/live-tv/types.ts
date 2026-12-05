@@ -28,6 +28,7 @@ export interface LiveChannel {
   name: string;
   group: string;
   logo: string | null;
+  tvgId?: string;
   playlistId: string;
   playlistName: string;
   streamUrl: string;
@@ -37,6 +38,12 @@ export interface LiveChannel {
 export type LiveStreamFormat = "hls" | "mpegts";
 export type LiveStreamHint = LiveStreamFormat | "auto";
 
+export interface PublicLiveChannelSource {
+  id: string;
+  playbackUrl: string;
+  streamHint: LiveStreamHint;
+}
+
 export interface PublicLiveChannel {
   id: string;
   number: number;
@@ -45,6 +52,7 @@ export interface PublicLiveChannel {
   logo: string | null;
   playbackUrl: string;
   streamHint: LiveStreamHint;
+  sources: PublicLiveChannelSource[];
 }
 
 export interface LiveCatalogResult {

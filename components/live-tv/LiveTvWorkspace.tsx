@@ -37,6 +37,7 @@ export function LiveTvWorkspace({
   const [activeChannelId, setActiveChannelId] = useState<string>(
     initialChannels[0]?.id ?? "",
   );
+  const [activeSourceIndex, setActiveSourceIndex] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string>(CATEGORY_ALL);
   const [hudVisible, setHudVisible] = useState<boolean>(true);
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
@@ -126,6 +127,7 @@ export function LiveTvWorkspace({
   const handleSelectChannel = useCallback(
     (channel: PublicLiveChannel, silentHud = false) => {
       setActiveChannelId(channel.id);
+      setActiveSourceIndex(0);
       setHasPlayerError(false);
       if (silentHud) {
         flashZapToast(channel);
@@ -134,6 +136,15 @@ export function LiveTvWorkspace({
       }
     },
     [flashZapToast, revealHud],
+  );
+
+  const handleSelectSourceIndex = useCallback(
+    (index: number) => {
+      setActiveSourceIndex(index);
+      setHasPlayerError(false);
+      revealHud();
+    },
+    [revealHud],
   );
 
   const zapByOffset = useCallback(
@@ -275,12 +286,24 @@ export function LiveTvWorkspace({
         event.preventDefault();
         setMuted((prev) => !prev);
         revealHud();
+        return;
+      }
+      if (
+        (event.key === "s" || event.key === "S") &&
+        activeChannel &&
+        activeChannel.sources.length > 1
+      ) {
+        event.preventDefault();
+        setActiveSourceIndex((prev) => (prev + 1) % activeChannel.sources.length);
+        setHasPlayerError(false);
+        revealHud();
       }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
+    activeChannel,
     closeGuide,
     effectiveHudVisible,
     guideOpen,
@@ -354,6 +377,8 @@ export function LiveTvWorkspace({
           <LiveVideoPlayer
             key={activeChannel.id}
             channel={activeChannel}
+            activeSourceIndex={activeSourceIndex}
+            onSelectSourceIndex={setActiveSourceIndex}
             muted={muted}
             isFullscreen={isFullscreen || isMobileExpanded}
             onMutedChange={setMuted}
@@ -388,6 +413,7 @@ export function LiveTvWorkspace({
         {/* Mobile Channel Browser (scrolls cleanly below sticky 16:9 player) */}
         <LiveMobileChannelPanel
           activeChannel={activeChannel}
+          activeSourceIndex={activeSourceIndex}
           filteredChannels={filteredChannels}
           categories={categories}
           selectedCategory={selectedCategory}
@@ -396,6 +422,7 @@ export function LiveTvWorkspace({
           isFavorite={isFavorite}
           onSelectCategory={setSelectedCategory}
           onSelectChannel={(ch) => handleSelectChannel(ch, false)}
+          onSelectSourceIndex={handleSelectSourceIndex}
           onToggleFavorite={toggleFavorite}
           onPrevChannel={() => zapByOffset(-1)}
           onNextChannel={() => zapByOffset(1)}
@@ -407,6 +434,7 @@ export function LiveTvWorkspace({
         <LiveChannelShelf
           visible={effectiveHudVisible && !guideOpen}
           activeChannel={activeChannel}
+          activeSourceIndex={activeSourceIndex}
           filteredChannels={filteredChannels}
           categories={categories}
           selectedCategory={selectedCategory}
@@ -417,6 +445,7 @@ export function LiveTvWorkspace({
           isFavorite={isFavorite}
           onSelectCategory={setSelectedCategory}
           onSelectChannel={(ch) => handleSelectChannel(ch, false)}
+          onSelectSourceIndex={handleSelectSourceIndex}
           onToggleFavorite={toggleFavorite}
           onPrevChannel={() => zapByOffset(-1)}
           onNextChannel={() => zapByOffset(1)}

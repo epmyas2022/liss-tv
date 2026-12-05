@@ -57,6 +57,7 @@ describe("catalog language filter & matcher", () => {
       "hbo latino",
     );
     assert.equal(normalizeChannelName("ESPN 2 HD (720p)"), "espn 2");
+    assert.equal(normalizeChannelName("┃ES┃ M+ LA LIGA 1 HD"), "m+ la liga 1");
   });
 
   it("prevents numeric collisions between ESPN vs ESPN 2, HBO vs HBO 2, and Canal 2 vs Canal 21", () => {

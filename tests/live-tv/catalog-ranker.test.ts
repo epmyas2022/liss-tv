@@ -8,6 +8,7 @@ import {
 import {
   buildCanonicalOutputEntry,
   selectBestCandidate,
+  selectTopCandidates,
   type ProbedCatalogCandidate,
 } from "@/lib/live-tv/catalog/ranker";
 import type { CatalogChannelDef } from "@/lib/live-tv/catalog/schema";
@@ -125,5 +126,47 @@ describe("quality & HD-first candidate ranker", () => {
     assert.equal(entry.group, "Cine y Series");
     assert.equal(entry.logo, "https://preferred.example/hbo.png");
     assert.equal(entry.url, "https://hls.example/hbo.m3u8");
+    assert.equal(entry.tvgId, "hbo");
+  });
+
+  it("selects up to N top candidates prioritizing distinct upstream hostnames before same-host backups", () => {
+    const hostA1 = makeCandidate("M+ LaLiga", "https://server-a.example/laliga1.m3u8", {
+      resolutionHeight: 1080,
+      durationMs: 120,
+    });
+    const hostA2 = makeCandidate("M+ LaLiga", "https://server-a.example/laliga2.m3u8", {
+      resolutionHeight: 1080,
+      durationMs: 140,
+    });
+    const hostB = makeCandidate("M+ LaLiga", "https://server-b.example/laliga.m3u8", {
+      resolutionHeight: 1080,
+      durationMs: 250,
+    });
+    const hostC = makeCandidate("M+ LaLiga", "https://server-c.example/laliga.m3u8", {
+      resolutionHeight: 720,
+      durationMs: 300,
+    });
+
+    const top3 = selectTopCandidates([hostA1, hostA2, hostB, hostC], 3);
+    assert.equal(top3.length, 3);
+    assert.deepEqual(
+      top3.map((w) => w.candidate.probe.entry.url),
+      [
+        "https://server-a.example/laliga1.m3u8",
+        "https://server-b.example/laliga.m3u8",
+        "https://server-c.example/laliga.m3u8",
+      ],
+    );
+
+    // When fewer distinct hosts exist than maxSources, fills remaining slots with same-host backups
+    const topFrom2Hosts = selectTopCandidates([hostA1, hostA2, hostB], 3);
+    assert.deepEqual(
+      topFrom2Hosts.map((w) => w.candidate.probe.entry.url),
+      [
+        "https://server-a.example/laliga1.m3u8",
+        "https://server-b.example/laliga.m3u8",
+        "https://server-a.example/laliga2.m3u8",
+      ],
+    );
   });
 });

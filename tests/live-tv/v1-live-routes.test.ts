@@ -19,6 +19,9 @@ const SAMPLE_PUBLIC_CHANNELS: PublicLiveChannel[] = [
     logo: "https://img.example/espn.png",
     playbackUrl: "/api/live/stream?channelId=ch1",
     streamHint: "hls",
+    sources: [
+      { id: "ch1", playbackUrl: "/api/live/stream?channelId=ch1", streamHint: "hls" },
+    ],
   },
   {
     id: "ch2",
@@ -28,6 +31,9 @@ const SAMPLE_PUBLIC_CHANNELS: PublicLiveChannel[] = [
     logo: null,
     playbackUrl: "/api/live/stream?channelId=ch2",
     streamHint: "auto",
+    sources: [
+      { id: "ch2", playbackUrl: "/api/live/stream?channelId=ch2", streamHint: "auto" },
+    ],
   },
   {
     id: "ch3",
@@ -37,6 +43,9 @@ const SAMPLE_PUBLIC_CHANNELS: PublicLiveChannel[] = [
     logo: null,
     playbackUrl: "/api/live/stream?channelId=ch3",
     streamHint: "mpegts",
+    sources: [
+      { id: "ch3", playbackUrl: "/api/live/stream?channelId=ch3", streamHint: "mpegts" },
+    ],
   },
 ];
 

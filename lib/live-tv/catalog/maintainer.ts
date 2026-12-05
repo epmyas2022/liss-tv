@@ -10,7 +10,8 @@ import {
 } from "@/lib/live-tv/catalog/quality";
 import {
   buildCanonicalOutputEntry,
-  selectBestCandidate,
+  DEFAULT_MAX_SOURCES_PER_CHANNEL,
+  selectTopCandidates,
   type ProbedCatalogCandidate,
 } from "@/lib/live-tv/catalog/ranker";
 import {
@@ -48,6 +49,7 @@ export interface MaintainOptions {
   timeoutMs: number;
   maxLatencyMs?: number;
   maxCandidatesPerChannel: number;
+  maxSourcesPerChannel?: number;
   verifySegment: boolean;
   token?: string;
   cwd?: string;
@@ -65,6 +67,7 @@ export interface MaintainSummary {
   probedCandidates: number;
   catalogTotal: number;
   foundTotal: number;
+  totalSources: number;
   foundHd: number;
   foundSd: number;
   foundUnknownQuality: number;
@@ -301,6 +304,26 @@ async function downloadPlaylists(
   return { loadedCount, entries };
 }
 
+function extractHostnameKey(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return url;
+  }
+}
+
+function countUniqueChannels(entries: RawM3uEntry[]): number {
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    const idKey = entry.tvgId?.trim().toLowerCase();
+    const key = idKey
+      ? `id:${idKey}`
+      : `name:${entry.name.trim().toLowerCase()}::${entry.group.trim().toLowerCase()}`;
+    keys.add(key);
+  }
+  return keys.size;
+}
+
 function preliminaryCandidateScore(candidate: MatchedCandidate): number {
   const nameHeight = inferNameResolutionHeight(candidate.entry);
   const tierRank = qualityTierRank(classifyQualityTier(nameHeight));
@@ -441,7 +464,12 @@ export async function maintainLiveCatalog(
   }
 
   const matchedCandidates = probeQueue.length;
+  const maxSources = Math.max(
+    1,
+    options.maxSourcesPerChannel ?? DEFAULT_MAX_SOURCES_PER_CHANNEL,
+  );
   const probedByChannel = new Map<string, ProbedCatalogCandidate[]>();
+  const fastHdHostsByChannel = new Map<string, Set<string>>();
   const earlyStoppedChannels = new Set<string>();
   const foundChannelIds = new Set<string>();
 
@@ -492,7 +520,15 @@ export async function maintainLiveCatalog(
           effHeight >= 1080 &&
           probe.format === "hls"
         ) {
-          earlyStoppedChannels.add(item.channelId);
+          let hosts = fastHdHostsByChannel.get(item.channelId);
+          if (!hosts) {
+            hosts = new Set<string>();
+            fastHdHostsByChannel.set(item.channelId, hosts);
+          }
+          hosts.add(extractHostnameKey(probe.entry.url));
+          if (hosts.size >= maxSources) {
+            earlyStoppedChannels.add(item.channelId);
+          }
         }
       }
 
@@ -505,6 +541,7 @@ export async function maintainLiveCatalog(
 
   const finalEntries: RawM3uEntry[] = [];
   const missingChannels: Array<{ id: string; name: string; group: string }> = [];
+  let foundTotal = 0;
   let foundHd = 0;
   let foundSd = 0;
   let foundUnknownQuality = 0;
@@ -514,11 +551,14 @@ export async function maintainLiveCatalog(
 
   for (const channel of catalog.channels) {
     const probed = probedByChannel.get(channel.id) ?? [];
-    const winner = selectBestCandidate(probed);
-    if (!winner) {
+    const winners = selectTopCandidates(probed, maxSources);
+    if (winners.length === 0) {
       missingChannels.push({ id: channel.id, name: channel.name, group: channel.group });
       continue;
     }
+
+    foundTotal += 1;
+    const winner = winners[0];
 
     if (isHdTier(winner.tier)) {
       foundHd += 1;
@@ -550,11 +590,13 @@ export async function maintainLiveCatalog(
       }
     }
 
-    finalEntries.push(buildCanonicalOutputEntry(channel, winner));
+    for (const rankedWinner of winners) {
+      finalEntries.push(buildCanonicalOutputEntry(channel, rankedWinner));
+    }
   }
 
-  const previousCount = previousEntries.length;
-  const foundTotal = finalEntries.length;
+  const previousCount = countUniqueChannels(previousEntries);
+  const totalSources = finalEntries.length;
 
   if (!options.force && previousCount > 0) {
     if (foundTotal === 0) {
@@ -588,6 +630,7 @@ export async function maintainLiveCatalog(
     probedCandidates,
     catalogTotal: catalog.channels.length,
     foundTotal,
+    totalSources,
     foundHd,
     foundSd,
     foundUnknownQuality,

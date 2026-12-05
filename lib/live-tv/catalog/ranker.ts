@@ -19,9 +19,19 @@ export interface RankedWinner {
   tier: QualityTier;
 }
 
-export function selectBestCandidate(
+export const DEFAULT_MAX_SOURCES_PER_CHANNEL = 3;
+
+function extractHostname(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function rankCandidates(
   candidates: ProbedCatalogCandidate[],
-): RankedWinner | null {
+): RankedWinner[] {
   const scored: RankedWinner[] = [];
 
   for (const candidate of candidates) {
@@ -32,10 +42,6 @@ export function selectBestCandidate(
     );
     const tier = classifyQualityTier(effectiveHeight);
     scored.push({ candidate, effectiveHeight, tier });
-  }
-
-  if (scored.length === 0) {
-    return null;
   }
 
   scored.sort((a, b) => {
@@ -55,7 +61,62 @@ export function selectBestCandidate(
     return a.candidate.probe.durationMs - b.candidate.probe.durationMs;
   });
 
-  return scored[0];
+  return scored;
+}
+
+export function selectTopCandidates(
+  candidates: ProbedCatalogCandidate[],
+  maxSources: number = DEFAULT_MAX_SOURCES_PER_CHANNEL,
+): RankedWinner[] {
+  const limit = Math.max(1, maxSources);
+  const ranked = rankCandidates(candidates);
+  if (ranked.length === 0) {
+    return [];
+  }
+
+  const selected: RankedWinner[] = [];
+  const usedUrls = new Set<string>();
+  const usedHosts = new Set<string>();
+  const deferredSameHost: RankedWinner[] = [];
+
+  for (const winner of ranked) {
+    const url = winner.candidate.probe.entry.url;
+    if (usedUrls.has(url)) continue;
+
+    const host = extractHostname(url);
+    if (host && usedHosts.has(host)) {
+      deferredSameHost.push(winner);
+      continue;
+    }
+
+    selected.push(winner);
+    usedUrls.add(url);
+    if (host) {
+      usedHosts.add(host);
+    }
+
+    if (selected.length >= limit) {
+      return selected;
+    }
+  }
+
+  for (const winner of deferredSameHost) {
+    const url = winner.candidate.probe.entry.url;
+    if (usedUrls.has(url)) continue;
+    selected.push(winner);
+    usedUrls.add(url);
+    if (selected.length >= limit) {
+      break;
+    }
+  }
+
+  return selected;
+}
+
+export function selectBestCandidate(
+  candidates: ProbedCatalogCandidate[],
+): RankedWinner | null {
+  return selectTopCandidates(candidates, 1)[0] ?? null;
 }
 
 export function buildCanonicalOutputEntry(
@@ -68,7 +129,7 @@ export function buildCanonicalOutputEntry(
     url: sourceEntry.url,
     group: channel.group,
     logo: channel.logo ?? sourceEntry.logo,
-    tvgId: sourceEntry.tvgId ?? channel.id,
+    tvgId: channel.id,
     tvgName: channel.name,
     headers: { ...sourceEntry.headers },
     rawExtinfAttributes: { ...sourceEntry.rawExtinfAttributes },
