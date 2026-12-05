@@ -5,8 +5,6 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
-  RefreshCw,
-  SkipForward,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -23,7 +21,7 @@ interface LiveVideoPlayerProps {
   onToggleFullscreen?: () => void;
   onPlayingStateChange: (isPlaying: boolean) => void;
   onErrorStateChange: (hasError: boolean) => void;
-  onNextChannel: () => void;
+  onNextChannel?: () => void;
 }
 
 export function LiveVideoPlayer({
@@ -34,9 +32,7 @@ export function LiveVideoPlayer({
   onToggleFullscreen,
   onPlayingStateChange,
   onErrorStateChange,
-  onNextChannel,
 }: LiveVideoPlayerProps) {
-  const [retryNonce, setRetryNonce] = useState(0);
   const [resolvedFormat, setResolvedFormat] = useState<LiveStreamFormat | null>(
     channel.streamHint === "auto" ? null : channel.streamHint,
   );
@@ -52,7 +48,7 @@ export function LiveVideoPlayer({
     }
   }
 
-  const playerKey = `${channel.id}-${retryNonce}`;
+  const playerKey = channel.id;
   const showAutoplayUnmutePill = autoplayMuted && muted && !hasError;
 
   // Probe unknown/extensionless channels once to route cleanly to HLS vs MPEG-TS
@@ -105,7 +101,6 @@ export function LiveVideoPlayer({
     channel.streamHint,
     onErrorStateChange,
     onPlayingStateChange,
-    retryNonce,
   ]);
 
   const handleError = useCallback(() => {
@@ -114,16 +109,6 @@ export function LiveVideoPlayer({
     onErrorStateChange(true);
     onPlayingStateChange(false);
   }, [onErrorStateChange, onPlayingStateChange]);
-
-  const handleRetry = useCallback(() => {
-    setHasError(false);
-    setIsBuffering(true);
-    onErrorStateChange(false);
-    if (channel.streamHint === "auto") {
-      setResolvedFormat(null);
-    }
-    setRetryNonce((prev) => prev + 1);
-  }, [channel.streamHint, onErrorStateChange]);
 
   const handleUnmute = useCallback(() => {
     onMutedChange(false);
@@ -254,53 +239,14 @@ export function LiveVideoPlayer({
         </div>
       )}
 
-      {/* Offline / Stream Error overlay (compact inside 16:9 on mobile, elevated above shelf on desktop) */}
+      {/* Offline / Stream Error pill matching buffering style */}
       {hasError && (
-        <div className="absolute inset-0 z-[35] flex items-center justify-center p-3 md:p-6 md:pt-20 md:pb-72 bg-black/80 backdrop-blur-md">
-          <div className="max-w-md w-full rounded-xl md:rounded-2xl bg-[#1a1b20]/90 backdrop-blur-3xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_28px_70px_rgba(0,0,0,0.75)] px-4 py-4 md:p-7 text-center">
-            <div className="hidden md:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.08] border border-white/10 text-[11px] font-medium text-white/75 mb-4">
-              <span className="w-2 h-2 rounded-full bg-[#ff2d38]" />
-              Canal {String(channel.number).padStart(2, "0")} · {channel.group}
-            </div>
-            <h2 className="text-sm sm:text-base md:text-xl font-semibold tracking-tight text-white">
-              Señal temporalmente no disponible
-            </h2>
-            <p className="hidden sm:block text-xs md:text-sm text-white/60 mt-1.5 md:mt-2 leading-relaxed">
-              No se pudo conectar con la transmisión en vivo de{" "}
-              <span className="text-white/90 font-medium">{channel.name}</span>.
-            </p>
-            <div className="flex items-center justify-center gap-2 md:gap-3 mt-3 md:mt-6">
-              <FocusElementProvider
-                strokeSize={0}
-                className="rounded-full"
-                styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
-                onEnterPress={handleRetry}
-              >
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  className="inline-flex items-center gap-1.5 md:gap-2 px-3.5 py-2 md:px-5 md:py-2.5 rounded-full bg-white text-[#0a0a0c] text-[11px] md:text-xs font-semibold hover:bg-white/90 transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Reintentar
-                </button>
-              </FocusElementProvider>
-              <FocusElementProvider
-                strokeSize={0}
-                className="rounded-full"
-                styleFocus={{ outline: "2px solid rgba(255,255,255,0.92)", outlineOffset: "2px" }}
-                onEnterPress={onNextChannel}
-              >
-                <button
-                  type="button"
-                  onClick={onNextChannel}
-                  className="inline-flex items-center gap-1.5 md:gap-2 px-3.5 py-2 md:px-5 md:py-2.5 rounded-full bg-white/12 border border-white/15 text-white text-[11px] md:text-xs font-medium hover:bg-white/20 transition-colors cursor-pointer"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                  Siguiente canal
-                </button>
-              </FocusElementProvider>
-            </div>
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-20 px-4">
+          <div className="flex items-center gap-2.5 px-4 py-2 md:px-5 md:py-3 rounded-full bg-[#1c1c20]/75 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_16px_40px_rgba(0,0,0,0.6)]">
+            <span className="w-2 h-2 rounded-full bg-[#ff2d38] shrink-0" />
+            <span className="text-[11px] md:text-xs font-medium tracking-wide text-white/90 truncate max-w-[240px] md:max-w-none">
+              {channel.name} no disponible temporalmente
+            </span>
           </div>
         </div>
       )}
