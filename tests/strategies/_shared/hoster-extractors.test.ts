@@ -16,13 +16,13 @@ import {
 
 test("DEFAULT_HOSTER_EXTRACTORS enforces Vimeos (0) < Streamwish (1) < VOE (2) < Vidhide (3) priority and matches hoster aliases", () => {
   assert.equal(getHosterPriority("vimeos"), 0);
-  assert.equal(getHosterPriority("LaMovie", "https://vimeos.net/embed-abc.html"), 0);
+  assert.equal(getHosterPriority("custom-label", "https://vimeos.net/embed-abc.html"), 0);
   assert.equal(getHosterPriority("streamwish"), 1);
   assert.equal(getHosterPriority("hanerix"), 1);
   assert.equal(getHosterPriority("voe"), 2);
   assert.equal(getHosterPriority("vidhide"), 3);
   assert.equal(getHosterPriority("unknown-host"), Number.MAX_SAFE_INTEGER);
-  assert.equal(findHosterExtractor("LaMovie", "https://vimeos.net/embed-abc.html")?.name, "vimeos");
+  assert.equal(findHosterExtractor("custom-label", "https://vimeos.net/embed-abc.html")?.name, "vimeos");
   assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
   assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
   assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 4);
@@ -42,7 +42,7 @@ test("VimeosExtractor injects caller referer and extracts packed master.m3u8", a
 
   const extractor = new VimeosExtractor();
   const result = await extractor.extract("https://vimeos.net/embed-8qk9cev8uoem.html", {
-    referer: "https://lamovie.org/",
+    referer: "https://example.org/",
     fetchFn: mockFetch,
   });
 
@@ -50,7 +50,7 @@ test("VimeosExtractor injects caller referer and extracts packed master.m3u8", a
     result,
     "https://p7.vimeos.zip/hls2/03/00015/8qk9cev8uoem_,l,n,h,x,.urlset/master.m3u8?t=tok1&e=43200",
   );
-  assert.equal(seenReferer, "https://lamovie.org/");
+  assert.equal(seenReferer, "https://example.org/");
 });
 
 test("VidhideExtractor injects caller referer instead of hardcoding any provider domain", async () => {
@@ -144,4 +144,67 @@ test("StreamwishExtractor uses injected referer candidate after origin/no-refere
 test("unpackDeanEdwards decodes standard P.A.C.K.E.R payload", () => {
   const packed = `eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0 1="2://3.4/5.6";',7,7,'var|u|https|cdn|test|master|m3u8'.split('|')))`;
   assert.equal(unpackDeanEdwards(packed), 'var u="https://cdn.test/master.m3u8";');
+});
+
+function encodeVoeJsonPayload(payload: Record<string, unknown>): string {
+  const b64Inner = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64");
+  const reversed = b64Inner.split("").reverse().join("");
+  const shifted = [...reversed]
+    .map((ch) => String.fromCharCode(ch.charCodeAt(0) + 3))
+    .join("");
+  const b64Outer = Buffer.from(shifted, "utf-8").toString("base64");
+  const withNoise = `${b64Outer.slice(0, 4)}^^${b64Outer.slice(4, 10)}@$` + `${b64Outer.slice(10)}#&`;
+  return withNoise.replace(/[a-zA-Z]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    const base = code >= 97 ? 97 : 65;
+    return String.fromCharCode(((code - base + 13) % 26) + base);
+  });
+}
+
+test("VoeExtractor decodes obfuscated application/json script payload source URL", async () => {
+  const encoded = encodeVoeJsonPayload({
+    source: "https://cdn.voe-test.example/engine/hls2/master.m3u8?t=abc",
+    fallback: "https://cdn.voe-test.example/fallback/master.m3u8",
+  });
+  const html = `<html><body><script type="application/json">${JSON.stringify([encoded])}</script></body></html>`;
+  const mockFetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+  const extractor = new VoeExtractor();
+  const result = await extractor.extract("https://voe.sx/e/test123", {
+    referer: "https://pelismart.mov/",
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result, "https://cdn.voe-test.example/engine/hls2/master.m3u8?t=abc");
+});
+
+test("VoeExtractor uses fallback URL from application/json payload when source is missing", async () => {
+  const encoded = encodeVoeJsonPayload({
+    fallback: "https://cdn.voe-test.example/fallback/index.m3u8",
+  });
+  const html = `<script type="application/json">${JSON.stringify([encoded])}</script>`;
+  const mockFetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+  const extractor = new VoeExtractor();
+  const result = await extractor.extract("https://voe.sx/e/fallback123", {
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result, "https://cdn.voe-test.example/fallback/index.m3u8");
+});
+
+test("VoeExtractor ignores malformed application/json script and falls back to legacy hls match", async () => {
+  const html = `
+    <script type="application/json">{not valid json</script>
+    <script type="application/json">["not-a-valid-voe-token"]</script>
+    <script>var sources = { 'hls': 'https://legacy.voe-test.example/stream.m3u8' };</script>
+  `;
+  const mockFetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+  const extractor = new VoeExtractor();
+  const result = await extractor.extract("https://voe.sx/e/legacy123", {
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result, "https://legacy.voe-test.example/stream.m3u8");
 });
