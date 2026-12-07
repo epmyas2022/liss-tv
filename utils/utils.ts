@@ -45,10 +45,13 @@ export async function attempt<T>(action: Action<T>): Promise<T> {
     errorHandler,
   } = action;
 
+  let lastError: unknown;
+
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       return await execute();
     } catch (error) {
+      lastError = error;
       console.error(`❌ intento ${attempt + 1}/${maxAttempts}`, error);
       errorHandler?.(error);
 
@@ -60,6 +63,10 @@ export async function attempt<T>(action: Action<T>): Promise<T> {
 
   if (attemptAction) {
     return await attempt(attemptAction);
+  }
+
+  if (lastError instanceof Error) {
+    throw lastError;
   }
 
   throw new Error("Todas las acciones fallaron después de todos los intentos");
