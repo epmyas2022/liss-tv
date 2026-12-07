@@ -92,7 +92,6 @@ export function ProviderSelector({
   const [providers, setProviders] = useState<ProviderOption[]>([
     buildProviderOption({ id: "megadede", name: "Megadede" }),
     buildProviderOption({ id: "pelismart", name: "Pelismart" }),
-    buildProviderOption({ id: "lamovie", name: "LaMovie" }),
     buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
     buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
     buildProviderOption({ id: "gnula", name: "Gnula HD" }),
@@ -115,7 +114,6 @@ export function ProviderSelector({
               : [
                   buildProviderOption({ id: "megadede", name: "Megadede" }),
                   buildProviderOption({ id: "pelismart", name: "Pelismart" }),
-                  buildProviderOption({ id: "lamovie", name: "LaMovie" }),
                   buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
                   buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
                   buildProviderOption({ id: "gnula", name: "Gnula HD" }),
@@ -124,8 +122,9 @@ export function ProviderSelector({
                 ];
           setProviders(mapped);
 
-          // If the currently active provider is disabled, auto-switch to first available enabled provider
-          if (active && isProviderDisabled(active)) {
+          // If the currently active provider is disabled or no longer registered, auto-switch to first available enabled provider
+          const activeExists = Boolean(active && mapped.some((p) => p.id === active));
+          if (active && (isProviderDisabled(active) || !activeExists)) {
             const fallback = mapped.find((p) => !p.disabled)?.id || "megadede";
             setActiveProviderState(fallback);
             await setActiveProvider(fallback);

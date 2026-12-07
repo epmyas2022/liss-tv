@@ -38,9 +38,6 @@ export function inferProviderFromLink(
   ) {
     return "gnula";
   }
-  if (clean.includes("lamovie")) {
-    return "lamovie";
-  }
   if (clean.includes("pelismart")) {
     return "pelismart";
   }
