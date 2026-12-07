@@ -137,6 +137,72 @@ test("GetUrl.operation uses detailContext.playerUrl fast-path when episode coord
   );
 });
 
+test("GetUrl.operation handles episode-only requests without season, v1-hoisted stale detailContext, and pending-only series pages", async () => {
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === "https://pelis182.net/nocturno-temporada-1/") {
+      return new Response(SERIES_DETAIL_HTML, { status: 200 });
+    }
+    if (url === "https://paulinito.com/player/ep3/") {
+      return new Response(buildPaulinitoHtml("https://spark.9bg.net/ep3/video.m3u8"), {
+        status: 200,
+      });
+    }
+    if (url === "https://pelis182.net/pending-temporada-1/") {
+      return new Response(
+        `<html><section class="theater">
+          <div class="theater__screen"><iframe src="https://paulinito.com/player/placeholder/"></iframe></div>
+          <div class="server-row episode-row">
+            <button type="button" class="server-button" data-iframe="&lt;iframe src=&quot;https://paulinito.com/player/pending1/&quot;&gt;&lt;/iframe&gt;" data-episode-label="T1X1" data-pending="true">T1X1</button>
+          </div>
+        </section></html>`,
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  const getUrl = new GetUrl({
+    healthChecker: async () => true,
+    fetchFn: mockFetch,
+  });
+
+  // 1) options.episode = 3 with stale detailContext.playerUrl and no season
+  const epOnlyWithStaleCtx = await getUrl.operation("/serie/nocturno-temporada-1", {
+    episode: 3,
+    detailContext: { playerUrl: "https://paulinito.com/player/ep1/" },
+  });
+  assert.match(epOnlyWithStaleCtx.url ?? "", /ep3%2Fvideo\.m3u8/);
+
+  // 2) options.episode = 3 without season and without detailContext
+  const epOnlyNoCtx = await getUrl.operation("/serie/nocturno-temporada-1", {
+    episode: 3,
+  });
+  assert.match(epOnlyNoCtx.url ?? "", /ep3%2Fvideo\.m3u8/);
+
+  // 3) v1-catalog.service.ts hoists stale detailContext season/episode onto options when #s1-e3 is in path
+  const v1Hoisted = await getUrl.operation("/serie/nocturno-temporada-1#s1-e3", {
+    season: 1,
+    episode: 1,
+    detailContext: {
+      playerUrl: "https://paulinito.com/player/ep1/",
+      season: 1,
+      episode: 1,
+    },
+  });
+  assert.match(v1Hoisted.url ?? "", /ep3%2Fvideo\.m3u8/);
+
+  // 4) Pending-only series page with explicit episode coords must NOT fall back to moviePlayerUrls
+  await assert.rejects(
+    () => getUrl.operation("/serie/pending-temporada-1#s1-e1"),
+    (err: unknown) => {
+      assert.ok(err instanceof Pelis182Error);
+      assert.match(err.message, /Unable to locate player URL/i);
+      return true;
+    },
+  );
+});
+
 test("GetUrl.operation throws typed Pelis182Error when player URL is missing or zero streams are healthy", async () => {
   const missingPlayer = new GetUrl({
     fetchFn: (async () => new Response("<html>no iframe</html>", { status: 200 })) as typeof fetch,

@@ -38,16 +38,35 @@ function extractRequestedCoords(
   const hashSeason = hashMatch ? parsePositiveInt(hashMatch[1]) : undefined;
   const hashEpisode = hashMatch ? parsePositiveInt(hashMatch[2]) : undefined;
 
+  const optSeason = parsePositiveInt(options?.season);
+  const optEpisode = parsePositiveInt(options?.episode);
+  const ctxSeason = parsePositiveInt(options?.detailContext?.season);
+  const ctxEpisode = parsePositiveInt(options?.detailContext?.episode);
+
+  // If v1-catalog hoisted stale detailContext coords onto options while path has explicit #sN-eM, prefer path hash
+  const hoistedFromStaleContext =
+    hashSeason !== undefined &&
+    hashEpisode !== undefined &&
+    ctxSeason !== undefined &&
+    ctxEpisode !== undefined &&
+    optSeason === ctxSeason &&
+    optEpisode === ctxEpisode &&
+    (hashSeason !== ctxSeason || hashEpisode !== ctxEpisode);
+
+  if (hoistedFromStaleContext) {
+    return { season: hashSeason, episode: hashEpisode };
+  }
+
   const season =
-    parsePositiveInt(options?.season) ??
+    optSeason ??
     hashSeason ??
     parsePositiveInt(options?.params?.season) ??
-    parsePositiveInt(options?.detailContext?.season);
+    ctxSeason;
   const episode =
-    parsePositiveInt(options?.episode) ??
+    optEpisode ??
     hashEpisode ??
     parsePositiveInt(options?.params?.episode) ??
-    parsePositiveInt(options?.detailContext?.episode);
+    ctxEpisode;
 
   return { season, episode };
 }
@@ -60,10 +79,13 @@ function extractFastPathPlayerUrls(
   const ctx = options?.detailContext;
   if (!ctx) return [];
 
-  if (requestedSeason !== undefined && requestedEpisode !== undefined) {
+  if (requestedSeason !== undefined || requestedEpisode !== undefined) {
     const ctxSeason = parsePositiveInt(ctx.season);
     const ctxEpisode = parsePositiveInt(ctx.episode);
-    if (ctxSeason !== requestedSeason || ctxEpisode !== requestedEpisode) {
+    if (
+      (requestedSeason !== undefined && ctxSeason !== requestedSeason) ||
+      (requestedEpisode !== undefined && ctxEpisode !== requestedEpisode)
+    ) {
       return [];
     }
   }
@@ -105,18 +127,30 @@ export class GetUrl implements StrategyGetUrl {
     const html = await pelis182Fetch(upstreamPath, { fetchFn: this.fetchFn });
     const targets = parsePelis182PlayerTargets(html, slug);
 
-    if (season !== undefined && episode !== undefined && targets.episodes.length > 0) {
-      const exact = targets.episodes.find(
-        (ep) => ep.season === season && ep.episode === episode,
-      );
-      if (exact) return [exact.playerUrl];
+    if (season !== undefined || episode !== undefined) {
+      if (targets.episodes.length === 0) return [];
 
-      const distinctSeasons = new Set(targets.episodes.map((ep) => ep.season));
-      if (distinctSeasons.size === 1) {
-        const byEpisode = targets.episodes.find((ep) => ep.episode === episode);
-        if (byEpisode) return [byEpisode.playerUrl];
+      if (season !== undefined && episode !== undefined) {
+        const exact = targets.episodes.find(
+          (ep) => ep.season === season && ep.episode === episode,
+        );
+        if (exact) return [exact.playerUrl];
+
+        const distinctSeasons = new Set(targets.episodes.map((ep) => ep.season));
+        if (distinctSeasons.size === 1) {
+          const byEpisode = targets.episodes.find((ep) => ep.episode === episode);
+          if (byEpisode) return [byEpisode.playerUrl];
+        }
+        return [];
       }
-      return [];
+
+      if (episode !== undefined) {
+        const byEpisode = targets.episodes.find((ep) => ep.episode === episode);
+        return byEpisode ? [byEpisode.playerUrl] : [];
+      }
+
+      const bySeason = targets.episodes.find((ep) => ep.season === season);
+      return bySeason ? [bySeason.playerUrl] : [];
     }
 
     if (targets.moviePlayerUrls.length > 0) {
