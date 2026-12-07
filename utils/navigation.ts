@@ -41,6 +41,9 @@ export function inferProviderFromLink(
   if (clean.includes("pelismart")) {
     return "pelismart";
   }
+  if (clean.includes("pelis182")) {
+    return "pelis182";
+  }
   if (
     clean.includes("cinehdplus") ||
     /^\/?(?:pelicula|serie|film)\/\d+-ver-.+-online(?:\/player)?\/?(?:$|[?#])/i.test(clean)

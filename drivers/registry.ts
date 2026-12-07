@@ -35,6 +35,9 @@ export class DriverRegistry {
 
       const cineHdPlusContext = MovieContextFactory.driver("cinehdplus");
       this.register(new CachedDriverDecorator(cineHdPlusContext));
+
+      const pelis182Context = MovieContextFactory.driver("pelis182");
+      this.register(new CachedDriverDecorator(pelis182Context));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }
