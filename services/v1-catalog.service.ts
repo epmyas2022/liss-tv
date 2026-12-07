@@ -34,6 +34,12 @@ const PROVIDER_CAPABILITIES: Record<string, ProviderCapabilityConfig> = {
     supportsMovies: true,
     supportsSeries: true,
   },
+  cinecalidad: {
+    enabled: false,
+    disabledReason: "Deshabilitado",
+    supportsMovies: true,
+    supportsSeries: true,
+  },
   serieslan: {
     enabled: true,
     disabledReason: null,

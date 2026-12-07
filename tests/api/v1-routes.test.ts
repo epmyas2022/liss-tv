@@ -103,6 +103,16 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
       supportsSeries: true,
     });
 
+    const cinecalidad = jsonDefault.providers.find((p: { id: string }) => p.id === "cinecalidad");
+    assert.deepEqual(cinecalidad, {
+      id: "cinecalidad",
+      name: "Cinecalidad",
+      enabled: false,
+      disabledReason: "Deshabilitado",
+      supportsMovies: true,
+      supportsSeries: true,
+    });
+
     const serieslan = jsonDefault.providers.find((p: { id: string }) => p.id === "serieslan");
     assert.deepEqual(serieslan, {
       id: "serieslan",
@@ -123,9 +133,11 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     const jsonCookieGnula = await resCookieGnula.json();
     assert.equal(jsonCookieGnula.activeProvider, "gnula");
 
-    // Disabled cookie falls back to megadede
+    // Disabled cookies fall back to megadede
     const disabledPayload = getProvidersPayload("solo-latino");
     assert.equal(disabledPayload.activeProvider, "megadede");
+    const disabledCinecalidadPayload = getProvidersPayload("cinecalidad");
+    assert.equal(disabledCinecalidadPayload.activeProvider, "megadede");
   });
 });
 

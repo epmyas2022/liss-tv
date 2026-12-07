@@ -29,6 +29,7 @@ export interface ProviderSelectorProps {
 
 const DEFAULT_DISABLED_PROVIDERS: Record<string, boolean | string> = {
   "solo-latino": "Deshabilitado",
+  cinecalidad: "Deshabilitado",
 };
 
 export function ProviderSelector({
