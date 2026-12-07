@@ -90,7 +90,11 @@ function parseJsonLd($: cheerio.CheerioAPI): JsonLdBundle {
       const schemaType = typeof entry["@type"] === "string" ? entry["@type"] : "";
 
       if (schemaType === "VideoObject" && typeof entry.embedUrl === "string") {
-        bundle.videoEmbedUrl = entry.embedUrl.trim();
+        const candidateUrl = entry.embedUrl.trim();
+        const hasImdb = /tt\d{6,10}/i.test(candidateUrl);
+        if (!bundle.videoEmbedUrl || hasImdb) {
+          bundle.videoEmbedUrl = candidateUrl;
+        }
       }
       if (schemaType === "Movie" || schemaType === "TVSeries") {
         if (typeof entry.name === "string" && entry.name.trim()) {
@@ -115,10 +119,12 @@ export function extractCineHdPlusImdbId(html: string): {
 
   if (ld.videoEmbedUrl) {
     const idMatch = ld.videoEmbedUrl.match(/(tt\d{6,10})/i);
-    return {
-      imdbId: idMatch ? idMatch[1] : undefined,
-      embedUrl: ld.videoEmbedUrl,
-    };
+    if (idMatch) {
+      return {
+        imdbId: idMatch[1],
+        embedUrl: ld.videoEmbedUrl,
+      };
+    }
   }
 
   const embedMatch = html.match(

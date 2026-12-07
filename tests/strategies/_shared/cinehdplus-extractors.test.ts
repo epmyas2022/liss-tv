@@ -82,6 +82,29 @@ test("extractSupervideoM3u8 unpacks Dean Edwards payload to HLS master manifest"
   assert.equal(url, expected);
 });
 
+test("DroploadExtractor and SupervideoExtractor scan past earlier decoy packed scripts to unpack player m3u8", async () => {
+  const decoyPacked =
+    `<script>eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0.1="2";',10,3,'window|adblock|false'.split('|'),0,{}))</script>`;
+  const droploadUrl = "https://r1.dropcdn.io/hls2/03/00016/second_o/master.m3u8?t=ok";
+  const supervideoUrl = "https://srv2.supercdn.ws/hls2/03/00016/second_o/master.m3u8?t=ok";
+
+  const dl = await extractDroploadM3u8("https://dr0pstream.com/e/second", {
+    fetchFn: (async () =>
+      new Response(`${decoyPacked}\n${buildPackedScript(droploadUrl)}`, {
+        status: 200,
+      })) as typeof fetch,
+  });
+  assert.equal(dl, droploadUrl);
+
+  const sv = await extractSupervideoM3u8("https://superplayer.ws/e/second", {
+    fetchFn: (async () =>
+      new Response(`${decoyPacked}\n${buildPackedScript(supervideoUrl)}`, {
+        status: 200,
+      })) as typeof fetch,
+  });
+  assert.equal(sv, supervideoUrl);
+});
+
 test("DroploadExtractor and SupervideoExtractor return null on dead CDNs, aviso.mp4, HTTP errors, and network failures", async () => {
   const deadEmbed = await extractDroploadM3u8("https://radiantgroveproduction.cfd/e/abc", {
     fetchFn: (async () => {

@@ -226,6 +226,30 @@ test("extractCineHdPlusImdbId falls back to scanning raw HTML when JSON-LD is mi
   assert.equal(res.embedUrl, "https://playlatinsrc.co/movie/tt0468569?lang=latino");
 });
 
+test("extractCineHdPlusImdbId ignores non-IMDb trailer VideoObject and falls back to playlatinsrc HTML or second VideoObject", () => {
+  const htmlWithTrailerAndIframe = `
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"VideoObject","name":"Trailer","embedUrl":"https://www.youtube.com/embed/dQw4w9WgXcQ"}
+    </script>
+    <iframe src="https://playlatinsrc.co/movie/tt1877830?lang=latino"></iframe>
+  `;
+  const fromFallback = extractCineHdPlusImdbId(htmlWithTrailerAndIframe);
+  assert.equal(fromFallback.imdbId, "tt1877830");
+  assert.equal(fromFallback.embedUrl, "https://playlatinsrc.co/movie/tt1877830?lang=latino");
+
+  const htmlWithTwoVideoObjects = `
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"VideoObject","name":"Main","embedUrl":"https://playlatinsrc.co/movie/tt0468569"}
+    </script>
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"VideoObject","name":"Trailer","embedUrl":"https://www.youtube.com/embed/abc123"}
+    </script>
+  `;
+  const fromPreferred = extractCineHdPlusImdbId(htmlWithTwoVideoObjects);
+  assert.equal(fromPreferred.imdbId, "tt0468569");
+  assert.equal(fromPreferred.embedUrl, "https://playlatinsrc.co/movie/tt0468569");
+});
+
 test("GetDetail.operation fetches upstream path and returns undefined on error", async () => {
   let fetchedUrl = "";
   const getDetail = new GetDetail((async (input: string | URL | Request) => {

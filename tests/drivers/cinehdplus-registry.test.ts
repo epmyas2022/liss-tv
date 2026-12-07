@@ -32,6 +32,18 @@ test("inferProviderFromLink recognizes cinehdplus -online slugs before Megadede 
     inferProviderFromLink("/serie/1622-ver-supernatural-online#s1-e1"),
     "cinehdplus",
   );
+  assert.equal(
+    inferProviderFromLink("/serie/1622-ver-supernatural-online/#s1-e1"),
+    "cinehdplus",
+  );
+  assert.equal(
+    inferProviderFromLink("/serie/1622-ver-supernatural-online/player#s1-e1"),
+    "cinehdplus",
+  );
+  assert.equal(
+    inferProviderFromLink("/pelicula/414906-ver-the-batman-online/player"),
+    "cinehdplus",
+  );
   // Preserve legacy Megadede links
   assert.equal(inferProviderFromLink("/pelicula/la-desaparicion-3F2cYW"), "megadede");
   assert.equal(inferProviderFromLink("/serie/drake-y-josh#s3-e7"), "megadede");

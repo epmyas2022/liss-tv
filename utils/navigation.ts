@@ -43,7 +43,7 @@ export function inferProviderFromLink(
   }
   if (
     clean.includes("cinehdplus") ||
-    /^\/?(?:pelicula|serie|film)\/\d+-ver-.+-online(?:$|[?#])/i.test(clean)
+    /^\/?(?:pelicula|serie|film)\/\d+-ver-.+-online(?:\/player)?\/?(?:$|[?#])/i.test(clean)
   ) {
     return "cinehdplus";
   }

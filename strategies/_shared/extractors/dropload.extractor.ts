@@ -44,8 +44,7 @@ export async function extractDroploadM3u8(
     if (!res.ok) return null;
 
     const html = await res.text();
-    const packedMatch = html.match(PACKED_SCRIPT_REGEX);
-    if (packedMatch) {
+    for (const packedMatch of html.matchAll(new RegExp(PACKED_SCRIPT_REGEX.source, "g"))) {
       const unpacked = unpackDeanEdwards(packedMatch[0]);
       if (unpacked) {
         const stream = extractM3u8FromUnpacked(unpacked, embedUrl);
