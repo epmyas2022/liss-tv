@@ -470,7 +470,7 @@ export class GetDetail implements StrategyGetMovieDetails {
     this.fetchFn = fetchFn;
   }
 
-  async execute(
+  async operation(
     link: string,
   ): Promise<Omit<StoredMovie, "link" | "updatedAt"> | undefined> {
     const { upstreamPath } = toCineHdPlusUpstreamPath(link);

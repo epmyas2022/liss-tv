@@ -71,7 +71,7 @@ test("GetUrl fast-path resolves 2 PlayLatinSRC streams without calling CineHDPlu
     fetchFn: mockFetch,
   });
 
-  const res = await getUrl.execute("/pelicula/414906-ver-the-batman-online", {
+  const res = await getUrl.operation("/pelicula/414906-ver-the-batman-online", {
     detailContext: { imdbId: "tt0468569" },
   });
 
@@ -132,7 +132,7 @@ test("GetUrl populates same-language UnLimPlay fallbackUrl when PlayLatinSRC ret
     fetchFn: mockFetch,
   });
 
-  const res = await getUrl.execute("/pelicula/414906-ver-the-batman-online", {
+  const res = await getUrl.operation("/pelicula/414906-ver-the-batman-online", {
     detailContext: { imdbId: "tt0468569" },
   });
 
@@ -172,7 +172,7 @@ test("GetUrl falls back fully to UnLimPlay when PlayLatinSRC returns 0 healthy s
     fetchFn: mockFetch,
   });
 
-  const res = await getUrl.execute("/pelicula/414906-ver-the-batman-online", {
+  const res = await getUrl.operation("/pelicula/414906-ver-the-batman-online", {
     detailContext: { imdbId: "tt0468569" },
   });
 
@@ -238,7 +238,7 @@ test("GetUrl fetches CineHDPlus detail page to discover IMDb ID and parses #sN-e
     fetchFn: mockFetch,
   });
 
-  const res = await getUrl.execute("/serie/1622-ver-supernatural-online#s1-e3");
+  const res = await getUrl.operation("/serie/1622-ver-supernatural-online#s1-e3");
   assert.ok(visited.includes("https://cinehdplus.stream/serie/1622-ver-supernatural-online"));
   assert.ok(visited.includes("https://unlimplay.com/f/embed/tv/tt0460681/1/3"));
   assert.equal(
@@ -252,7 +252,7 @@ test("GetUrl throws CineHdPlusError when IMDb ID is missing or zero playable str
     fetchFn: (async () => new Response("<html>no embed</html>", { status: 200 })) as typeof fetch,
   });
   await assert.rejects(
-    () => noImdb.execute("/pelicula/1-ver-unknown-online"),
+    () => noImdb.operation("/pelicula/1-ver-unknown-online"),
     (err: unknown) => {
       assert.ok(err instanceof CineHdPlusError);
       assert.match(err.message, /Unable to locate IMDb ID/i);
@@ -267,7 +267,7 @@ test("GetUrl throws CineHdPlusError when IMDb ID is missing or zero playable str
   });
   await assert.rejects(
     () =>
-      noStreams.execute("/pelicula/414906-ver-the-batman-online", {
+      noStreams.operation("/pelicula/414906-ver-the-batman-online", {
         detailContext: { imdbId: "tt0468569" },
       }),
     (err: unknown) => {

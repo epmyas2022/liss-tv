@@ -101,7 +101,7 @@ export class GetUrl implements StrategyGetUrl {
     return imdbId;
   }
 
-  async execute(path: string, options?: GetUrlOptions): Promise<Url> {
+  async operation(path: string, options?: GetUrlOptions): Promise<Url> {
     const { season, episode } = extractEpisodeCoords(path, options);
     const imdbId = await this.resolveImdbId(path, options);
     const preferredLanguage = options?.language;

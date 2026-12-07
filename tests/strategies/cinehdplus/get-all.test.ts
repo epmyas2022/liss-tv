@@ -116,7 +116,7 @@ test("parseCineHdPlusCatalog sets hasMore false when no next page link exists", 
   assert.equal(result.lastPageNumber, 3);
 });
 
-test("GetAll.execute fetches resolved path and returns undefined cleanly on error", async () => {
+test("GetAll.operation fetches resolved path and returns undefined cleanly on error", async () => {
   let capturedUrl = "";
   const okFetch = (async (input: string | URL | Request) => {
     capturedUrl = String(input);
@@ -124,13 +124,13 @@ test("GetAll.execute fetches resolved path and returns undefined cleanly on erro
   }) as typeof fetch;
 
   const getAll = new GetAll(okFetch);
-  const res = await getAll.execute({ slug: "peliculas", page: 2 });
+  const res = await getAll.operation(undefined, "peliculas", 2);
   assert.equal(capturedUrl, "https://cinehdplus.stream/film?page=2");
   assert.equal(res?.movies.length, 2);
 
   const failingGetAll = new GetAll((async () => {
     throw new Error("timeout");
   }) as typeof fetch);
-  const failRes = await failingGetAll.execute({ slug: "series" });
+  const failRes = await failingGetAll.operation(undefined, "series", 1);
   assert.equal(failRes, undefined);
 });

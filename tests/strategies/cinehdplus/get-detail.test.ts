@@ -226,19 +226,19 @@ test("extractCineHdPlusImdbId falls back to scanning raw HTML when JSON-LD is mi
   assert.equal(res.embedUrl, "https://playlatinsrc.co/movie/tt0468569?lang=latino");
 });
 
-test("GetDetail.execute fetches upstream path and returns undefined on error", async () => {
+test("GetDetail.operation fetches upstream path and returns undefined on error", async () => {
   let fetchedUrl = "";
   const getDetail = new GetDetail((async (input: string | URL | Request) => {
     fetchedUrl = String(input);
     return new Response(SAMPLE_MOVIE_HTML, { status: 200 });
   }) as typeof fetch);
 
-  const detail = await getDetail.execute("/pelicula/414906-ver-the-batman-online");
+  const detail = await getDetail.operation("/pelicula/414906-ver-the-batman-online");
   assert.equal(fetchedUrl, "https://cinehdplus.stream/film/414906-ver-the-batman-online");
   assert.equal(detail?.title, "The Batman");
 
   const failing = new GetDetail((async () => {
     throw new Error("network down");
   }) as typeof fetch);
-  assert.equal(await failing.execute("/pelicula/414906-ver-the-batman-online"), undefined);
+  assert.equal(await failing.operation("/pelicula/414906-ver-the-batman-online"), undefined);
 });

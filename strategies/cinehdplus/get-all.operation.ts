@@ -198,13 +198,13 @@ export class GetAll implements StrategyGetAllMovies {
     this.fetchFn = fetchFn;
   }
 
-  async execute(query?: {
-    slug?: string;
-    search?: string;
-    page?: number;
-  }): Promise<Movies | undefined> {
-    const page = normalizePageNumber(query?.page);
-    const path = resolveCineHdPlusListPath(query);
+  async operation(
+    search?: string,
+    slug?: string,
+    pageNumber?: number,
+  ): Promise<Movies | undefined> {
+    const page = normalizePageNumber(pageNumber);
+    const path = resolveCineHdPlusListPath({ search, slug, page });
 
     try {
       const html = await cineHdPlusFetch(path, { fetchFn: this.fetchFn });
