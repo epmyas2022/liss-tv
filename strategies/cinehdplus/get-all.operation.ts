@@ -106,15 +106,15 @@ function parseCardPath(rawHref: string): {
   return null;
 }
 
-function parseRating(raw: string): string | undefined {
+function parseRating(raw: string): string {
   const normalized = raw.replace(",", ".");
   const match = normalized.match(/\d+(?:\.\d+)?/);
-  return match ? match[0] : undefined;
+  return match ? match[0] : "";
 }
 
-function parseYear(raw: string): string | undefined {
+function parseYear(raw: string): string {
   const match = raw.match(/\b(19|20)\d{2}\b/);
-  return match ? match[0] : undefined;
+  return match ? match[0] : "";
 }
 
 function parsePagination($: cheerio.CheerioAPI, currentPage: number): {
