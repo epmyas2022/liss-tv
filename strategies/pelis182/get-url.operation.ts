@@ -200,11 +200,17 @@ export class GetUrl implements StrategyGetUrl {
 
     const [primary, secondary] = resolvedStreams;
     return {
-      url: formatM3u8ProxyUrl(primary.m3u8Url, primary.hosterReferer),
+      url: formatM3u8ProxyUrl(primary.m3u8Url, primary.hosterReferer, true),
       ...(secondary
-        ? { fallbackUrl: formatM3u8ProxyUrl(secondary.m3u8Url, secondary.hosterReferer) }
+        ? {
+            fallbackUrl: formatM3u8ProxyUrl(
+              secondary.m3u8Url,
+              secondary.hosterReferer,
+              true,
+            ),
+          }
         : {}),
-      directSegments: false,
+      directSegments: true,
       headers: { Referer: primary.hosterReferer },
     };
   }

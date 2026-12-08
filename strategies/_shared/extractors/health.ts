@@ -31,9 +31,14 @@ export async function verifyHlsManifestHealth(
   }
 }
 
-export function formatM3u8ProxyUrl(rawUrl: string, hosterReferer: string): string {
+export function formatM3u8ProxyUrl(
+  rawUrl: string,
+  hosterReferer: string,
+  directSegments = false,
+): string {
   const manifestParam = rawUrl.includes(".m3u8") ? "" : "&manifest=true";
+  const directParam = directSegments ? "&directSegments=true" : "";
   return `/api/video/m3u8?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(
     hosterReferer,
-  )}${manifestParam}`;
+  )}${manifestParam}${directParam}`;
 }

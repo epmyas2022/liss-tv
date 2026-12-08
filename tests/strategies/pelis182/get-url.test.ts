@@ -59,15 +59,15 @@ test("GetUrl.operation fast-path uses detailContext.playerUrls, deduplicates ide
   });
 
   assert.equal(visited.some((u) => u.includes("pelis182.net")), false);
-  assert.equal(res.directSegments, false);
+  assert.equal(res.directSegments, true);
   assert.deepEqual(res.headers, { Referer: "https://paulinito.com/" });
   assert.equal(
     res.url,
-    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fm1%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F",
+    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fm1%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F&directSegments=true",
   );
   assert.equal(
     res.fallbackUrl,
-    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fm2%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F",
+    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fm2%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F&directSegments=true",
   );
 });
 
@@ -104,7 +104,7 @@ test("GetUrl.operation ignores stale episode detailContext.playerUrl when reques
   assert.equal(visited.includes("https://paulinito.com/player/ep1/"), false);
   assert.equal(
     res.url,
-    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fep3%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F",
+    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fep3%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F&directSegments=true",
   );
 });
 
@@ -133,7 +133,7 @@ test("GetUrl.operation uses detailContext.playerUrl fast-path when episode coord
   assert.deepEqual(visited, ["https://paulinito.com/player/ep2/"]);
   assert.equal(
     res.url,
-    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fep2%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F",
+    "/api/video/m3u8?url=https%3A%2F%2Fspark.9bg.net%2Fep2%2Fvideo.m3u8&referer=https%3A%2F%2Fpaulinito.com%2F&directSegments=true",
   );
 });
 
