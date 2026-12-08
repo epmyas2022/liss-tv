@@ -4,19 +4,16 @@ import { MovieContextFactory } from "../../builder/factory.ts";
 import { DriverRegistry } from "../../drivers/registry.ts";
 import { getPlayerHref, inferProviderFromLink } from "../../utils/navigation.ts";
 
-test("MovieContextFactory and DriverRegistry register cinehdplus wrapped in cache decorator", () => {
+test("MovieContextFactory still builds cinehdplus while DriverRegistry excludes it from available providers", () => {
   const ctx = MovieContextFactory.driver("cinehdplus");
   assert.equal(ctx.id, "cinehdplus");
   assert.equal(ctx.name, "CineHDPlus");
 
-  const driver = DriverRegistry.getDriver("cinehdplus");
-  assert.equal(driver.id, "cinehdplus");
-  assert.equal(driver.name, "CineHDPlus");
-  assert.ok(
-    DriverRegistry.getAvailableProviders().some(
-      (p) => p.id === "cinehdplus" && p.name === "CineHDPlus",
-    ),
+  assert.equal(
+    DriverRegistry.getAvailableProviders().some((p) => p.id === "cinehdplus"),
+    false,
   );
+  assert.equal(DriverRegistry.getDriver("cinehdplus").id, "megadede");
 });
 
 test("inferProviderFromLink recognizes cinehdplus -online slugs before Megadede 6-char suffix heuristic", () => {

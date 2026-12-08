@@ -93,7 +93,6 @@ export function ProviderSelector({
   const [providers, setProviders] = useState<ProviderOption[]>([
     buildProviderOption({ id: "megadede", name: "Megadede" }),
     buildProviderOption({ id: "pelismart", name: "Pelismart" }),
-    buildProviderOption({ id: "cinehdplus", name: "CineHDPlus" }),
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
     buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
@@ -117,7 +116,6 @@ export function ProviderSelector({
               : [
                   buildProviderOption({ id: "megadede", name: "Megadede" }),
                   buildProviderOption({ id: "pelismart", name: "Pelismart" }),
-                  buildProviderOption({ id: "cinehdplus", name: "CineHDPlus" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
                   buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
                   buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),

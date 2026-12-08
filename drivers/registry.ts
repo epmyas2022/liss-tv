@@ -33,9 +33,6 @@ export class DriverRegistry {
       const pelismartContext = MovieContextFactory.driver("pelismart");
       this.register(new CachedDriverDecorator(pelismartContext));
 
-      const cineHdPlusContext = MovieContextFactory.driver("cinehdplus");
-      this.register(new CachedDriverDecorator(cineHdPlusContext));
-
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
     } catch (err) {
