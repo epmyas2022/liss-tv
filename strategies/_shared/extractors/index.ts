@@ -17,8 +17,6 @@ export { VimeosExtractor, extractVimeosM3u8 } from "./vimeos.extractor";
 export { StreamwishExtractor, extractStreamwishM3u8 } from "./streamwish.extractor";
 export { VoeExtractor, extractVoeM3u8 } from "./voe.extractor";
 export { VidhideExtractor, extractVidhideM3u8 } from "./vidhide.extractor";
-export { DroploadExtractor, extractDroploadM3u8 } from "./dropload.extractor";
-export { SupervideoExtractor, extractSupervideoM3u8 } from "./supervideo.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new VimeosExtractor(),

@@ -45,12 +45,6 @@ export function inferProviderFromLink(
     return "pelis182";
   }
   if (
-    clean.includes("cinehdplus") ||
-    /^\/?(?:pelicula|serie|film)\/\d+-ver-.+-online(?:\/player)?\/?(?:$|[?#])/i.test(clean)
-  ) {
-    return "cinehdplus";
-  }
-  if (
     clean.includes("megadede") ||
     clean.includes("/vidurl/") ||
     /-[a-z0-9]{6}(?:#.*)?$/i.test(clean) ||
@@ -98,14 +92,8 @@ export function getPlayerHref(link: string): string {
     return `/${parts.join("/")}${querySuffix}`;
   }
 
-  if (
-    parts[0] === "pelicula" ||
-    parts[0] === "serie" ||
-    parts[0] === "anime" ||
-    parts[0] === "film"
-  ) {
-    const type =
-      parts[0] === "anime" ? "serie" : parts[0] === "film" ? "pelicula" : parts[0];
+  if (parts[0] === "pelicula" || parts[0] === "serie" || parts[0] === "anime") {
+    const type = parts[0] === "anime" ? "serie" : parts[0];
     const slug = parts[1] || "";
     return `/${type}/${slug}/player${querySuffix}`;
   }
