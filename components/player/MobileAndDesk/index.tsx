@@ -20,6 +20,8 @@ import "@vidstack/react/player/styles/default/layouts/video.css";
 import FocusContextProvider from "@/components/providers/FocusContextProvider";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { type VideoPlayerProps } from "@/components/player/types";
+import PictureInPictureButton from "@/components/player/PictureInPictureButton";
+import { useAutoPictureInPicture } from "@/hooks/useAutoPictureInPicture";
 import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
@@ -42,6 +44,8 @@ export default function MobileAndDeskPlayer({
 }: VideoPlayerProps) {
   const [isFullScreenIOS, setIsFullScreenIOS] = useState(false);
   const initialSeekDoneRef = useRef(startTime <= 0);
+
+  useAutoPictureInPicture(ref);
 
   useEffect(() => {
     initialSeekDoneRef.current = startTime <= 0;
@@ -73,6 +77,19 @@ export default function MobileAndDeskPlayer({
 
   const canFullscreen =
     typeof document !== "undefined" && !!document.fullscreenEnabled;
+
+  const fallbackButton =
+    canSwitchToFallback && onSwitchToFallback ? (
+      <button
+        type="button"
+        onClick={onSwitchToFallback}
+        className="vds-button"
+        aria-label="Cambiar a fuente alternativa"
+        title="Cambiar a fuente alternativa"
+      >
+        <ArrowLeftRight size={19} />
+      </button>
+    ) : null;
 
   return (
     <FocusContextProvider
@@ -183,18 +200,7 @@ export default function MobileAndDeskPlayer({
               thumbnails={thumbnails}
               icons={defaultLayoutIcons}
               slots={{
-                beforeFullscreenButton:
-                  canSwitchToFallback && onSwitchToFallback ? (
-                    <button
-                      type="button"
-                      onClick={onSwitchToFallback}
-                      className="vds-button"
-                      aria-label="Cambiar a fuente alternativa"
-                      title="Cambiar a fuente alternativa"
-                    >
-                      <ArrowLeftRight size={19} />
-                    </button>
-                  ) : null,
+                beforeFullscreenButton: fallbackButton,
                 fullscreenButton: !canFullscreen ? (
                   <button
                     onClick={() => setIsFullScreenIOS(!isFullScreenIOS)}
@@ -208,6 +214,14 @@ export default function MobileAndDeskPlayer({
                     )}
                   </button>
                 ) : undefined,
+                smallLayout: {
+                  beforeFullscreenButton: (
+                    <>
+                      {fallbackButton}
+                      <PictureInPictureButton />
+                    </>
+                  ),
+                },
               }}
             />
           </FocusElementProvider>
