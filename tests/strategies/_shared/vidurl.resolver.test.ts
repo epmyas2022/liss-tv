@@ -286,3 +286,93 @@ test("checkHlsManifestHealth recovers from 403 by trying stream origin and no-re
   );
   assert.equal(deadAviso.status, "dead");
 });
+
+test("resolveVidurlStreams returns unverified fallback on transient_failure only, never on dead streams", async () => {
+  const challenge = "c2";
+  const salt = "s2";
+  const linkA = encryptPayload("https://voe.sx/e/transient1", challenge, salt);
+  const html = `const LINK_CHALLENGE='${challenge}'; const LINK_SALT='${salt}'; const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"voe",link:"${linkA}"}]}];`;
+
+  const voeExtractor: HosterExtractor = {
+    name: "voe",
+    priority: 2,
+    canHandle: (s) => s.toLowerCase().includes("voe"),
+    async extract() {
+      return "https://cdn.voe.example/hls/master.m3u8";
+    },
+  };
+
+  const fallbackResult = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors: [voeExtractor],
+    checkStreamHealth: async () => ({ status: "transient_failure", reason: "timeout" }),
+    logPrefix: "[Megadede]",
+    sourceLabel: "/vidurl/tt1/",
+  });
+  assert.ok(
+    fallbackResult.url?.includes(encodeURIComponent("https://cdn.voe.example/hls/master.m3u8")),
+  );
+
+  await assert.rejects(
+    () =>
+      resolveVidurlStreams(html, {
+        defaultReferer: "https://megadede.mobi/",
+        extractors: [voeExtractor],
+        checkStreamHealth: async () => ({ status: "dead", reason: "http-404" }),
+        logPrefix: "[Megadede]",
+        sourceLabel: "/vidurl/tt1/",
+      }),
+    (err: unknown) => err instanceof VidurlResolverError && err.code === "NO_STREAMS",
+  );
+});
+
+test("resolveVidurlStreams prefers later healthy stream over earlier transient_failure and propagates effectiveReferer", async () => {
+  const challenge = "c3";
+  const salt = "s3";
+  const linkSlow = encryptPayload("https://streamwish.to/e/slow", challenge, salt);
+  const linkGood = encryptPayload("https://voe.sx/e/good", challenge, salt);
+  const html = `const LINK_CHALLENGE='${challenge}'; const LINK_SALT='${salt}'; const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"streamwish",link:"${linkSlow}"},{servername:"voe",link:"${linkGood}"}]}];`;
+
+  const extractors: HosterExtractor[] = [
+    {
+      name: "streamwish",
+      priority: 1,
+      canHandle: (s) => s.includes("streamwish"),
+      async extract() {
+        return "https://cdn.slow.example/master.m3u8";
+      },
+    },
+    {
+      name: "voe",
+      priority: 2,
+      canHandle: (s) => s.includes("voe"),
+      async extract() {
+        return "https://cdn.good-origin.example/master.m3u8";
+      },
+    },
+  ];
+
+  const result = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors,
+    checkStreamHealth: async (m3u8Url) => {
+      if (m3u8Url.includes("slow.example")) {
+        return { status: "transient_failure", reason: "timeout" };
+      }
+      return {
+        status: "healthy",
+        effectiveReferer: "https://cdn.good-origin.example/",
+      };
+    },
+    logPrefix: "[Megadede]",
+    sourceLabel: "/vidurl/tt2/",
+  });
+
+  assert.ok(
+    result.url?.includes(encodeURIComponent("https://cdn.good-origin.example/master.m3u8")),
+  );
+  assert.ok(
+    result.url?.includes(encodeURIComponent("https://cdn.good-origin.example/")),
+  );
+  assert.equal(result.headers?.Referer, "https://cdn.good-origin.example/");
+});

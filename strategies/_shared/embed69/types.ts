@@ -1,7 +1,10 @@
-import type { StreamHealthChecker } from "../extractors/health";
+import type {
+  DetailedStreamHealthChecker,
+  StreamHealthChecker,
+} from "../extractors/health";
 import type { HosterExtractor } from "../extractors/types";
 
-export type { StreamHealthChecker };
+export type { DetailedStreamHealthChecker, StreamHealthChecker };
 
 export interface Embed69Entry {
   servername: string;
@@ -28,6 +31,7 @@ export interface ResolveVidurlOptions {
   extractors?: readonly HosterExtractor[];
   fetchFn?: typeof fetch;
   validateStream?: StreamHealthChecker;
+  checkStreamHealth?: DetailedStreamHealthChecker;
   logPrefix?: string;
   sourceLabel?: string;
 }

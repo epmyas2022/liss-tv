@@ -2,11 +2,13 @@ import crypto from "crypto";
 import type { Url } from "@/types/movie";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
+  checkHlsManifestHealth,
   findHosterExtractor,
   formatM3u8ProxyUrl,
   getHosterPriority,
   isDeadCdn,
   verifyHlsManifestHealth,
+  type DetailedStreamHealthChecker,
 } from "../extractors/index";
 import type {
   Embed69LanguageGroup,
@@ -107,6 +109,29 @@ interface ResolvedStream {
   hosterReferer: string;
 }
 
+function resolveHealthChecker(options: ResolveVidurlOptions): DetailedStreamHealthChecker {
+  if (options.checkStreamHealth) {
+    return options.checkStreamHealth;
+  }
+  if (options.validateStream === verifyHlsManifestHealth) {
+    return (m3u8Url, referer) =>
+      checkHlsManifestHealth(m3u8Url, referer, options.fetchFn);
+  }
+  if (options.validateStream) {
+    const legacyValidator = options.validateStream;
+    return async (m3u8Url, referer) => {
+      const ok = await legacyValidator(m3u8Url, referer);
+      return ok
+        ? { status: "healthy", effectiveReferer: referer }
+        : { status: "dead", reason: "custom-validator" };
+    };
+  }
+  return async (_m3u8Url, referer) => ({
+    status: "healthy",
+    effectiveReferer: referer,
+  });
+}
+
 export async function resolveVidurlStreams(
   html: string,
   options: ResolveVidurlOptions,
@@ -115,6 +140,7 @@ export async function resolveVidurlStreams(
   const sourceLabel = options.sourceLabel ?? "player endpoint";
   const extractors = options.extractors ?? DEFAULT_HOSTER_EXTRACTORS;
   const preferredLang = (options.preferredLanguage ?? "LAT").toUpperCase();
+  const healthChecker = resolveHealthChecker(options);
 
   const { challenge, salt, groups } = parseVidurlPayload(html, sourceLabel, logPrefix);
 
@@ -125,6 +151,8 @@ export async function resolveVidurlStreams(
   );
 
   const resolvedStreams: ResolvedStream[] = [];
+  let unverifiedFallback: ResolvedStream | null = null;
+  const diagnostics: string[] = [];
 
   for (const group of sortedGroups) {
     if (!group?.sortedEmbeds?.length) continue;
@@ -136,16 +164,23 @@ export async function resolveVidurlStreams(
     );
 
     for (const embed of prioritizedEmbeds) {
+      const serverLabel = embed.servername || "unknown";
       try {
         const decryptedUrl = decryptAesLink(embed.link, challenge, salt);
-        if (!decryptedUrl || isDeadCdn(decryptedUrl)) continue;
+        if (!decryptedUrl || isDeadCdn(decryptedUrl)) {
+          diagnostics.push(`${serverLabel}:dead-cdn`);
+          continue;
+        }
 
         const extractor = findHosterExtractor(
           embed.servername || "",
           decryptedUrl,
           extractors,
         );
-        if (!extractor) continue;
+        if (!extractor) {
+          diagnostics.push(`${serverLabel}:no-extractor`);
+          continue;
+        }
 
         const hosterReferer = resolveOriginReferer(decryptedUrl, options.defaultReferer);
         const m3u8Url = await extractor.extract(decryptedUrl, {
@@ -154,25 +189,38 @@ export async function resolveVidurlStreams(
         });
 
         if (m3u8Url && !isDeadCdn(m3u8Url)) {
-          const isHealthy = options.validateStream
-            ? await options.validateStream(m3u8Url, hosterReferer)
-            : true;
-          if (isHealthy) {
-            resolvedStreams.push({ m3u8Url, hosterReferer });
+          const health = await healthChecker(m3u8Url, hosterReferer);
+          if (health.status === "healthy") {
+            const effectiveReferer = health.effectiveReferer ?? hosterReferer;
+            diagnostics.push(`${serverLabel}:healthy`);
+            resolvedStreams.push({ m3u8Url, hosterReferer: effectiveReferer });
             if (resolvedStreams.length >= MAX_RESOLVED_STREAMS) {
               break;
             }
+          } else if (health.status === "transient_failure") {
+            diagnostics.push(
+              `${serverLabel}:transient(${health.reason ?? "unknown"})`,
+            );
+            if (!unverifiedFallback) {
+              unverifiedFallback = { m3u8Url, hosterReferer };
+            }
+            console.warn(
+              `${logPrefix} Transient health failure for server '${serverLabel}' (${health.reason ?? "unknown"})`,
+            );
           } else {
+            diagnostics.push(`${serverLabel}:dead(${health.reason ?? "unknown"})`);
             console.warn(
               `${logPrefix} Skipping unhealthy stream from server '${embed.servername}' (${m3u8Url})`,
             );
           }
         } else {
+          diagnostics.push(`${serverLabel}:extract-null`);
           console.warn(
             `${logPrefix} Could not extract valid stream from server '${embed.servername}' (${decryptedUrl})`,
           );
         }
       } catch (err) {
+        diagnostics.push(`${serverLabel}:error`);
         console.warn(`${logPrefix} Error extracting from server '${embed.servername}':`, err);
       }
     }
@@ -182,7 +230,17 @@ export async function resolveVidurlStreams(
     }
   }
 
+  if (resolvedStreams.length === 0 && unverifiedFallback) {
+    console.warn(
+      `${logPrefix} Using unverified transient fallback stream for ${sourceLabel} (${diagnostics.join(", ")})`,
+    );
+    resolvedStreams.push(unverifiedFallback);
+  }
+
   if (resolvedStreams.length === 0) {
+    console.warn(
+      `${logPrefix} Resolution summary for ${sourceLabel}: ${diagnostics.join(", ") || "no-embeds"}`,
+    );
     throw new VidurlResolverError(
       `${logPrefix} Could not extract any playable HLS stream for ${sourceLabel}`,
       "NO_STREAMS",
