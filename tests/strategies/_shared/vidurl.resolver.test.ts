@@ -9,6 +9,7 @@ import {
   resolveVidurlStreams,
   verifyHlsManifestHealth,
 } from "../../../strategies/_shared/embed69/vidurl.resolver.ts";
+import { checkHlsManifestHealth } from "../../../strategies/_shared/extractors/health.ts";
 import type { HosterExtractor } from "../../../strategies/_shared/extractors/types.ts";
 
 function encryptPayload(plainText: string, challenge: string, salt: string): string {
@@ -208,4 +209,80 @@ test("resolveVidurlStreams skips streams failing validateStream and falls back t
 
   assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/healthy/master.m3u8")));
   assert.equal(result.headers?.Referer, "https://hanerix.com/");
+});
+
+test("checkHlsManifestHealth retries once on transient 502/network error and classifies persistent transient errors", async () => {
+  let calls = 0;
+  const flakyFetch = (async () => {
+    calls++;
+    if (calls === 1) return new Response("Bad Gateway", { status: 502 });
+    return new Response("#EXTM3U\n#EXT-X-VERSION:3\nseg.ts", { status: 200 });
+  }) as typeof fetch;
+
+  const recovered = await checkHlsManifestHealth(
+    "https://cdn.example/master.m3u8",
+    "https://host.example/",
+    flakyFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(recovered.status, "healthy");
+  assert.equal(recovered.effectiveReferer, "https://host.example/");
+  assert.equal(calls, 2);
+
+  const alwaysTimeoutFetch = (async () => {
+    throw new DOMException("Timed out", "TimeoutError");
+  }) as typeof fetch;
+  const transient = await checkHlsManifestHealth(
+    "https://cdn.example/master.m3u8",
+    "https://host.example/",
+    alwaysTimeoutFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(transient.status, "transient_failure");
+});
+
+test("checkHlsManifestHealth recovers from 403 by trying stream origin and no-referer, and marks 404/aviso as dead", async () => {
+  const seenReferers: (string | undefined)[] = [];
+  const refererPickFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
+    seenReferers.push(ref);
+    if (ref === "https://cdn.stream-origin.example/") {
+      return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", {
+        status: 200,
+      });
+    }
+    return new Response("Forbidden", { status: 403 });
+  }) as typeof fetch;
+
+  const res = await checkHlsManifestHealth(
+    "https://cdn.stream-origin.example/hls/master.m3u8",
+    "https://old-embed.example/",
+    refererPickFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(res.status, "healthy");
+  assert.equal(res.effectiveReferer, "https://cdn.stream-origin.example/");
+  assert.deepEqual(seenReferers, [
+    "https://old-embed.example/",
+    "https://cdn.stream-origin.example/",
+  ]);
+
+  const notFoundFetch = (async () => new Response("Not Found", { status: 404 })) as typeof fetch;
+  const dead404 = await checkHlsManifestHealth(
+    "https://cdn.example/missing.m3u8",
+    "https://host.example/",
+    notFoundFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(dead404.status, "dead");
+
+  const avisoFetch = (async () =>
+    new Response("#EXTM3U\nhttps://cdn.example/aviso.mp4", { status: 200 })) as typeof fetch;
+  const deadAviso = await checkHlsManifestHealth(
+    "https://cdn.example/aviso.m3u8",
+    "https://host.example/",
+    avisoFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(deadAviso.status, "dead");
 });

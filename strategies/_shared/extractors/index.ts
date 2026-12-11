@@ -5,8 +5,18 @@ import { VoeExtractor } from "./voe.extractor";
 import type { HosterExtractor } from "./types";
 
 export type { HosterExtractOptions, HosterExtractor } from "./types";
-export type { StreamHealthChecker } from "./health";
-export { formatM3u8ProxyUrl, verifyHlsManifestHealth } from "./health";
+export type {
+  DetailedStreamHealthChecker,
+  StreamHealthChecker,
+  StreamHealthCheckOptions,
+  StreamHealthResult,
+  StreamHealthStatus,
+} from "./health";
+export {
+  checkHlsManifestHealth,
+  formatM3u8ProxyUrl,
+  verifyHlsManifestHealth,
+} from "./health";
 export {
   DEAD_CDNS,
   extractM3u8FromUnpacked,
