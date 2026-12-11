@@ -208,3 +208,45 @@ test("VoeExtractor ignores malformed application/json script and falls back to l
 
   assert.equal(result, "https://legacy.voe-test.example/stream.m3u8");
 });
+
+test("VoeExtractor and VidhideExtractor attach AbortSignal timeouts to fetch requests", async () => {
+  let voeHasSignal = false;
+  const voeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    voeHasSignal = init?.signal instanceof AbortSignal;
+    return new Response("var s = { 'hls': 'https://cdn.voe.example/master.m3u8' };", {
+      status: 200,
+    });
+  }) as typeof fetch;
+
+  await new VoeExtractor().extract("https://voe.sx/e/sig1", { fetchFn: voeFetch });
+  assert.equal(voeHasSignal, true);
+
+  let vidhideHasSignal = false;
+  const vidhideFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    vidhideHasSignal = init?.signal instanceof AbortSignal;
+    return new Response('var links = { hls: "https://cdn.vidhide.example/master.m3u8" };', {
+      status: 200,
+    });
+  }) as typeof fetch;
+
+  await new VidhideExtractor().extract("https://morencius.com/embed/sig1", {
+    fetchFn: vidhideFetch,
+  });
+  assert.equal(vidhideHasSignal, true);
+});
+
+test("StreamwishExtractor bounds mirror fallback attempts to 4 distinct mirrors", async () => {
+  const triedHosts = new Set<string>();
+  const deadFetch = (async (input: RequestInfo | URL) => {
+    triedHosts.add(new URL(input.toString()).hostname);
+    return new Response("blocked", { status: 403 });
+  }) as typeof fetch;
+
+  const result = await new StreamwishExtractor().extract("https://hglink.to/e/dead123", {
+    referer: "https://megadede.mobi/",
+    fetchFn: deadFetch,
+  });
+
+  assert.equal(result, null);
+  assert.ok(triedHosts.size <= 5, `Expected at most 5 hosts tried, got ${triedHosts.size}`);
+});

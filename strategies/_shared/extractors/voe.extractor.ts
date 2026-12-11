@@ -4,6 +4,7 @@ const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 const MAX_REDIRECT_DEPTH = 3;
+const VOE_FETCH_TIMEOUT_MS = 8_000;
 const VOE_NOISE_TOKENS: readonly string[] = ["@$", "^^", "~@", "%?", "*~", "!!", "#&"];
 const VOE_CHAR_SHIFT = 3;
 
@@ -104,7 +105,10 @@ export async function extractVoeM3u8(
   }
 
   try {
-    const res = await fetchImpl(embedUrl, { headers });
+    const res = await fetchImpl(embedUrl, {
+      headers,
+      signal: AbortSignal.timeout(VOE_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) return null;
 
     const html = await res.text();

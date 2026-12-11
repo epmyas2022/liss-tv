@@ -1,4 +1,3 @@
-import { fetchFlare } from "@/utils/flaresolverr";
 import {
   extractM3u8FromUnpacked,
   isDeadCdn,
@@ -11,6 +10,7 @@ const DESKTOP_USER_AGENT =
 
 const FETCH_TIMEOUT_MS = 6_000;
 const MAX_NESTED_DEPTH = 2;
+const MAX_MIRROR_ATTEMPTS = 4;
 const STREAMWISH_KEYWORDS: readonly string[] = ["wish", "swish", "hglink", "hanerix"];
 
 const STREAMWISH_MIRRORS: readonly string[] = [
@@ -100,23 +100,6 @@ async function fetchStreamwishPage(
     }
   }
 
-  if (options?.fetchFn) {
-    return null;
-  }
-
-  try {
-    const originReferer = refererCandidates[0];
-    const flareRes = await fetchFlare(url, {
-      headers: originReferer ? { Referer: originReferer } : {},
-    });
-    if (flareRes.ok) {
-      const flareHtml = await flareRes.text();
-      if (flareHtml && flareHtml.length > 50) return flareHtml;
-    }
-  } catch (err) {
-    console.warn(`[StreamwishExtractor] FlareSolverr fallback failed for ${url}:`, err);
-  }
-
   return null;
 }
 
@@ -142,8 +125,11 @@ export async function extractStreamwishM3u8(
     if (!html) {
       try {
         const parsed = new URL(targetUrl);
+        let mirrorsTried = 0;
         for (const mirror of STREAMWISH_MIRRORS) {
           if (parsed.hostname.includes(mirror)) continue;
+          if (mirrorsTried >= MAX_MIRROR_ATTEMPTS) break;
+          mirrorsTried++;
           const alternateUrl = `${parsed.protocol}//${mirror}${parsed.pathname}${parsed.search}`;
           const altHtml = await fetchStreamwishPage(alternateUrl, options);
           if (isPlayerHtml(altHtml)) {
