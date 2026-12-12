@@ -600,7 +600,9 @@ export async function getStreamPayload(
                 season: resolvedSeason,
                 episode: resolvedEpisode,
                 detailContext: mergedOptions.detailContext,
+                params: mergedParams,
                 language: input.language,
+                serverId: input.serverId,
               },
               {
                 getAvailableProviders: resolved.getAvailableProviders,

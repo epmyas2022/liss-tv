@@ -99,7 +99,9 @@ export interface ResolveAlternateStreamInput {
   season?: number | string;
   episode?: number | string;
   detailContext?: Record<string, unknown>;
+  params?: Record<string, unknown>;
   language?: string;
+  serverId?: string;
 }
 
 export interface CrossProviderDeps {
@@ -122,7 +124,10 @@ export class AlternateEpisodeNotFoundError extends Error {
 }
 
 export function cleanSearchTitle(rawTitle: string): string {
-  return rawTitle
+  const withoutEpisodeSuffix = rawTitle.includes(" - ")
+    ? rawTitle.split(" - ")[0]
+    : rawTitle;
+  return withoutEpisodeSuffix
     .replace(/\(\s*\d{4}\s*\)/g, " ")
     .replace(/\b(?:temporada|season)\s*\d+\b/gi, " ")
     .replace(/\bs\d{1,2}\s*[-_ ]?\s*e\d{1,3}\b/gi, " ")
@@ -141,18 +146,31 @@ function normalizeForComparison(value: string): string {
     .trim();
 }
 
+function tokenizeNormalized(normalized: string): string[] {
+  return normalized.split(" ").filter((token) => token.length > 1 || /^\d+$/.test(token));
+}
+
+function hasWordBoundaryContainment(haystack: string, needle: string): boolean {
+  if (needle.length < 4) return false;
+  const paddedHaystack = ` ${haystack} `;
+  return paddedHaystack.includes(` ${needle} `);
+}
+
 export function scoreTitleMatch(queryTitle: string, candidateTitle: string): number {
   const normQuery = normalizeForComparison(queryTitle);
   const normCandidate = normalizeForComparison(candidateTitle);
   if (!normQuery || !normCandidate) return 0;
 
   if (normQuery === normCandidate) return 1;
-  if (normCandidate.includes(normQuery) || normQuery.includes(normCandidate)) {
+  if (
+    hasWordBoundaryContainment(normCandidate, normQuery) ||
+    hasWordBoundaryContainment(normQuery, normCandidate)
+  ) {
     return 0.85;
   }
 
-  const queryTokens = new Set(normQuery.split(" ").filter((t) => t.length > 1));
-  const candidateTokens = new Set(normCandidate.split(" ").filter((t) => t.length > 1));
+  const queryTokens = new Set(tokenizeNormalized(normQuery));
+  const candidateTokens = new Set(tokenizeNormalized(normCandidate));
   if (queryTokens.size === 0 || candidateTokens.size === 0) return 0;
 
   let overlap = 0;
@@ -392,12 +410,21 @@ export async function resolveAlternateStream(
     };
   }
 
+  const mergedParams: Record<string, unknown> = {
+    ...input.params,
+    ...mergedContext,
+  };
+  const effectiveLanguage =
+    input.language ??
+    (typeof mergedParams.lang === "string" ? mergedParams.lang : undefined);
+
   const options: GetUrlOptions = {
     ...(season !== undefined ? { season } : {}),
     ...(episode !== undefined ? { episode } : {}),
-    ...(input.language ? { language: input.language } : {}),
+    ...(effectiveLanguage ? { language: effectiveLanguage } : {}),
+    ...(input.serverId ? { serverId: input.serverId } : {}),
     detailContext: mergedContext,
-    params: mergedContext,
+    params: mergedParams,
   };
 
   return await driver.getUrl(targetLink, options);

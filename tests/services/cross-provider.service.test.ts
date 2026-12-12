@@ -42,10 +42,15 @@ test("cleanSearchTitle strips year, season, and episode markers and scoreTitleMa
   assert.equal(cleanSearchTitle("Breaking Bad Temporada 5"), "Breaking Bad");
   assert.equal(cleanSearchTitle("The Boys S04E02"), "The Boys");
   assert.equal(cleanSearchTitle("Loki 2x01"), "Loki");
+  assert.equal(cleanSearchTitle("Breaking Bad - Piloto"), "Breaking Bad");
+  assert.equal(cleanSearchTitle("DC's Legends of Tomorrow - Episodio 2"), "DC's Legends of Tomorrow");
 
   assert.equal(scoreTitleMatch("DC's Legends of Tomorrow", "DCs Legends of Tomorrow"), 1);
   assert.ok(scoreTitleMatch("Legends of Tomorrow", "DC's Legends of Tomorrow") >= 0.8);
   assert.equal(scoreTitleMatch("DC's Legends of Tomorrow", "El Padrino"), 0);
+  assert.equal(scoreTitleMatch("It", "Titanic"), 0);
+  assert.equal(scoreTitleMatch("Up", "Supernatural"), 0);
+  assert.ok(scoreTitleMatch("Toy Story 2", "Toy Story 3") < 1);
 });
 
 test("findAlternateProviders queries enabled compatible providers in parallel, tolerates timeouts/errors, and filters noise", async () => {

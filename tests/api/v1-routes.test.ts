@@ -1017,8 +1017,13 @@ test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDe
           ],
         };
       },
-      async getUrl(path) {
+      async getUrl(path, options) {
         resolvedUrlLink = path;
+        if (options?.serverId) {
+          return {
+            url: `/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2Floki.m3u8&srv=${options.serverId}&lang=${String(options.language ?? options.params?.lang ?? "")}`,
+          };
+        }
         return { url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2Floki.m3u8" };
       },
     };
@@ -1039,7 +1044,7 @@ test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDe
       assert.equal(directRes.status, 200);
       assert.equal(getDetailCalls, 0);
 
-      // With resolveEpisodeFromDetail: true -> calls getDetail and resolves /serie/loki/2x01
+      // With resolveEpisodeFromDetail: true -> calls getDetail, resolves /serie/loki/2x01, and forwards serverId + params.lang
       const resolveReq = new NextRequest("http://localhost:3000/api/v1/stream", {
         method: "POST",
         headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
@@ -1048,6 +1053,8 @@ test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDe
           provider: "pelismart",
           season: 2,
           episode: 1,
+          serverId: "voe",
+          params: { lang: "LAT" },
           resolveEpisodeFromDetail: true,
         }),
       });
@@ -1055,6 +1062,9 @@ test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDe
       assert.equal(resolveRes.status, 200);
       assert.equal(getDetailCalls, 1);
       assert.equal(resolvedUrlLink, "/serie/loki/2x01");
+      const resolveBody = (await resolveRes.json()) as { url: string };
+      assert.ok(resolveBody.url.includes("srv=voe"));
+      assert.ok(resolveBody.url.includes("lang=LAT"));
 
       // Missing episode -> 404 NOT_FOUND
       const missingReq = new NextRequest("http://localhost:3000/api/v1/stream", {

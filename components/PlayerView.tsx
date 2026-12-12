@@ -66,16 +66,45 @@ export function PlayerView() {
   const [movieUrl, setMovieUrl] = useState<Url | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [alternatives, setAlternatives] = useState<AlternateProviderMatch[]>([]);
-  const [loadingAlternatives, setLoadingAlternatives] = useState(false);
-  const [hasSearchedAlternatives, setHasSearchedAlternatives] = useState(false);
-  const [alternativesError, setAlternativesError] = useState<string | null>(null);
-  const [isProvidersPanelOpen, setIsProvidersPanelOpen] = useState(false);
-  const [resolvingProvider, setResolvingProvider] = useState<string | null>(null);
-  const [activeStreamProvider, setActiveStreamProvider] = useState<string | null>(null);
-  const [itemErrors, setItemErrors] = useState<Record<string, string>>({});
-  const [overrideStartTime, setOverrideStartTime] = useState<number | null>(null);
+  const [altState, setAltState] = useState<{
+    linkKey: string;
+    alternatives: AlternateProviderMatch[];
+    loading: boolean;
+    hasSearched: boolean;
+    searchError: string | null;
+    isOpen: boolean;
+    resolvingProvider: string | null;
+    activeProvider: string | null;
+    activeProviderName: string | null;
+    itemErrors: Record<string, string>;
+    overrideStartTime: number | null;
+  }>({
+    linkKey: "",
+    alternatives: [],
+    loading: false,
+    hasSearched: false,
+    searchError: null,
+    isOpen: false,
+    resolvingProvider: null,
+    activeProvider: null,
+    activeProviderName: null,
+    itemErrors: {},
+    overrideStartTime: null,
+  });
+  const searchRequestIdRef = useRef(0);
   const { moviePreview } = store;
+  const currentLinkKey = moviePreview?.link ?? "";
+  const isCurrentAltState = altState.linkKey === currentLinkKey;
+  const alternatives = isCurrentAltState ? altState.alternatives : [];
+  const loadingAlternatives = isCurrentAltState ? altState.loading : false;
+  const hasSearchedAlternatives = isCurrentAltState ? altState.hasSearched : false;
+  const alternativesError = isCurrentAltState ? altState.searchError : null;
+  const isProvidersPanelOpen = isCurrentAltState ? altState.isOpen : false;
+  const resolvingProvider = isCurrentAltState ? altState.resolvingProvider : null;
+  const activeStreamProvider = isCurrentAltState ? altState.activeProvider : null;
+  const activeStreamProviderName = isCurrentAltState ? altState.activeProviderName : null;
+  const itemErrors = isCurrentAltState ? altState.itemErrors : {};
+  const overrideStartTime = isCurrentAltState ? altState.overrideStartTime : null;
   const lastSavedTimeRef = useRef<number>(moviePreview?.startTime || 0);
 
   useEffect(() => {
@@ -106,72 +135,109 @@ export function PlayerView() {
     return Promise.resolve(movieUrl.fallbackUrl);
   };
 
-  useEffect(() => {
-    setAlternatives([]);
-    setHasSearchedAlternatives(false);
-    setAlternativesError(null);
-    setIsProvidersPanelOpen(false);
-    setResolvingProvider(null);
-    setActiveStreamProvider(null);
-    setItemErrors({});
-    setOverrideStartTime(null);
-  }, [moviePreview?.link]);
+  const loadAlternativesForPreview = useCallback(
+    async (preview: MoviePreview, force = false) => {
+      if (!preview.title) return;
+      const linkKey = preview.link;
+      if (
+        !force &&
+        altState.linkKey === linkKey &&
+        (altState.loading || altState.hasSearched)
+      ) {
+        return;
+      }
 
-  const loadAlternatives = useCallback(
-    async (force = false) => {
-      if (!moviePreview?.title) return;
-      if (!force && (loadingAlternatives || hasSearchedAlternatives)) return;
-
-      setLoadingAlternatives(true);
-      setAlternativesError(null);
+      const requestId = ++searchRequestIdRef.current;
+      setAltState((prev) => ({
+        ...(prev.linkKey === linkKey
+          ? prev
+          : {
+              linkKey,
+              alternatives: [],
+              hasSearched: false,
+              isOpen: false,
+              resolvingProvider: null,
+              activeProvider: null,
+              activeProviderName: null,
+              itemErrors: {},
+              overrideStartTime: null,
+            }),
+        linkKey,
+        loading: true,
+        searchError: null,
+      }));
 
       try {
-        const { season, episode } = extractPlaybackCoords(moviePreview);
+        const { season, episode } = extractPlaybackCoords(preview);
         const currentProvider =
-          moviePreview.provider ||
-          (moviePreview.context?.provider as string | undefined) ||
-          inferProviderFromLink(moviePreview.link, moviePreview.context);
+          preview.provider ||
+          (preview.context?.provider as string | undefined) ||
+          inferProviderFromLink(preview.link, preview.context);
 
         const inferredType =
-          season !== undefined || episode !== undefined || moviePreview.link.includes("/serie/")
+          season !== undefined || episode !== undefined || preview.link.includes("/serie/")
             ? "serie"
             : "movie";
 
         const result = await findAlternateProvidersAction({
-          title: moviePreview.title,
+          title: preview.title,
           type: inferredType,
           excludeProvider: currentProvider,
           season,
           episode,
         });
 
+        if (searchRequestIdRef.current !== requestId) return;
+
         if ("error" in result) {
-          setAlternativesError(result.error);
-          setAlternatives([]);
+          setAltState((prev) => ({
+            ...prev,
+            linkKey,
+            loading: false,
+            hasSearched: true,
+            searchError: result.error,
+            alternatives: [],
+          }));
         } else {
-          setAlternatives(result.alternatives);
+          setAltState((prev) => ({
+            ...prev,
+            linkKey,
+            loading: false,
+            hasSearched: true,
+            searchError: null,
+            alternatives: result.alternatives,
+          }));
         }
       } catch {
-        setAlternativesError("No se pudieron consultar otros proveedores.");
-        setAlternatives([]);
-      } finally {
-        setHasSearchedAlternatives(true);
-        setLoadingAlternatives(false);
+        if (searchRequestIdRef.current !== requestId) return;
+        setAltState((prev) => ({
+          ...prev,
+          linkKey,
+          loading: false,
+          hasSearched: true,
+          searchError: "No se pudieron consultar otros proveedores.",
+          alternatives: [],
+        }));
       }
     },
-    [moviePreview, loadingAlternatives, hasSearchedAlternatives],
+    [altState.hasSearched, altState.linkKey, altState.loading],
   );
 
   const handleSelectAlternateProvider = useCallback(
     async (match: AlternateProviderMatch) => {
       if (!moviePreview) return;
 
+      const linkKey = moviePreview.link;
       const currentTime = player.current?.currentTime;
-      setResolvingProvider(match.provider);
-      setItemErrors((prev) => {
-        const next = { ...prev };
-        delete next[match.provider];
-        return next;
+      setAltState((prev) => {
+        const nextErrors = prev.linkKey === linkKey ? { ...prev.itemErrors } : {};
+        delete nextErrors[match.provider];
+        return {
+          ...prev,
+          linkKey,
+          resolvingProvider: match.provider,
+          itemErrors: nextErrors,
+        };
       });
 
       try {
@@ -185,69 +251,103 @@ export function PlayerView() {
         });
 
         if ("error" in result) {
-          setItemErrors((prev) => ({
+          setAltState((prev) => ({
             ...prev,
-            [match.provider]: result.error,
+            linkKey,
+            resolvingProvider: null,
+            itemErrors: { ...prev.itemErrors, [match.provider]: result.error },
           }));
           return;
         }
 
         const resolvedPrimary = result.url || result.fallbackUrl;
         if (!resolvedPrimary) {
-          setItemErrors((prev) => ({
+          setAltState((prev) => ({
             ...prev,
-            [match.provider]: "No devolvió ninguna URL reproducible.",
+            linkKey,
+            resolvingProvider: null,
+            itemErrors: {
+              ...prev.itemErrors,
+              [match.provider]: "No devolvió ninguna URL reproducible.",
+            },
           }));
           return;
         }
 
-        if (typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime > 0) {
-          setOverrideStartTime(currentTime);
-        }
+        const preservedTime =
+          typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime > 0
+            ? currentTime
+            : null;
         setMovieUrl(result);
-        setActiveStreamProvider(match.provider);
         setErrorMessage(null);
-        setIsProvidersPanelOpen(false);
-      } catch {
-        setItemErrors((prev) => ({
+        setAltState((prev) => ({
           ...prev,
-          [match.provider]: "Error al resolver el video en este proveedor.",
+          linkKey,
+          resolvingProvider: null,
+          activeProvider: match.provider,
+          activeProviderName: match.providerName,
+          isOpen: false,
+          overrideStartTime: preservedTime ?? prev.overrideStartTime,
         }));
-      } finally {
-        setResolvingProvider(null);
+      } catch {
+        setAltState((prev) => ({
+          ...prev,
+          linkKey,
+          resolvingProvider: null,
+          itemErrors: {
+            ...prev.itemErrors,
+            [match.provider]: "Error al resolver el video en este proveedor.",
+          },
+        }));
       }
     },
     [moviePreview],
   );
 
   const handleToggleProvidersPanel = useCallback(() => {
-    setIsProvidersPanelOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        void loadAlternatives(false);
-      }
-      return next;
-    });
-  }, [loadAlternatives]);
+    if (!moviePreview) return;
+    const nextOpen = !isProvidersPanelOpen;
+    setAltState((prev) => ({
+      ...(prev.linkKey === currentLinkKey
+        ? prev
+        : {
+            linkKey: currentLinkKey,
+            alternatives: [],
+            loading: false,
+            hasSearched: false,
+            searchError: null,
+            resolvingProvider: null,
+            activeProvider: null,
+            activeProviderName: null,
+            itemErrors: {},
+            overrideStartTime: null,
+          }),
+      linkKey: currentLinkKey,
+      isOpen: nextOpen,
+    }));
+    if (nextOpen && !hasSearchedAlternatives && !loadingAlternatives) {
+      void loadAlternativesForPreview(moviePreview, false);
+    }
+  }, [
+    currentLinkKey,
+    hasSearchedAlternatives,
+    isProvidersPanelOpen,
+    loadAlternativesForPreview,
+    loadingAlternatives,
+    moviePreview,
+  ]);
 
   useEffect(() => {
     if (!isProvidersPanelOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setIsProvidersPanelOpen(false);
+        setAltState((prev) => ({ ...prev, isOpen: false }));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isProvidersPanelOpen]);
-
-  useEffect(() => {
-    const hasMissingStream = !loading && (!movieUrl || !(movieUrl.url || movieUrl.fallbackUrl));
-    if ((errorMessage || hasMissingStream) && moviePreview?.title && !hasSearchedAlternatives) {
-      void loadAlternatives(false);
-    }
-  }, [errorMessage, loading, movieUrl, moviePreview, hasSearchedAlternatives, loadAlternatives]);
 
   useEffect(() => {
     return syncInitEventListener();
@@ -338,14 +438,20 @@ export function PlayerView() {
           if (content && typeof content === "object" && "error" in content && content.error) {
             console.error("[PlayerView] Error retornado por getMovieUrl:", content.error);
             setErrorMessage(content.error);
+            void loadAlternativesForPreview(preview, false);
             return;
           }
-          setMovieUrl(content as Url);
+          const resolvedUrl = content as Url;
+          setMovieUrl(resolvedUrl);
+          if (!resolvedUrl?.url && !resolvedUrl?.fallbackUrl) {
+            void loadAlternativesForPreview(preview, false);
+          }
         }
       } catch (error) {
         if (!isCancelled) {
           console.error("[PlayerView] Error al cargar la URL del video:", error);
           setErrorMessage("No se pudo cargar el video.");
+          void loadAlternativesForPreview(preview, false);
         }
       } finally {
         if (!isCancelled) {
@@ -384,7 +490,9 @@ export function PlayerView() {
               activeProvider={activeStreamProvider}
               itemErrors={itemErrors}
               onSelect={handleSelectAlternateProvider}
-              onRetrySearch={() => void loadAlternatives(true)}
+              onRetrySearch={() =>
+                moviePreview && void loadAlternativesForPreview(moviePreview, true)
+              }
             />
           )}
           <FocusElementProvider
@@ -436,7 +544,9 @@ export function PlayerView() {
               activeProvider={activeStreamProvider}
               itemErrors={itemErrors}
               onSelect={handleSelectAlternateProvider}
-              onRetrySearch={() => void loadAlternatives(true)}
+              onRetrySearch={() =>
+                moviePreview && void loadAlternativesForPreview(moviePreview, true)
+              }
             />
           )}
           <FocusElementProvider
@@ -457,39 +567,39 @@ export function PlayerView() {
   return (
     <div className="h-dvh bg-black flex flex-col justify-center px-2 py-2 relative">
       <FocusContextProvider condition={true}>
-        <div className="absolute top-0 left-0 w-full z-20 p-5 flex items-start justify-between pointer-events-none">
-          <div className="pointer-events-auto">
-            <FocusElementProvider
-              className="rounded-full w-7 h-7 flex items-center justify-center"
-              onEnterPress={() => router.back()}
-            >
-              <button
-                onClick={() => router.back()}
-                className="cursor-pointer flex items-center gap-2 text-white font-bold"
+        <div className="absolute top-0 left-0 w-full z-20 p-5 flex items-start justify-start pointer-events-none">
+          <div className="pointer-events-auto flex flex-col items-start gap-2">
+            <div className="flex items-center gap-3">
+              <FocusElementProvider
+                className="rounded-full w-7 h-7 flex items-center justify-center"
+                onEnterPress={() => router.back()}
               >
-                <ArrowLeft />
-              </button>
-            </FocusElementProvider>
-          </div>
+                <button
+                  onClick={() => router.back()}
+                  className="cursor-pointer flex items-center gap-2 text-white font-bold"
+                >
+                  <ArrowLeft />
+                </button>
+              </FocusElementProvider>
 
-          <div className="pointer-events-auto flex flex-col items-end gap-2">
-            <FocusElementProvider
-              className="rounded-xl"
-              onEnterPress={handleToggleProvidersPanel}
-            >
-              <button
-                type="button"
-                onClick={handleToggleProvidersPanel}
-                className="cursor-pointer flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/60 hover:bg-black/80 border border-white/20 text-white text-xs sm:text-sm font-medium backdrop-blur-sm transition"
+              <FocusElementProvider
+                className="rounded-xl"
+                onEnterPress={handleToggleProvidersPanel}
               >
-                <Server className="w-4 h-4 text-red-400" />
-                <span>
-                  {activeStreamProvider
-                    ? `Proveedor: ${activeStreamProvider}`
-                    : "Proveedores"}
-                </span>
-              </button>
-            </FocusElementProvider>
+                <button
+                  type="button"
+                  onClick={handleToggleProvidersPanel}
+                  className="cursor-pointer flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/60 hover:bg-black/80 border border-white/20 text-white text-xs sm:text-sm font-medium backdrop-blur-sm transition"
+                >
+                  <Server className="w-4 h-4 text-red-400" />
+                  <span>
+                    {activeStreamProviderName
+                      ? `Proveedor: ${activeStreamProviderName}`
+                      : "Proveedores"}
+                  </span>
+                </button>
+              </FocusElementProvider>
+            </div>
 
             {isProvidersPanelOpen && (
               <AlternateProvidersPanel
@@ -501,14 +611,17 @@ export function PlayerView() {
                 activeProvider={activeStreamProvider}
                 itemErrors={itemErrors}
                 onSelect={handleSelectAlternateProvider}
-                onRetrySearch={() => void loadAlternatives(true)}
-                onClose={() => setIsProvidersPanelOpen(false)}
+                onRetrySearch={() =>
+                  moviePreview && void loadAlternativesForPreview(moviePreview, true)
+                }
+                onClose={() => setAltState((prev) => ({ ...prev, isOpen: false }))}
               />
             )}
           </div>
         </div>
 
         <VideoPlayer
+          key={primaryUrl}
           ref={player}
           handleTimeUpdate={(detail, nativeEvent) => {
             saveWatchProgress(detail.currentTime, nativeEvent.target.duration);
