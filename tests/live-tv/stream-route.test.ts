@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
+import { LiveStreamCache } from "@/lib/live-tv/stream-cache";
 import { createLiveStreamGetHandler } from "@/lib/live-tv/stream-handler";
 import { extractPocketBaseToken } from "@/lib/live-tv/auth";
 import { sealLiveToken } from "@/lib/live-tv/token";
@@ -202,5 +203,46 @@ describe("/api/live/stream GET handler", () => {
       new NextRequest("http://localhost/api/live/stream?channelId=garbage"),
     );
     assert.equal(badRes.status, 502);
+  });
+
+  it("coalesces concurrent HLS segment requests from multiple viewers to 1 upstream fetch", async () => {
+    let fetchCalls = 0;
+    const fakeFetch: typeof fetch = async () => {
+      fetchCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return new Response(new Uint8Array([0x47, 0x01, 0x02, 0x03]), {
+        status: 200,
+        headers: { "content-type": "video/mp2t" },
+      });
+    };
+
+    const streamCache = new LiveStreamCache();
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      streamCache,
+    });
+
+    const token = sealLiveToken(
+      { url: "https://cdn.example.com/live/seg-42.ts" },
+      { secret: "s" },
+    );
+    const reqUrl = `http://localhost/api/live/stream?t=${encodeURIComponent(token)}&kind=segment`;
+
+    const responses = await Promise.all([
+      handler(new NextRequest(reqUrl)),
+      handler(new NextRequest(reqUrl)),
+      handler(new NextRequest(reqUrl)),
+    ]);
+
+    assert.equal(fetchCalls, 1);
+    for (const res of responses) {
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "video/mp2t");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.deepEqual([...bytes], [0x47, 0x01, 0x02, 0x03]);
+    }
   });
 });

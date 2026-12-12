@@ -8,6 +8,12 @@ import {
   isFfmpegAvailable,
   isMpegTsBytes,
 } from "@/lib/live-tv/mpegts";
+import {
+  buildStreamCacheKey,
+  defaultLiveStreamCache,
+  LiveStreamCache,
+  type CachedStreamEntry,
+} from "@/lib/live-tv/stream-cache";
 import { openLiveToken } from "@/lib/live-tv/token";
 import type { LiveChannel, LiveStreamHeaders } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
@@ -16,6 +22,7 @@ const MANIFEST_TIMEOUT_MS = 10_000;
 const SEGMENT_TIMEOUT_MS = 12_000;
 const SEGMENT_RETRY_DELAY_MS = 300;
 const MAX_MANIFEST_BYTES = 512 * 1024;
+const MAX_CACHEABLE_SEGMENT_BYTES = 16 * 1024 * 1024;
 const MPEG_TS_PEEK_BYTES = 564;
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
 
@@ -33,6 +40,7 @@ export interface LiveStreamHandlerDeps {
   getChannelById?: (channelId: string) => Promise<LiveChannel | null>;
   fetchFn?: typeof fetch;
   tokenSecret?: string;
+  streamCache?: LiveStreamCache;
 }
 
 function buildUpstreamHeaders(
@@ -176,13 +184,73 @@ async function fetchLiveUpstream(
   return fetchFn(url, withDispatcher);
 }
 
-async function proxyChannelOrManifest(
+function buildRewrittenManifestResponse(
+  manifestBody: string,
+  effectiveUrl: string,
+  streamHeaders: LiveStreamHeaders | undefined,
+  tokenSecret: string | undefined,
+): NextResponse {
+  const rewritten = rewriteLiveManifest(manifestBody, effectiveUrl, {
+    headers: streamHeaders,
+    secret: tokenSecret,
+  });
+  return new NextResponse(rewritten, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/vnd.apple.mpegurl",
+      "X-Live-Stream-Format": "hls",
+      "Cache-Control": NO_STORE_CACHE_CONTROL,
+    },
+  });
+}
+
+function buildSegmentHeaders(
+  contentType: string,
+  contentRange?: string | null,
+  acceptRanges?: string | null,
+): Headers {
+  const headers = new Headers();
+  headers.set("Content-Type", contentType || "video/mp2t");
+  headers.set("Cache-Control", NO_STORE_CACHE_CONTROL);
+  if (contentRange) headers.set("Content-Range", contentRange);
+  if (acceptRanges) headers.set("Accept-Ranges", acceptRanges);
+  return headers;
+}
+
+function buildCachedSegmentResponse(
+  entry: CachedStreamEntry,
+  streamHeaders: LiveStreamHeaders | undefined,
+  tokenSecret: string | undefined,
+): NextResponse {
+  if (isMpegUrlContentType(entry.contentType)) {
+    const manifestBody = new TextDecoder().decode(entry.body);
+    return buildRewrittenManifestResponse(
+      manifestBody,
+      entry.effectiveUrl,
+      streamHeaders,
+      tokenSecret,
+    );
+  }
+
+  const headers = buildSegmentHeaders(
+    entry.contentType,
+    entry.contentRange,
+    entry.acceptRanges,
+  );
+  return new NextResponse(Buffer.from(entry.body), {
+    status: entry.status,
+    headers,
+  });
+}
+
+async function fetchChannelOrManifestDirect(
   req: NextRequest,
   targetUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
   tokenSecret: string | undefined,
   options: { allowMpegTs: boolean; probeOnly: boolean; rawMode?: boolean },
+  onCacheableManifest?: (entry: Omit<CachedStreamEntry, "expiresAt">) => void,
 ): Promise<NextResponse> {
   const { controller, clearConnectTimeout, cleanupAll } =
     createAbortLinkedController(req.signal, MANIFEST_TIMEOUT_MS);
@@ -240,18 +308,14 @@ async function proxyChannelOrManifest(
           { headers: { "Cache-Control": NO_STORE_CACHE_CONTROL } },
         );
       }
-      const rewritten = rewriteLiveManifest(text, upstreamRes.url || targetUrl, {
-        headers: streamHeaders,
-        secret: tokenSecret,
-      });
-      return new NextResponse(rewritten, {
+      const effectiveUrl = upstreamRes.url || targetUrl;
+      onCacheableManifest?.({
+        body: buf,
+        contentType: "application/vnd.apple.mpegurl",
         status: 200,
-        headers: {
-          "Content-Type": "application/vnd.apple.mpegurl",
-          "X-Live-Stream-Format": "hls",
-          "Cache-Control": NO_STORE_CACHE_CONTROL,
-        },
+        effectiveUrl,
       });
+      return buildRewrittenManifestResponse(text, effectiveUrl, streamHeaders, tokenSecret);
     }
 
     const reader = upstreamRes.body.getReader();
@@ -353,19 +417,13 @@ async function proxyChannelOrManifest(
     }
 
     const effectiveUrl = upstreamRes.url || targetUrl;
-    const rewritten = rewriteLiveManifest(body, effectiveUrl, {
-      headers: streamHeaders,
-      secret: tokenSecret,
-    });
-
-    return new NextResponse(rewritten, {
+    onCacheableManifest?.({
+      body: fullBytes,
+      contentType: "application/vnd.apple.mpegurl",
       status: 200,
-      headers: {
-        "Content-Type": "application/vnd.apple.mpegurl",
-        "X-Live-Stream-Format": "hls",
-        "Cache-Control": NO_STORE_CACHE_CONTROL,
-      },
+      effectiveUrl,
     });
+    return buildRewrittenManifestResponse(body, effectiveUrl, streamHeaders, tokenSecret);
   } catch (error: unknown) {
     cleanupAll();
     if (req.signal?.aborted) {
@@ -380,20 +438,84 @@ async function proxyChannelOrManifest(
   }
 }
 
-async function proxySegment(
+async function proxyChannelOrManifest(
   req: NextRequest,
   targetUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
-  tokenSecret?: string,
+  tokenSecret: string | undefined,
+  streamCache: LiveStreamCache,
+  options: { allowMpegTs: boolean; probeOnly: boolean; rawMode?: boolean },
 ): Promise<NextResponse> {
-  const rangeHeader = req.headers.get("range");
-  let upstreamRes: Response | null = null;
+  if (options.probeOnly) {
+    return fetchChannelOrManifestDirect(
+      req,
+      targetUrl,
+      streamHeaders,
+      fetchFn,
+      tokenSecret,
+      options,
+    );
+  }
+
+  const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders);
+  let directResponse: NextResponse | null = null;
+
+  const cached = await streamCache.getOrFetch(cacheKey, "manifest", async () => {
+    let cacheableEntry: Omit<CachedStreamEntry, "expiresAt"> | null = null;
+    directResponse = await fetchChannelOrManifestDirect(
+      req,
+      targetUrl,
+      streamHeaders,
+      fetchFn,
+      tokenSecret,
+      options,
+      (entry) => {
+        cacheableEntry = entry;
+      },
+    );
+    return cacheableEntry;
+  });
+
+  if (cached) {
+    if (req.signal?.aborted) {
+      return new NextResponse(null, { status: 499 });
+    }
+    const manifestBody = new TextDecoder().decode(cached.body);
+    return buildRewrittenManifestResponse(
+      manifestBody,
+      cached.effectiveUrl,
+      streamHeaders,
+      tokenSecret,
+    );
+  }
+
+  if (directResponse) {
+    return directResponse;
+  }
+
+  return fetchChannelOrManifestDirect(
+    req,
+    targetUrl,
+    streamHeaders,
+    fetchFn,
+    tokenSecret,
+    options,
+  );
+}
+
+async function fetchUpstreamSegmentWithRetry(
+  reqSignal: AbortSignal | undefined,
+  targetUrl: string,
+  streamHeaders: LiveStreamHeaders | undefined,
+  rangeHeader: string | null,
+  fetchFn: typeof fetch,
+): Promise<{ response: Response | null; aborted: boolean; lastError: unknown }> {
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt <= 1; attempt += 1) {
-    if (req.signal?.aborted) {
-      return new NextResponse(null, { status: 499 });
+    if (reqSignal?.aborted) {
+      return { response: null, aborted: true, lastError: null };
     }
 
     if (attempt > 0) {
@@ -401,7 +523,7 @@ async function proxySegment(
     }
 
     const { controller, cleanupAll } = createAbortLinkedController(
-      req.signal,
+      reqSignal,
       SEGMENT_TIMEOUT_MS,
     );
 
@@ -414,8 +536,7 @@ async function proxySegment(
       });
 
       if (res.ok || res.status === 206) {
-        upstreamRes = res;
-        break;
+        return { response: res, aborted: false, lastError: null };
       }
 
       if (res.status >= 500 && attempt === 0) {
@@ -424,16 +545,39 @@ async function proxySegment(
         continue;
       }
 
-      upstreamRes = res;
-      break;
+      return { response: res, aborted: false, lastError: null };
     } catch (error: unknown) {
-      if (req.signal?.aborted) {
-        return new NextResponse(null, { status: 499 });
+      if (reqSignal?.aborted) {
+        return { response: null, aborted: true, lastError: null };
       }
       lastError = error;
     } finally {
       cleanupAll();
     }
+  }
+
+  return { response: null, aborted: false, lastError };
+}
+
+async function fetchSegmentDirect(
+  req: NextRequest,
+  targetUrl: string,
+  streamHeaders: LiveStreamHeaders | undefined,
+  rangeHeader: string | null,
+  fetchFn: typeof fetch,
+  tokenSecret: string | undefined,
+): Promise<NextResponse> {
+  const { response: upstreamRes, aborted, lastError } =
+    await fetchUpstreamSegmentWithRetry(
+      req.signal,
+      targetUrl,
+      streamHeaders,
+      rangeHeader,
+      fetchFn,
+    );
+
+  if (aborted) {
+    return new NextResponse(null, { status: 499 });
   }
 
   if (!upstreamRes) {
@@ -460,37 +604,173 @@ async function proxySegment(
       );
     }
     const effectiveUrl = upstreamRes.url || targetUrl;
-    const rewritten = rewriteLiveManifest(manifestBody, effectiveUrl, {
-      headers: streamHeaders,
-      secret: tokenSecret,
-    });
-    return new NextResponse(rewritten, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/vnd.apple.mpegurl",
-        "X-Live-Stream-Format": "hls",
-        "Cache-Control": NO_STORE_CACHE_CONTROL,
-      },
-    });
+    return buildRewrittenManifestResponse(
+      manifestBody,
+      effectiveUrl,
+      streamHeaders,
+      tokenSecret,
+    );
   }
-
-  const headers = new Headers();
-  headers.set("Content-Type", upstreamContentType || "video/mp2t");
-  headers.set("Cache-Control", NO_STORE_CACHE_CONTROL);
 
   const contentRange = upstreamRes.headers.get("content-range");
   const acceptRanges = upstreamRes.headers.get("accept-ranges");
-  if (contentRange) headers.set("Content-Range", contentRange);
-  if (acceptRanges) headers.set("Accept-Ranges", acceptRanges);
-
+  const headers = buildSegmentHeaders(
+    upstreamContentType || "video/mp2t",
+    contentRange,
+    acceptRanges,
+  );
   const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
   const stream = upstreamRes.body
     ? wrapPullStream(upstreamRes.body.getReader())
     : null;
-  return new NextResponse(stream, {
-    status,
-    headers,
-  });
+  return new NextResponse(stream, { status, headers });
+}
+
+async function proxySegment(
+  req: NextRequest,
+  targetUrl: string,
+  streamHeaders: LiveStreamHeaders | undefined,
+  fetchFn: typeof fetch,
+  streamCache: LiveStreamCache,
+  tokenSecret?: string,
+): Promise<NextResponse> {
+  if (req.signal?.aborted) {
+    return new NextResponse(null, { status: 499 });
+  }
+
+  const rangeHeader = req.headers.get("range");
+  const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders, rangeHeader);
+  let directResponse: NextResponse | null = null;
+
+  let cached: CachedStreamEntry | null;
+  try {
+    cached = await streamCache.getOrFetch(cacheKey, "segment", async () => {
+      // Do not bind the shared in-flight fetch to a single viewer's abort signal
+      const { response: upstreamRes, lastError } =
+        await fetchUpstreamSegmentWithRetry(
+          undefined,
+          targetUrl,
+          streamHeaders,
+          rangeHeader,
+          fetchFn,
+        );
+
+      if (!upstreamRes) {
+        const details = lastError instanceof Error ? lastError.message : String(lastError);
+        console.warn("[live-tv] Failed to fetch live segment:", details);
+        directResponse = NextResponse.json(
+          { error: "Failed to fetch live segment" },
+          { status: 502 },
+        );
+        return null;
+      }
+
+      if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        await upstreamRes.body?.cancel().catch(() => undefined);
+        directResponse = new NextResponse(null, { status: upstreamRes.status });
+        return null;
+      }
+
+      const upstreamContentType = upstreamRes.headers.get("content-type") || "video/mp2t";
+      const contentRange = upstreamRes.headers.get("content-range");
+      const acceptRanges = upstreamRes.headers.get("accept-ranges");
+      const effectiveUrl = upstreamRes.url || targetUrl;
+      const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
+
+      const declaredLength = Number(upstreamRes.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_CACHEABLE_SEGMENT_BYTES) {
+        const headers = buildSegmentHeaders(upstreamContentType, contentRange, acceptRanges);
+        const stream = upstreamRes.body
+          ? wrapPullStream(upstreamRes.body.getReader())
+          : null;
+        directResponse = new NextResponse(stream, { status, headers });
+        return null;
+      }
+
+      let body: Uint8Array;
+      if (!upstreamRes.body) {
+        body = new Uint8Array(await upstreamRes.arrayBuffer());
+      } else {
+        const reader = upstreamRes.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+
+          chunks.push(value);
+          totalBytes += value.byteLength;
+
+          if (totalBytes > MAX_CACHEABLE_SEGMENT_BYTES) {
+            const headers = buildSegmentHeaders(
+              upstreamContentType,
+              contentRange,
+              acceptRanges,
+            );
+            directResponse = new NextResponse(wrapPullStream(reader, chunks), {
+              status,
+              headers,
+            });
+            return null;
+          }
+        }
+
+        body = concatBytes(chunks, totalBytes);
+      }
+
+      if (isMpegUrlContentType(upstreamContentType)) {
+        const manifestBody = new TextDecoder().decode(body);
+        if (!isHlsManifestText(manifestBody)) {
+          directResponse = NextResponse.json(
+            { error: "Upstream did not return a valid HLS manifest" },
+            { status: 502 },
+          );
+          return null;
+        }
+      }
+
+      return {
+        body,
+        contentType: upstreamContentType,
+        status,
+        effectiveUrl,
+        contentRange: contentRange ?? undefined,
+        acceptRanges: acceptRanges ?? undefined,
+      };
+    });
+  } catch (error: unknown) {
+    if (req.signal?.aborted) {
+      return new NextResponse(null, { status: 499 });
+    }
+    const details = error instanceof Error ? error.message : String(error);
+    console.warn("[live-tv] Failed to read live segment body:", details);
+    return NextResponse.json(
+      { error: "Failed to fetch live segment" },
+      { status: 502 },
+    );
+  }
+
+  if (cached) {
+    if (req.signal?.aborted) {
+      return new NextResponse(null, { status: 499 });
+    }
+    return buildCachedSegmentResponse(cached, streamHeaders, tokenSecret);
+  }
+
+  if (directResponse) {
+    return directResponse;
+  }
+
+  return fetchSegmentDirect(
+    req,
+    targetUrl,
+    streamHeaders,
+    rangeHeader,
+    fetchFn,
+    tokenSecret,
+  );
 }
 
 export function createLiveStreamGetHandler(
@@ -501,6 +781,8 @@ export function createLiveStreamGetHandler(
     deps.getChannelById ?? ((id) => liveCatalogService.getChannelById(id));
   const fetchFn = deps.fetchFn ?? fetch;
   const tokenSecret = deps.tokenSecret;
+  const streamCache =
+    deps.streamCache ?? (deps.fetchFn ? new LiveStreamCache() : defaultLiveStreamCache);
 
   return async function GET(req: NextRequest): Promise<NextResponse> {
     const tokenParam = req.nextUrl.searchParams.get("t");
@@ -525,6 +807,7 @@ export function createLiveStreamGetHandler(
           payload.headers,
           fetchFn,
           tokenSecret,
+          streamCache,
           { allowMpegTs: true, probeOnly, rawMode },
         );
       }
@@ -536,10 +819,18 @@ export function createLiveStreamGetHandler(
           payload.headers,
           fetchFn,
           tokenSecret,
+          streamCache,
           { allowMpegTs: false, probeOnly: false, rawMode: false },
         );
       }
-      return proxySegment(req, payload.url, payload.headers, fetchFn, tokenSecret);
+      return proxySegment(
+        req,
+        payload.url,
+        payload.headers,
+        fetchFn,
+        streamCache,
+        tokenSecret,
+      );
     }
 
     if (!channelId) {
@@ -565,6 +856,7 @@ export function createLiveStreamGetHandler(
       channel.headers,
       fetchFn,
       tokenSecret,
+      streamCache,
       { allowMpegTs: true, probeOnly, rawMode },
     );
   };
