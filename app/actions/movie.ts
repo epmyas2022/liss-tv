@@ -3,6 +3,13 @@
 import { cookies } from "next/headers";
 import { withTimeout, attempts, inferProviderFromLink } from "@/utils/utils";
 import { DriverRegistry } from "@/drivers/registry";
+import {
+  findAlternateProviders,
+  resolveAlternateStream,
+  type FindAlternateProvidersInput,
+  type FindAlternateProvidersResult,
+  type ResolveAlternateStreamInput,
+} from "@/services/cross-provider.service";
 import type { GetUrlOptions, MovieDriver, Url } from "@/types/movie";
 import { get, getAny, findProviderBySlugOrLink } from "@/services/movie.store";
 
@@ -107,6 +114,40 @@ export async function getMovieUrl(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[getMovieUrl] Error resolving stream for '${link}':`, err);
+    return { error: message };
+  }
+}
+
+export async function findAlternateProvidersAction(
+  input: FindAlternateProvidersInput,
+): Promise<FindAlternateProvidersResult | { error: string }> {
+  try {
+    return await findAlternateProviders(input);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[findAlternateProvidersAction] Error searching alternatives for '${input.title}':`,
+      err,
+    );
+    return { error: message };
+  }
+}
+
+export async function resolveAlternateStreamAction(
+  input: ResolveAlternateStreamInput,
+): Promise<Url | { error: string }> {
+  try {
+    return await withTimeout(
+      resolveAlternateStream(input),
+      60000,
+      new Error(`Tiempo agotado al obtener el video desde ${input.provider}`),
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[resolveAlternateStreamAction] Error resolving '${input.link}' on '${input.provider}':`,
+      err,
+    );
     return { error: message };
   }
 }
