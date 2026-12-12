@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -484,35 +483,38 @@ export function PlayerView() {
   const primaryUrl = movieUrl?.url || movieUrl?.fallbackUrl;
 
   if (errorMessage || (!loading && moviePreview && (!movieUrl || !primaryUrl))) {
-    const posterSrc =
-      moviePreview?.image && moviePreview.image !== "/logo.png"
-        ? moviePreview.image
-        : "/logo-with-background.png";
-    const backdropSrc = moviePreview?.backgroundImage || posterSrc;
-
     return (
-      <div className="relative min-h-dvh w-full bg-[#090a0c] text-white overflow-x-hidden">
-        {/* Same immersive backdrop treatment as HeroBackdrop */}
-        <div className="pointer-events-none fixed inset-0 z-0">
-          <Image
-            src={backdropSrc}
-            alt={moviePreview?.title || "Fondo"}
-            fill
-            sizes="100vw"
-            unoptimized
-            className="object-cover object-top sm:object-center opacity-45 select-none"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#090a0c] via-[#090a0c]/75 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#090a0c]/95 via-[#090a0c]/65 to-transparent md:w-3/4" />
-          <div className="absolute top-0 left-0 right-0 h-32 bg-gradient-to-b from-[#090a0c]/85 to-transparent" />
-        </div>
-
+      <div className="flex flex-col items-center justify-center min-h-dvh w-full bg-[#090a0c] text-white px-5 py-8 text-center">
         <FocusContextProvider condition={true}>
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 pt-6 pb-12 flex flex-col gap-10">
-            {/* Back button */}
-            <div>
+          <div className="w-full max-w-md flex flex-col items-center gap-5">
+            <div className="space-y-1.5">
+              <h1 className="font-poppins text-xl sm:text-2xl font-bold text-white">
+                No se pudo reproducir
+              </h1>
+              {moviePreview?.title && (
+                <p className="text-sm text-gray-400">{moviePreview.title}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center gap-3 w-full sm:w-auto">
               <FocusElementProvider
-                className="inline-flex rounded-full"
+                className="rounded-xl"
+                strokeSize={0}
+                styleFocus={{ outline: "2px solid #ffffff", outlineOffset: "2px" }}
+                onEnterPress={handleRetryCurrentProvider}
+              >
+                <button
+                  type="button"
+                  onClick={handleRetryCurrentProvider}
+                  className="cursor-pointer flex items-center justify-center gap-2 px-6 py-2.5 bg-[#e50914] hover:bg-[#b80710] text-white font-bold rounded-xl text-sm transition active:scale-95"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Reintentar</span>
+                </button>
+              </FocusElementProvider>
+
+              <FocusElementProvider
+                className="rounded-xl"
                 strokeSize={0}
                 styleFocus={{ outline: "2px solid #e50914" }}
                 onEnterPress={() => router.back()}
@@ -520,97 +522,28 @@ export function PlayerView() {
                 <button
                   type="button"
                   onClick={() => router.back()}
-                  className="inline-flex items-center gap-2 text-sm font-medium text-gray-300 hover:text-white transition cursor-pointer py-1.5 pr-3"
+                  className="cursor-pointer px-6 py-2.5 bg-white/10 hover:bg-white/20 text-white font-medium rounded-xl text-sm transition"
                 >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Volver</span>
+                  Volver
                 </button>
               </FocusElementProvider>
             </div>
 
-            {/* Hero section matching HeroBackdrop (floating 2:3 poster + Poppins title + red WatchButton CTA) */}
-            <div className="flex flex-col md:flex-row items-center md:items-end gap-6 md:gap-10 pt-2">
-              {moviePreview && (
-                <div className="w-32 sm:w-40 md:w-44 aspect-[2/3] shrink-0 rounded-xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.9)] border border-white/10">
-                  <Image
-                    src={posterSrc}
-                    alt={moviePreview.title || "Poster"}
-                    width={176}
-                    height={264}
-                    unoptimized
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              )}
-
-              <div className="flex flex-col gap-3.5 text-center md:text-left flex-1">
-                {moviePreview?.title && (
-                  <h1 className="font-poppins text-2xl sm:text-4xl md:text-5xl font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]">
-                    {moviePreview.title}
-                  </h1>
-                )}
-
-                <p className="text-gray-300/90 text-sm sm:text-base leading-relaxed max-w-2xl drop-shadow">
-                  No se pudo iniciar la reproducción desde este proveedor. Puedes reintentar o elegir otra opción disponible abajo.
-                </p>
-
-                <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-center md:justify-start gap-3">
-                  <FocusElementProvider
-                    className="rounded-xl"
-                    strokeSize={0}
-                    styleFocus={{
-                      outline: "3px solid #ffffff",
-                      outlineOffset: "2px",
-                      transform: "scale(1.02)",
-                    }}
-                    onEnterPress={handleRetryCurrentProvider}
-                  >
-                    <button
-                      type="button"
-                      onClick={handleRetryCurrentProvider}
-                      className="cursor-pointer flex items-center justify-center gap-2.5 w-full sm:w-auto py-3.5 px-6 bg-[#e50914] hover:bg-[#b80710] text-white font-bold rounded-xl text-sm sm:text-base transition-all duration-200 active:scale-95 select-none"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      <span>Reintentar</span>
-                    </button>
-                  </FocusElementProvider>
-
-                  <FocusElementProvider
-                    className="rounded-xl"
-                    strokeSize={0}
-                    styleFocus={{ outline: "2px solid #e50914" }}
-                    onEnterPress={() => router.back()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => router.back()}
-                      className="cursor-pointer flex items-center justify-center gap-2 w-full sm:w-auto py-3.5 px-6 bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white font-semibold rounded-xl text-sm sm:text-base transition-all duration-200"
-                    >
-                      Volver
-                    </button>
-                  </FocusElementProvider>
-                </div>
-              </div>
-            </div>
-
-            {/* Alternate providers shelf matching MovieCard grid */}
             {moviePreview?.title && (
-              <div className="pt-2">
-                <AlternateProvidersPanel
-                  mode="inline"
-                  contentTitle={moviePreview.title}
-                  alternatives={alternatives}
-                  loading={loadingAlternatives}
-                  searchError={alternativesError}
-                  resolvingProvider={resolvingProvider}
-                  activeProvider={activeStreamProvider}
-                  itemErrors={itemErrors}
-                  onSelect={handleSelectAlternateProvider}
-                  onRetrySearch={() =>
-                    moviePreview && void loadAlternativesForPreview(moviePreview, true)
-                  }
-                />
-              </div>
+              <AlternateProvidersPanel
+                mode="inline"
+                contentTitle={moviePreview.title}
+                alternatives={alternatives}
+                loading={loadingAlternatives}
+                searchError={alternativesError}
+                resolvingProvider={resolvingProvider}
+                activeProvider={activeStreamProvider}
+                itemErrors={itemErrors}
+                onSelect={handleSelectAlternateProvider}
+                onRetrySearch={() =>
+                  moviePreview && void loadAlternativesForPreview(moviePreview, true)
+                }
+              />
             )}
           </div>
         </FocusContextProvider>

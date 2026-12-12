@@ -20,17 +20,6 @@ export interface AlternateProvidersPanelProps {
   onClose?: () => void;
 }
 
-function InlinePosterSkeleton() {
-  return (
-    <div className="relative overflow-hidden rounded-xl bg-[#131519] border border-white/[0.06] aspect-[2/3] w-full">
-      <div
-        className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/[0.08] to-transparent"
-        style={{ animation: "shimmer 1.6s infinite" }}
-      />
-    </div>
-  );
-}
-
 function OverlaySkeletonRow() {
   return (
     <div className="relative overflow-hidden flex items-center gap-3.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
@@ -60,23 +49,16 @@ export function AlternateProvidersPanel({
   onRetrySearch,
   onClose,
 }: AlternateProvidersPanelProps) {
-  // ── INLINE MODE: Liss-TV native MovieCard 2:3 poster grid ──
+  // ── INLINE MODE (Player Error Screen): Compact server pills, no poster cards ──
   if (mode === "inline") {
     return (
-      <section
-        className="w-full text-left"
-        aria-label="Disponible en otros proveedores"
-      >
-        <div className="flex items-center justify-between gap-4 mb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-1 h-5 rounded-full bg-[#e50914]" />
-            <h2 className="font-poppins text-base sm:text-lg font-bold text-white tracking-tight">
-              {loading
-                ? "Buscando en otros proveedores..."
-                : "Disponible en otros proveedores"}
-            </h2>
-          </div>
-
+      <div className="w-full max-w-md pt-4 border-t border-white/10">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-xs font-medium text-gray-400">
+            {loading
+              ? "Buscando en otros servidores..."
+              : "Probar en otro servidor"}
+          </span>
           {onRetrySearch && !loading && (
             <FocusElementProvider
               className="rounded-lg"
@@ -87,9 +69,9 @@ export function AlternateProvidersPanel({
               <button
                 type="button"
                 onClick={onRetrySearch}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.08] text-xs font-medium text-gray-300 hover:text-white transition cursor-pointer"
+                className="text-xs text-gray-400 hover:text-white transition cursor-pointer inline-flex items-center gap-1"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3 h-3" />
                 <span>Actualizar</span>
               </button>
             </FocusElementProvider>
@@ -97,22 +79,18 @@ export function AlternateProvidersPanel({
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
-            <InlinePosterSkeleton />
-            <InlinePosterSkeleton />
-            <InlinePosterSkeleton />
-            <InlinePosterSkeleton />
+          <div className="flex items-center justify-center gap-2 py-3 text-xs text-gray-400">
+            <Spinner size="sm" className="!w-4 !h-4" />
+            <span>Consultando proveedores...</span>
           </div>
         ) : searchError ? (
-          <div className="text-xs sm:text-sm text-gray-400 bg-white/[0.04] border border-white/[0.08] px-4 py-3 rounded-xl">
-            {searchError}
-          </div>
+          <p className="text-xs text-gray-500">{searchError}</p>
         ) : alternatives.length === 0 ? (
-          <div className="text-xs sm:text-sm text-gray-400 bg-white/[0.04] border border-white/[0.08] px-4 py-3 rounded-xl">
-            No encontramos coincidencias en otros proveedores habilitados.
-          </div>
+          <p className="text-xs text-gray-500">
+            No se encontraron otros servidores para este título.
+          </p>
         ) : (
-          <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {alternatives.map((item) => {
               const isResolving = resolvingProvider === item.provider;
               const isActive = activeProvider === item.provider;
@@ -120,15 +98,11 @@ export function AlternateProvidersPanel({
               const isDisabled = Boolean(resolvingProvider);
 
               return (
-                <li key={`${item.provider}:${item.link}`}>
+                <div key={`${item.provider}:${item.link}`} className="flex flex-col items-center">
                   <FocusElementProvider
+                    className="rounded-xl"
                     strokeSize={0}
-                    className="rounded-xl group"
-                    styleFocus={{
-                      outline: "2px solid #e50914",
-                      outlineOffset: "2px",
-                      transform: "scale(1.04)",
-                    }}
+                    styleFocus={{ outline: "2px solid #e50914", outlineOffset: "2px" }}
                     onEnterPress={() => {
                       if (!isDisabled) onSelect(item);
                     }}
@@ -137,74 +111,35 @@ export function AlternateProvidersPanel({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onSelect(item)}
-                      className={`group/card relative block w-full text-left rounded-xl overflow-hidden bg-[#131519] border border-white/[0.06] hover:border-white/20 transition-all duration-300 hover:shadow-[0_12px_32px_rgba(0,0,0,0.8)] ${
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+                        isActive
+                          ? "bg-[#e50914] border-[#e50914] text-white"
+                          : "bg-[#131519] hover:bg-[#1c1f26] border-white/10 hover:border-white/25 text-white"
+                      } ${
                         isDisabled && !isResolving
-                          ? "opacity-50 cursor-not-allowed"
+                          ? "opacity-45 cursor-not-allowed"
                           : "cursor-pointer"
                       }`}
                     >
-                      <div className="relative aspect-[2/3] w-full overflow-hidden">
-                        <Image
-                          src={item.image || "/logo-with-background.png"}
-                          alt={item.title}
-                          fill
-                          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 18vw"
-                          unoptimized
-                          className="object-cover transition-transform duration-500 ease-out group-hover/card:scale-105"
-                        />
-
-                        <div className="absolute inset-0 bg-gradient-to-t from-[#090a0c] via-[#090a0c]/60 to-transparent opacity-85 group-hover/card:opacity-95 transition-opacity duration-300" />
-
-                        {/* Provider badge matching MovieCard rating badge position */}
-                        <span className="absolute top-2.5 right-2.5 bg-[#e50914] text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow-[0_2px_10px_rgba(229,9,20,0.4)] z-10">
-                          {item.providerName}
-                        </span>
-
-                        {isActive && (
-                          <span className="absolute top-2.5 left-2.5 w-6 h-6 rounded-full bg-black/80 border border-white/20 text-white flex items-center justify-center z-10">
-                            <Check className="w-3.5 h-3.5 text-[#e50914]" />
-                          </span>
-                        )}
-
-                        {isResolving && (
-                          <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center z-20">
-                            <Spinner size="md" />
-                          </div>
-                        )}
-
-                        <div className="absolute bottom-0 left-0 right-0 p-3 flex flex-col gap-1 z-10">
-                          <p className="text-white font-semibold text-sm leading-snug line-clamp-2 drop-shadow">
-                            {item.title}
-                          </p>
-                          {item.year && (
-                            <span className="text-gray-400 text-xs font-medium">
-                              {item.year}
-                            </span>
-                          )}
-                          {itemError ? (
-                            <p className="text-[11px] text-red-400 line-clamp-2 mt-1">
-                              {itemError}
-                            </p>
-                          ) : (
-                            <div className="max-h-0 opacity-0 group-hover/card:max-h-14 group-hover/card:opacity-100 transition-all duration-300 ease-out overflow-hidden">
-                              <div className="pt-2">
-                                <span className="flex items-center justify-center gap-2 w-full py-2 px-3 bg-[#e50914] text-white font-bold rounded-xl text-xs">
-                                  <Play size={13} className="fill-white shrink-0" />
-                                  <span>Reproducir</span>
-                                </span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      {isResolving ? (
+                        <Spinner size="sm" className="!w-3.5 !h-3.5" />
+                      ) : (
+                        <Play className="w-3 h-3 fill-current text-[#e50914]" />
+                      )}
+                      <span>{item.providerName}</span>
                     </button>
                   </FocusElementProvider>
-                </li>
+                  {itemError && (
+                    <span className="text-[11px] text-red-400 mt-1 max-w-[180px] truncate">
+                      {itemError}
+                    </span>
+                  )}
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
-      </section>
+      </div>
     );
   }
 
