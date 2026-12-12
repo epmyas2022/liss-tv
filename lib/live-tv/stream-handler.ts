@@ -304,6 +304,7 @@ async function fetchChannelOrManifestDirect(
     probeOnly: boolean;
     rawMode?: boolean;
     dynamicSourceId?: string;
+    mpegTsSignal?: AbortSignal;
   },
   onCacheableManifest?: (entry: Omit<CachedStreamEntry, "expiresAt">) => void,
   onUpstreamErrorStatus?: (status: number) => void,
@@ -409,6 +410,22 @@ async function fetchChannelOrManifestDirect(
 
           // Clear connect timeout now; continuous stream stays open until client disconnects
           clearConnectTimeout();
+          const mpegTsSignal = options.mpegTsSignal ?? reqSignal;
+          if (mpegTsSignal?.aborted) {
+            await reader.cancel().catch(() => undefined);
+            cleanupAll();
+            return new NextResponse(null, { status: 499 });
+          }
+          const onMpegTsAbort = () => controller.abort();
+          if (mpegTsSignal && mpegTsSignal !== reqSignal) {
+            mpegTsSignal.addEventListener("abort", onMpegTsAbort);
+          }
+          const cleanupMpegTs = () => {
+            if (mpegTsSignal && mpegTsSignal !== reqSignal) {
+              mpegTsSignal.removeEventListener("abort", onMpegTsAbort);
+            }
+            cleanupAll();
+          };
           // Remux broadcast MPEG-TS audio/interlaced H.264 for browsers unless native rawMode=true
           const useAudioRemux =
             !options.rawMode && fetchFn === fetch && isFfmpegAvailable();
@@ -416,10 +433,10 @@ async function fetchChannelOrManifestDirect(
             ? createMpegTsAudioRemuxStream(
                 reader,
                 initialChunks,
-                reqSignal,
-                cleanupAll,
+                mpegTsSignal,
+                cleanupMpegTs,
               )
-            : wrapPullStream(reader, initialChunks, cleanupAll);
+            : wrapPullStream(reader, initialChunks, cleanupMpegTs);
           return new NextResponse(stream, {
             status: 200,
             headers: {
@@ -593,7 +610,7 @@ async function proxyChannelOrManifest(
         streamHeaders,
         fetchFn,
         tokenSecret,
-        options,
+        { ...options, mpegTsSignal: req.signal },
         (entry) => {
           cacheableEntry = entry;
         },
@@ -639,6 +656,7 @@ async function proxyChannelOrManifest(
             probeOnly: options.probeOnly,
             rawMode: options.rawMode,
             dynamicSourceId: options.dynamicSourceId,
+            mpegTsSignal: req.signal,
           },
           (entry) => {
             retryCacheableEntry = entry;
@@ -712,6 +730,8 @@ async function proxyChannelOrManifest(
   }
 
   if (req.signal?.aborted) {
+    const discarded = directResponse as NextResponse | null;
+    await discarded?.body?.cancel().catch(() => undefined);
     return new NextResponse(null, { status: 499 });
   }
 
@@ -1093,6 +1113,8 @@ async function proxySegment(
   }
 
   if (req.signal?.aborted) {
+    const discarded = directResponse as NextResponse | null;
+    await discarded?.body?.cancel().catch(() => undefined);
     return new NextResponse(null, { status: 499 });
   }
 
