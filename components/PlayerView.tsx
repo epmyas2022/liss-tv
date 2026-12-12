@@ -489,21 +489,23 @@ export function PlayerView() {
 
   if (errorMessage || (!loading && moviePreview && (!movieUrl || !primaryUrl))) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-dvh w-full bg-[#090a0c] text-white px-5 py-8 text-center">
+      <div className="flex flex-col items-center justify-center min-h-dvh w-full bg-[#090a0c] text-white px-4 sm:px-6 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))] text-center">
         <FocusContextProvider condition={true}>
           <div className="w-full max-w-lg flex flex-col items-center gap-5">
             <div className="space-y-1.5">
-              <h1 className="font-poppins text-xl sm:text-2xl font-bold text-white">
+              <h1 className="font-poppins text-lg sm:text-2xl font-bold text-white">
                 No se pudo reproducir
               </h1>
               {moviePreview?.title && (
-                <p className="text-sm text-gray-400">{moviePreview.title}</p>
+                <p className="text-xs sm:text-sm text-gray-400 line-clamp-2">
+                  {moviePreview.title}
+                </p>
               )}
             </div>
 
             <div className="flex items-center justify-center gap-3 w-full sm:w-auto">
               <FocusElementProvider
-                className="rounded-xl"
+                className="rounded-xl flex-1 sm:flex-none"
                 strokeSize={0}
                 styleFocus={{ outline: "2px solid #ffffff", outlineOffset: "2px" }}
                 onEnterPress={handleRetryCurrentProvider}
@@ -511,7 +513,7 @@ export function PlayerView() {
                 <button
                   type="button"
                   onClick={handleRetryCurrentProvider}
-                  className="cursor-pointer flex items-center justify-center gap-2 px-6 py-2.5 bg-[#e50914] hover:bg-[#b80710] text-white font-bold rounded-xl text-sm transition active:scale-95"
+                  className="cursor-pointer w-full sm:w-auto flex items-center justify-center gap-2 px-5 sm:px-6 py-3 sm:py-2.5 bg-[#e50914] hover:bg-[#b80710] text-white font-bold rounded-xl text-sm transition active:scale-95"
                 >
                   <RefreshCw className="w-4 h-4" />
                   <span>Reintentar</span>
@@ -519,7 +521,7 @@ export function PlayerView() {
               </FocusElementProvider>
 
               <FocusElementProvider
-                className="rounded-xl"
+                className="rounded-xl flex-1 sm:flex-none"
                 strokeSize={0}
                 styleFocus={{ outline: "2px solid #e50914" }}
                 onEnterPress={() => router.back()}
@@ -527,7 +529,7 @@ export function PlayerView() {
                 <button
                   type="button"
                   onClick={() => router.back()}
-                  className="cursor-pointer px-6 py-2.5 bg-white/10 hover:bg-white/20 text-white font-medium rounded-xl text-sm transition"
+                  className="cursor-pointer w-full sm:w-auto px-5 sm:px-6 py-3 sm:py-2.5 bg-white/10 hover:bg-white/20 text-white font-medium rounded-xl text-sm transition"
                 >
                   Volver
                 </button>

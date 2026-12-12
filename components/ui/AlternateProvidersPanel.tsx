@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Check, Film, Play, RefreshCw, Server, X } from "lucide-react";
+import { Check, Film, Layers, Play, RefreshCw, X } from "lucide-react";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { Spinner } from "./Spinner";
@@ -180,21 +180,21 @@ export function AlternateProvidersPanel({
   // ── OVERLAY MODE (In-player): Mobile bottom-sheet / Desktop & TV side drawer ──
   const drawerBody = (
     <div
-      className="fixed inset-x-0 bottom-0 sm:inset-y-0 sm:right-0 sm:left-auto z-50 w-full sm:w-[370px] max-h-[76dvh] sm:max-h-none flex flex-col rounded-t-2xl sm:rounded-none bg-[#131519]/96 border-t sm:border-t-0 sm:border-l border-white/10 shadow-2xl backdrop-blur-xl overflow-hidden text-left"
+      className="fixed inset-x-0 bottom-0 sm:inset-y-0 sm:right-0 sm:left-auto z-[10001] w-full sm:w-[350px] md:w-[380px] max-h-[72dvh] sm:max-h-none flex flex-col rounded-t-2xl sm:rounded-none bg-[#131519]/96 border-t sm:border-t-0 sm:border-l border-white/10 shadow-2xl backdrop-blur-xl overflow-hidden text-left pb-[env(safe-area-inset-bottom)]"
       role="dialog"
       aria-modal={true}
-      aria-label="Cambiar proveedor"
+      aria-label="Cambiar fuente de video"
     >
-      <div className="sm:hidden flex justify-center pt-2.5 pb-1">
-        <div className="w-9 h-1 rounded-full bg-white/20" />
+      <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+        <div className="w-10 h-1 rounded-full bg-white/25" />
       </div>
 
-      <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
         <div className="min-w-0 flex items-center gap-2.5">
-          <Server className="w-4 h-4 text-[#e50914] shrink-0" />
+          <Layers className="w-4 h-4 text-[#e50914] shrink-0" />
           <div className="min-w-0">
             <h2 className="font-poppins text-sm sm:text-base font-bold text-white tracking-tight">
-              Otros proveedores
+              Cambiar fuente
             </h2>
             {contentTitle && (
               <p className="text-xs text-gray-400 truncate">
@@ -216,7 +216,7 @@ export function AlternateProvidersPanel({
                 type="button"
                 onClick={onRetrySearch}
                 title="Actualizar"
-                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer flex items-center justify-center"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -233,7 +233,7 @@ export function AlternateProvidersPanel({
                 type="button"
                 onClick={onClose}
                 title="Cerrar"
-                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -242,7 +242,7 @@ export function AlternateProvidersPanel({
         </div>
       </div>
 
-      <div className="p-4 overflow-y-auto custom-scrollbar flex-1">
+      <div className="p-3.5 sm:p-4 overflow-y-auto overscroll-contain custom-scrollbar flex-1">
         {loading ? (
           <div className="space-y-2.5">
             <OverlaySkeletonRow />
@@ -348,7 +348,7 @@ export function AlternateProvidersPanel({
     return (
       <>
         <div
-          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[10000] bg-black/65 backdrop-blur-[2px]"
           onClick={onClose}
         />
         {drawerBody}

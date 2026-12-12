@@ -11,9 +11,9 @@ import {
 import { useRef, useEffect, useState, useCallback } from "react";
 import {
   ArrowLeftRight,
+  Layers,
   Play,
   Pause,
-  Server,
   SkipBack,
   SkipForward,
   Volume2,
@@ -530,13 +530,13 @@ export default function SmartTvPlayer({
                 <ControlButton
                   icon={
                     <span className="relative inline-flex items-center justify-center">
-                      <Server size={18} />
+                      <Layers size={18} strokeWidth={1.9} />
                       {hasAlternateProviderActive && (
                         <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#e50914]" />
                       )}
                     </span>
                   }
-                  label="Cambiar proveedor"
+                  label="Cambiar fuente"
                   onPress={() => {
                     onOpenProviders();
                     revealControls();

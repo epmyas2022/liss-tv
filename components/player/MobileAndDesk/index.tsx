@@ -10,7 +10,7 @@ import {
 
 import { useState, useRef, useEffect } from "react";
 
-import { ArrowLeftRight, Maximize2, Minimize2, Server } from "lucide-react";
+import { ArrowLeftRight, Layers, Maximize2, Minimize2 } from "lucide-react";
 import {
   DefaultVideoLayout,
   defaultLayoutIcons,
@@ -98,10 +98,10 @@ export default function MobileAndDeskPlayer({
       type="button"
       onClick={onOpenProviders}
       className="vds-button relative"
-      aria-label="Cambiar servidor o proveedor"
-      title="Cambiar servidor o proveedor"
+      aria-label="Cambiar fuente de video"
+      title="Cambiar fuente de video"
     >
-      <Server size={19} />
+      <Layers size={20} strokeWidth={1.9} />
       {hasAlternateProviderActive && (
         <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#e50914]" />
       )}
