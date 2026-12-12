@@ -1,3 +1,4 @@
+import { chromeImpersonatedFetch } from "@/lib/live-tv/chrome-fetch";
 import { load } from "cheerio";
 import type { LiveStreamHeaders } from "@/lib/live-tv/types";
 import type { MediaUrlExtractor } from "@/lib/live-tv/sports/browser-pool";
@@ -145,7 +146,8 @@ async function assertManifestHasNoDrm(
 
   let response: Response;
   try {
-    response = await fetchFn(streamUrl, {
+    const effectiveFetch = fetchFn === fetch ? chromeImpersonatedFetch : fetchFn;
+    response = await effectiveFetch(streamUrl, {
       method: "GET",
       headers: {
         "user-agent": headers.userAgent ?? BROWSER_UA,

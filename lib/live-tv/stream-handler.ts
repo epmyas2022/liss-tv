@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Agent } from "undici";
 import { verifyLiveSession } from "@/lib/live-tv/auth";
 import { liveCatalogService } from "@/lib/live-tv/catalog.service";
+import { chromeImpersonatedFetch } from "@/lib/live-tv/chrome-fetch";
 import { rewriteLiveManifest } from "@/lib/live-tv/manifest-rewriter";
 import {
   createMpegTsAudioRemuxStream,
@@ -238,7 +239,11 @@ async function fetchLiveUpstream(
   fetchFn: typeof fetch,
   url: string,
   init: RequestInit,
+  useChromeTls = false,
 ): Promise<Response> {
+  if (useChromeTls && fetchFn === fetch) {
+    return chromeImpersonatedFetch(url, init);
+  }
   const withDispatcher =
     fetchFn === fetch
       ? ({ ...init, dispatcher: liveAgent } as RequestInit & { dispatcher?: Agent })
@@ -313,12 +318,17 @@ async function fetchChannelOrManifestDirect(
     createAbortLinkedController(reqSignal, MANIFEST_TIMEOUT_MS);
 
   try {
-    const upstreamRes = await fetchLiveUpstream(fetchFn, targetUrl, {
-      headers: buildUpstreamHeaders(streamHeaders),
-      signal: controller.signal,
-      redirect: "follow",
-      cache: "no-store",
-    });
+    const upstreamRes = await fetchLiveUpstream(
+      fetchFn,
+      targetUrl,
+      {
+        headers: buildUpstreamHeaders(streamHeaders),
+        signal: controller.signal,
+        redirect: "follow",
+        cache: "no-store",
+      },
+      Boolean(options.dynamicSourceId),
+    );
 
     if (!upstreamRes.ok) {
       onUpstreamErrorStatus?.(upstreamRes.status);
@@ -759,6 +769,7 @@ async function fetchUpstreamSegmentWithRetry(
   streamHeaders: LiveStreamHeaders | undefined,
   rangeHeader: string | null,
   fetchFn: typeof fetch,
+  useChromeTls = false,
 ): Promise<{ response: Response | null; aborted: boolean; lastError: unknown }> {
   let lastError: unknown = null;
 
@@ -777,12 +788,17 @@ async function fetchUpstreamSegmentWithRetry(
     );
 
     try {
-      const res = await fetchLiveUpstream(fetchFn, targetUrl, {
-        headers: buildUpstreamHeaders(streamHeaders, rangeHeader),
-        signal: controller.signal,
-        redirect: "follow",
-        cache: "no-store",
-      });
+      const res = await fetchLiveUpstream(
+        fetchFn,
+        targetUrl,
+        {
+          headers: buildUpstreamHeaders(streamHeaders, rangeHeader),
+          signal: controller.signal,
+          redirect: "follow",
+          cache: "no-store",
+        },
+        useChromeTls,
+      );
 
       if (res.ok || res.status === 206) {
         return { response: res, aborted: false, lastError: null };
@@ -824,6 +840,7 @@ async function fetchSegmentDirect(
       streamHeaders,
       rangeHeader,
       fetchFn,
+      Boolean(dynamicSourceId),
     );
 
   if (aborted) {
@@ -914,6 +931,7 @@ async function proxySegment(
           effectiveHeaders,
           rangeHeader,
           fetchFn,
+          Boolean(options.dynamicSourceId),
         );
         let upstreamRes = initialOutcome.response;
         const { lastError } = initialOutcome;
@@ -960,6 +978,7 @@ async function proxySegment(
               effectiveHeaders,
               rangeHeader,
               fetchFn,
+              Boolean(options.dynamicSourceId),
             );
             if (!retryOutcome.response) {
               const details =

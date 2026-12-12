@@ -11,13 +11,18 @@ export const DEFAULT_PLAYWRIGHT_TIMEOUT_MS = 15_000;
 const SEMAPHORE_GLOBAL_KEY = Symbol.for("liss-tv.playwright-semaphore");
 
 const CHROMIUM_LAUNCH_ARGS = [
+  "--headless=new",
   "--no-sandbox",
   "--disable-dev-shm-usage",
+  "--disable-blink-features=AutomationControlled",
   "--disable-gpu",
   "--disable-extensions",
   "--mute-audio",
   "--autoplay-policy=no-user-gesture-required",
 ];
+
+const DEFAULT_EMBED_HOST_ORIGIN = "https://lacancha.tv";
+const JW_POLL_INTERVAL_MS = 600;
 
 const BLOCKED_RESOURCE_TYPES = new Set(["image", "font", "stylesheet"]);
 
@@ -216,10 +221,20 @@ function buildCapturedHeaders(
   };
 }
 
+export interface PlaywrightFrameLike {
+  url(): string;
+  evaluate<T>(fn: () => T): Promise<T>;
+}
+
 export interface PlaywrightRouteLike {
   request(): { url(): string; resourceType(): string };
   abort(): Promise<void>;
   continue(): Promise<void>;
+  fulfill?(response: {
+    status?: number;
+    contentType?: string;
+    body?: string;
+  }): Promise<void>;
 }
 
 export interface PlaywrightResponseLike {
@@ -231,6 +246,7 @@ export interface PlaywrightResponseLike {
 
 export interface PlaywrightPageLike {
   url(): string;
+  frames?(): PlaywrightFrameLike[];
   route(
     url: string,
     handler: (route: PlaywrightRouteLike) => unknown,
@@ -361,7 +377,7 @@ export function extractMediaUrlWithPlaywright(
 
     try {
       browser = await launchBrowser({
-        headless: true,
+        headless: false,
         args: CHROMIUM_LAUNCH_ARGS,
       });
       if (combinedSignal.aborted) {
@@ -381,8 +397,27 @@ export function extractMediaUrlWithPlaywright(
         throw toAbortError(combinedSignal, targetUrl);
       }
 
+      const shouldUseIframeHost =
+        typeof page.frames === "function" && /\/embed\//i.test(targetUrl);
+      const virtualHostUrl = `${DEFAULT_EMBED_HOST_ORIGIN}/__liss_host__`;
+
       await page.route("**/*", (route) => {
         const request = route.request();
+        if (
+          shouldUseIframeHost &&
+          request.url() === virtualHostUrl &&
+          typeof route.fulfill === "function"
+        ) {
+          const escapedSrc = targetUrl.replace(/"/g, "&quot;");
+          void route
+            .fulfill({
+              status: 200,
+              contentType: "text/html",
+              body: `<!doctype html><html><body style="margin:0;background:#000"><iframe src="${escapedSrc}" allow="autoplay; fullscreen" style="width:1280px;height:720px;border:0"></iframe></body></html>`,
+            })
+            .catch(() => undefined);
+          return;
+        }
         if (isBlockedRequest(request.url(), request.resourceType())) {
           void route.abort().catch(() => undefined);
           return;
@@ -394,6 +429,14 @@ export function extractMediaUrlWithPlaywright(
       }
 
       const activePage = page;
+      let jwPollTimer: ReturnType<typeof setInterval> | null = null;
+      const clearJwPoll = () => {
+        if (jwPollTimer) {
+          clearInterval(jwPollTimer);
+          jwPollTimer = null;
+        }
+      };
+
       const mediaPromise = new Promise<{
         streamUrl: string;
         headers: LiveStreamHeaders;
@@ -414,6 +457,7 @@ export function extractMediaUrlWithPlaywright(
             return;
           }
           done = true;
+          clearJwPoll();
           combinedSignal.removeEventListener("abort", onMediaAbort);
           resolve(result);
         };
@@ -423,6 +467,7 @@ export function extractMediaUrlWithPlaywright(
             return;
           }
           done = true;
+          clearJwPoll();
           combinedSignal.removeEventListener("abort", onMediaAbort);
           reject(error);
         };
@@ -456,7 +501,8 @@ export function extractMediaUrlWithPlaywright(
           }
 
           if (isHlsResponse(responseUrl, contentType)) {
-            const fallbackReferer = activePage.url() || targetUrl;
+            const fallbackReferer =
+              shouldUseIframeHost ? targetUrl : activePage.url() || targetUrl;
             const headers = buildCapturedHeaders(
               response.request().headers(),
               fallbackReferer,
@@ -468,16 +514,92 @@ export function extractMediaUrlWithPlaywright(
             });
           }
         });
+
+        if (typeof activePage.frames === "function") {
+          jwPollTimer = setInterval(() => {
+            if (done || combinedSignal.aborted) {
+              clearJwPoll();
+              return;
+            }
+            const frames = activePage.frames?.() ?? [];
+            for (const frame of frames) {
+              const frameUrl = frame.url();
+              if (!frameUrl || frameUrl === "about:blank" || frameUrl === virtualHostUrl) {
+                continue;
+              }
+              void frame
+                .evaluate(() => {
+                  type JwInstance = {
+                    setMute?: (m: boolean) => void;
+                    play?: (state?: boolean) => void;
+                    getPlaylist?: () => Array<{
+                      file?: string;
+                      sources?: Array<{ file?: string }>;
+                    }>;
+                  };
+                  const w = globalThis as unknown as {
+                    jwplayer?: () => JwInstance;
+                  };
+                  if (typeof w.jwplayer !== "function") {
+                    return null;
+                  }
+                  const jw = w.jwplayer();
+                  if (!jw) {
+                    return null;
+                  }
+                  try {
+                    jw.setMute?.(true);
+                    jw.play?.(true);
+                  } catch {
+                    // Ignore autoplay gesture errors
+                  }
+                  const playlist = jw.getPlaylist?.();
+                  const first = playlist?.[0];
+                  return first?.file || first?.sources?.[0]?.file || null;
+                })
+                .then((fileUrl) => {
+                  if (done || typeof fileUrl !== "string" || !/^https?:\/\//i.test(fileUrl)) {
+                    return;
+                  }
+                  if (isDashResponse(fileUrl, "")) {
+                    finishReject(
+                      new SportsDrmUnsupportedError(
+                        "playwright",
+                        `Unsupported DASH/DRM stream detected at ${fileUrl}`,
+                      ),
+                    );
+                    return;
+                  }
+                  if (isHlsResponse(fileUrl, "")) {
+                    const frameOrigin = safeOrigin(frameUrl) ?? safeOrigin(targetUrl);
+                    finishResolve({
+                      streamUrl: fileUrl,
+                      headers: {
+                        userAgent: BROWSER_UA,
+                        ...(frameOrigin ? { origin: frameOrigin, referer: `${frameOrigin}/` } : {}),
+                      },
+                      format: "hls",
+                    });
+                  }
+                })
+                .catch(() => undefined);
+            }
+          }, JW_POLL_INTERVAL_MS);
+        }
       });
 
       void activePage
-        .goto(targetUrl, {
+        .goto(shouldUseIframeHost ? virtualHostUrl : targetUrl, {
           waitUntil: "domcontentloaded",
           timeout: timeoutMs,
         })
         .catch(() => undefined);
 
-      return await mediaPromise;
+      try {
+        return await mediaPromise;
+      } finally {
+        clearJwPoll();
+      }
     } finally {
       combinedSignal.removeEventListener("abort", onAbort);
       await closeSafely();

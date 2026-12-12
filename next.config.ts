@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
     "clone-deep",
     "merge-deep",
     "better-sqlite3",
+    "impit",
   ],
   images: {
     dangerouslyAllowLocalIP: true,
