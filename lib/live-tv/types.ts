@@ -43,6 +43,8 @@ export interface PublicLiveChannelSource {
   id: string;
   playbackUrl: string;
   streamHint: LiveStreamHint;
+  label?: string;
+  isDynamic?: boolean;
 }
 
 export interface PublicLiveChannel {
@@ -54,6 +56,8 @@ export interface PublicLiveChannel {
   playbackUrl: string;
   streamHint: LiveStreamHint;
   sources: PublicLiveChannelSource[];
+  startsAt?: string;
+  isDynamic?: boolean;
 }
 
 export interface LiveCatalogResult {

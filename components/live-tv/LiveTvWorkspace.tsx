@@ -1,6 +1,14 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Radio } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import FocusContextProvider from "@/components/providers/FocusContextProvider";
@@ -17,6 +25,23 @@ import type { PublicLiveChannel } from "@/lib/live-tv/types";
 
 const HUD_HIDE_DELAY_MS = 4_500;
 const ZAP_TOAST_DURATION_MS = 2_400;
+const CATALOG_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const SPORTS_EVENTS_GROUP = "Eventos en Vivo";
+
+const subscribeNoop = () => () => {};
+const getClientMounted = () => true;
+const getServerMounted = () => false;
+
+function formatLocalKickoffTime(startsAt: string): string | null {
+  const date = new Date(startsAt);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
 
 interface LiveTvWorkspaceProps {
   initialChannels: PublicLiveChannel[];
@@ -34,8 +59,17 @@ export function LiveTvWorkspace({
 
   const { favoriteIds, isFavorite, toggleFavorite } = useLiveFavorites();
 
+  const [channels, setChannels] = useState<PublicLiveChannel[]>(initialChannels);
+  const isClient = useSyncExternalStore(
+    subscribeNoop,
+    getClientMounted,
+    getServerMounted,
+  );
   const [activeChannelId, setActiveChannelId] = useState<string>(
-    initialChannels[0]?.id ?? "",
+    () =>
+      initialChannels.find((ch) => !ch.isDynamic)?.id ??
+      initialChannels[0]?.id ??
+      "",
   );
   const [activeSourceIndex, setActiveSourceIndex] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string>(CATEGORY_ALL);
@@ -50,31 +84,93 @@ export function LiveTvWorkspace({
   const [isMobileExpanded, setIsMobileExpanded] = useState<boolean>(false);
   const [zapToastChannel, setZapToastChannel] = useState<PublicLiveChannel | null>(null);
 
+  useEffect(() => {
+    let active = true;
+
+    const refreshCatalog = async () => {
+      try {
+        const res = await fetch("/api/live/channels", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!res.ok || !active) return;
+        const data: unknown = await res.json();
+        if (
+          !active ||
+          !data ||
+          typeof data !== "object" ||
+          !Array.isArray((data as { channels?: unknown }).channels)
+        ) {
+          return;
+        }
+        const nextChannels = (data as { channels: PublicLiveChannel[] }).channels;
+        if (nextChannels.length > 0) {
+          setChannels(nextChannels);
+        }
+      } catch {
+        // Silent background refresh failure: keep current channels intact
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void refreshCatalog();
+    }, CATALOG_REFRESH_INTERVAL_MS);
+
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+    };
+  }, []);
+
+  const displayChannels = useMemo(() => {
+    if (!isClient) {
+      return channels;
+    }
+    return channels.map((ch) => {
+      if (!ch.startsAt) {
+        return ch;
+      }
+      const localTime = formatLocalKickoffTime(ch.startsAt);
+      if (!localTime) {
+        return ch;
+      }
+      return {
+        ...ch,
+        name: `${ch.name} · ${localTime}`,
+      };
+    });
+  }, [channels, isClient]);
+
   const categories = useMemo(() => {
     const unique = new Set<string>();
-    for (const ch of initialChannels) {
+    for (const ch of displayChannels) {
       unique.add(ch.group);
     }
-    return [...unique].sort((a, b) => a.localeCompare(b, "es"));
-  }, [initialChannels]);
+    return [...unique].sort((a, b) => {
+      if (a === SPORTS_EVENTS_GROUP) return -1;
+      if (b === SPORTS_EVENTS_GROUP) return 1;
+      return a.localeCompare(b, "es");
+    });
+  }, [displayChannels]);
 
   const filteredChannels = useMemo(() => {
     if (selectedCategory === CATEGORY_ALL) {
-      return initialChannels;
+      return displayChannels;
     }
     if (selectedCategory === CATEGORY_FAVORITES) {
-      return initialChannels.filter((ch) => favoriteIds.has(ch.id));
+      return displayChannels.filter((ch) => favoriteIds.has(ch.id));
     }
-    return initialChannels.filter((ch) => ch.group === selectedCategory);
-  }, [favoriteIds, initialChannels, selectedCategory]);
+    return displayChannels.filter((ch) => ch.group === selectedCategory);
+  }, [displayChannels, favoriteIds, selectedCategory]);
 
   const activeChannel = useMemo(() => {
     return (
-      initialChannels.find((ch) => ch.id === activeChannelId) ??
-      initialChannels[0] ??
+      displayChannels.find((ch) => ch.id === activeChannelId) ??
+      displayChannels.find((ch) => !ch.isDynamic) ??
+      displayChannels[0] ??
       null
     );
-  }, [activeChannelId, initialChannels]);
+  }, [activeChannelId, displayChannels]);
 
   const shouldKeepHudOpen = !isPlaying || hasPlayerError || guideOpen;
   const effectiveHudVisible = hudVisible || shouldKeepHudOpen;
@@ -150,7 +246,7 @@ export function LiveTvWorkspace({
   const zapByOffset = useCallback(
     (offset: number, silentHud = false) => {
       const pool =
-        filteredChannels.length > 0 ? filteredChannels : initialChannels;
+        filteredChannels.length > 0 ? filteredChannels : displayChannels;
       if (pool.length === 0 || !activeChannel) return;
 
       const currentIdx = pool.findIndex((ch) => ch.id === activeChannel.id);
@@ -158,7 +254,7 @@ export function LiveTvWorkspace({
       const nextIdx = (baseIdx + offset + pool.length) % pool.length;
       handleSelectChannel(pool[nextIdx], silentHud);
     },
-    [activeChannel, filteredChannels, handleSelectChannel, initialChannels],
+    [activeChannel, displayChannels, filteredChannels, handleSelectChannel],
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -463,7 +559,7 @@ export function LiveTvWorkspace({
           open={guideOpen}
           focusSearchOnOpen={focusSearchOnOpen}
           searchQuery={searchQuery}
-          channels={initialChannels}
+          channels={displayChannels}
           activeChannelId={activeChannel.id}
           isFavorite={isFavorite}
           onSearchChange={setSearchQuery}
