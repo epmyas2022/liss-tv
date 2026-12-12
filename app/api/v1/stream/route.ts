@@ -58,6 +58,20 @@ function parseOptionalObjectField(
   return { ok: true, value: raw };
 }
 
+function parseOptionalBooleanField(
+  body: Record<string, unknown>,
+  field: string,
+): { ok: true; value: boolean | undefined } | { ok: false; error: string } {
+  const raw = body[field];
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined };
+  }
+  if (typeof raw !== "boolean") {
+    return { ok: false, error: `El campo '${field}' debe ser un booleano` };
+  }
+  return { ok: true, value: raw };
+}
+
 export async function POST(req: NextRequest) {
   const auth = await requireV1Auth(req);
   if (!auth.ok) {
@@ -123,6 +137,14 @@ export async function POST(req: NextRequest) {
     return v1ErrorResponse(400, "INVALID_REQUEST", paramsField.error);
   }
 
+  const resolveEpisodeField = parseOptionalBooleanField(
+    rawBody,
+    "resolveEpisodeFromDetail",
+  );
+  if (!resolveEpisodeField.ok) {
+    return v1ErrorResponse(400, "INVALID_REQUEST", resolveEpisodeField.error);
+  }
+
   try {
     const cookieProvider = req.cookies.get(PROVIDER_COOKIE_NAME)?.value;
     const payload = await getStreamPayload({
@@ -135,6 +157,7 @@ export async function POST(req: NextRequest) {
       detailContext: detailContextField.value,
       params: paramsField.value,
       cookieProvider,
+      resolveEpisodeFromDetail: resolveEpisodeField.value,
     });
     return NextResponse.json(payload, { status: 200 });
   } catch (err) {

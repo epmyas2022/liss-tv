@@ -15,6 +15,7 @@ import { GET as getProvidersRoute } from "../../app/api/v1/providers/route.ts";
 import { GET as getCatalogRoute } from "../../app/api/v1/catalog/route.ts";
 import { GET as getDetailRoute } from "../../app/api/v1/detail/route.ts";
 import { POST as postStreamRoute } from "../../app/api/v1/stream/route.ts";
+import { GET as getAlternativesRoute } from "../../app/api/v1/alternatives/route.ts";
 import type { DriverQuery, GetUrlOptions, MovieDriver, Movies, StoredMovie, Url } from "../../types/movie.ts";
 
 function buildAuthHeaders(token = "valid_pb_token", extra: Record<string, string> = {}): Record<string, string> {
@@ -894,4 +895,183 @@ test("catalog and detail coerce non-string fields, normalize gnula movies filter
   assert.equal(detail.rating, "7.5");
   assert.deepEqual(detail.tags, ["Acción", "99"]);
   assert.equal(detail.context, null);
+});
+
+test("GET /api/v1/alternatives validates auth, title, and type, and returns matches from enabled providers", async () => {
+  const unauthReq = new NextRequest("http://localhost:3000/api/v1/alternatives?title=Loki");
+  const unauthRes = await getAlternativesRoute(unauthReq);
+  assert.equal(unauthRes.status, 401);
+
+  await withMockedPocketBase(200, async () => {
+    const missingTitleReq = new NextRequest("http://localhost:3000/api/v1/alternatives", {
+      headers: buildAuthHeaders(),
+    });
+    const missingTitleRes = await getAlternativesRoute(missingTitleReq);
+    assert.equal(missingTitleRes.status, 400);
+
+    const invalidTypeReq = new NextRequest(
+      "http://localhost:3000/api/v1/alternatives?title=Loki&type=podcast",
+      { headers: buildAuthHeaders() },
+    );
+    const invalidTypeRes = await getAlternativesRoute(invalidTypeReq);
+    assert.equal(invalidTypeRes.status, 400);
+
+    const emptyDriver = (id: string, name: string): MovieDriver => ({
+      id,
+      name,
+      async getAll() {
+        return { movies: [], lastPageNumber: 1 };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    });
+
+    const pelismartMock: MovieDriver = {
+      id: "pelismart",
+      name: "Pelismart",
+      async getAll() {
+        return {
+          movies: [
+            {
+              link: "/serie/loki",
+              title: "Loki",
+              image: "https://img/loki.jpg",
+              rating: "8.3",
+              year: "2021",
+              type: "serie",
+              provider: "pelismart",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    await withMockedDrivers(
+      {
+        megadede: emptyDriver("megadede", "Megadede"),
+        pelismart: pelismartMock,
+        pelis182: emptyDriver("pelis182", "Pelis182"),
+        seriesmetro: emptyDriver("seriesmetro", "SeriesMetro"),
+        gnula: emptyDriver("gnula", "Gnula HD"),
+        serieslan: emptyDriver("serieslan", "SeriesLan"),
+      },
+      async () => {
+        const okReq = new NextRequest(
+          "http://localhost:3000/api/v1/alternatives?title=Loki&type=serie&excludeProvider=megadede",
+          { headers: buildAuthHeaders() },
+        );
+        const okRes = await getAlternativesRoute(okReq);
+        assert.equal(okRes.status, 200);
+        const body = (await okRes.json()) as {
+          query: string;
+          alternatives: { provider: string; link: string }[];
+        };
+        assert.equal(body.query, "Loki");
+        assert.equal(body.alternatives.length, 1);
+        assert.equal(body.alternatives[0].provider, "pelismart");
+        assert.equal(body.alternatives[0].link, "/serie/loki");
+      },
+    );
+  });
+});
+
+test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDetail is true and returns 404 when missing", async () => {
+  await withMockedPocketBase(200, async () => {
+    let getDetailCalls = 0;
+    let resolvedUrlLink: string | undefined;
+
+    const pelismartMock: MovieDriver = {
+      id: "pelismart",
+      name: "Pelismart",
+      async getAll() {
+        return { movies: [], lastPageNumber: 1 };
+      },
+      async getDetail() {
+        getDetailCalls++;
+        return {
+          title: "Loki",
+          episodes: [
+            {
+              season: "2",
+              episodes: [
+                {
+                  link: "/serie/loki/2x01",
+                  title: "Ep 1",
+                  image: "",
+                  numberEpisode: "1",
+                  caption: "",
+                },
+              ],
+            },
+          ],
+        };
+      },
+      async getUrl(path) {
+        resolvedUrlLink = path;
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2Floki.m3u8" };
+      },
+    };
+
+    await withMockedDrivers({ pelismart: pelismartMock }, async () => {
+      // Without resolveEpisodeFromDetail: must NOT call getDetail
+      const directReq = new NextRequest("http://localhost:3000/api/v1/stream", {
+        method: "POST",
+        headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          link: "/serie/loki#s2-e1",
+          provider: "pelismart",
+          season: 2,
+          episode: 1,
+        }),
+      });
+      const directRes = await postStreamRoute(directReq);
+      assert.equal(directRes.status, 200);
+      assert.equal(getDetailCalls, 0);
+
+      // With resolveEpisodeFromDetail: true -> calls getDetail and resolves /serie/loki/2x01
+      const resolveReq = new NextRequest("http://localhost:3000/api/v1/stream", {
+        method: "POST",
+        headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          link: "/serie/loki",
+          provider: "pelismart",
+          season: 2,
+          episode: 1,
+          resolveEpisodeFromDetail: true,
+        }),
+      });
+      const resolveRes = await postStreamRoute(resolveReq);
+      assert.equal(resolveRes.status, 200);
+      assert.equal(getDetailCalls, 1);
+      assert.equal(resolvedUrlLink, "/serie/loki/2x01");
+
+      // Missing episode -> 404 NOT_FOUND
+      const missingReq = new NextRequest("http://localhost:3000/api/v1/stream", {
+        method: "POST",
+        headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          link: "/serie/loki",
+          provider: "pelismart",
+          season: 2,
+          episode: 99,
+          resolveEpisodeFromDetail: true,
+        }),
+      });
+      const missingRes = await postStreamRoute(missingReq);
+      assert.equal(missingRes.status, 404);
+      const errBody = (await missingRes.json()) as { error: { code: string } };
+      assert.equal(errBody.error.code, "NOT_FOUND");
+    });
+  });
 });

@@ -1,4 +1,9 @@
 import { DriverRegistry } from "@/drivers/registry";
+import {
+  AlternateEpisodeNotFoundError,
+  buildProviderInfoList,
+  resolveAlternateStream,
+} from "@/services/cross-provider.service";
 import { findProviderBySlugOrLink, get, getAny } from "@/services/movie.store";
 import type { GetUrlOptions, MovieDriver, StoredMovie } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/utils";
@@ -20,40 +25,7 @@ const DEFAULT_STREAM_TIMEOUT_MS = 60_000;
 const DEFAULT_STREAM_ATTEMPTS = 3;
 const DEFAULT_STREAM_RETRY_DELAY_MS = 1_000;
 
-interface ProviderCapabilityConfig {
-  enabled: boolean;
-  disabledReason: string | null;
-  supportsMovies: boolean;
-  supportsSeries: boolean;
-}
-
-const PROVIDER_CAPABILITIES: Record<string, ProviderCapabilityConfig> = {
-  "solo-latino": {
-    enabled: false,
-    disabledReason: "Deshabilitado",
-    supportsMovies: true,
-    supportsSeries: true,
-  },
-  cinecalidad: {
-    enabled: false,
-    disabledReason: "Deshabilitado",
-    supportsMovies: true,
-    supportsSeries: true,
-  },
-  serieslan: {
-    enabled: true,
-    disabledReason: null,
-    supportsMovies: false,
-    supportsSeries: true,
-  },
-};
-
-const DEFAULT_CAPABILITY: ProviderCapabilityConfig = {
-  enabled: true,
-  disabledReason: null,
-  supportsMovies: true,
-  supportsSeries: true,
-};
+export { buildProviderInfoList };
 
 export interface V1CatalogDeps {
   getAvailableProviders?: () => { id: string; name: string }[];
@@ -87,22 +59,6 @@ function normalizeLegacyProviderId(providerId: string | undefined): string | und
   if (!trimmed) return undefined;
   if (trimmed === "sololatino") return "solo-latino";
   return trimmed;
-}
-
-export function buildProviderInfoList(
-  available: { id: string; name: string }[],
-): V1ProviderInfo[] {
-  return available.map((provider) => {
-    const caps = PROVIDER_CAPABILITIES[provider.id] ?? DEFAULT_CAPABILITY;
-    return {
-      id: provider.id,
-      name: provider.name,
-      enabled: caps.enabled,
-      disabledReason: caps.disabledReason,
-      supportsMovies: caps.supportsMovies,
-      supportsSeries: caps.supportsSeries,
-    };
-  });
 }
 
 function resolveExplicitEnabledCookie(
@@ -530,6 +486,7 @@ export async function getStreamPayload(
     detailContext?: Record<string, unknown>;
     params?: Record<string, unknown>;
     cookieProvider?: string;
+    resolveEpisodeFromDetail?: boolean;
   },
   deps: V1CatalogDeps = {},
 ): Promise<V1StreamResponse> {
@@ -632,14 +589,37 @@ export async function getStreamPayload(
     }
 
     try {
+      const fetchStreamPromise =
+        input.resolveEpisodeFromDetail &&
+        resolvedSeason !== undefined &&
+        resolvedEpisode !== undefined
+          ? resolveAlternateStream(
+              {
+                provider: providerId,
+                link: input.link,
+                season: resolvedSeason,
+                episode: resolvedEpisode,
+                detailContext: mergedOptions.detailContext,
+                language: input.language,
+              },
+              {
+                getAvailableProviders: resolved.getAvailableProviders,
+                resolveDriver: (id) => resolved.resolveDriver(id),
+              },
+            )
+          : driver.getUrl(input.link, mergedOptions);
+
       streamResult = await executeWithTimeout(
-        driver.getUrl(input.link, mergedOptions),
+        fetchStreamPromise,
         remainingMs,
         new StreamTimeoutError(),
       );
       lastError = undefined;
       break;
     } catch (err) {
+      if (err instanceof AlternateEpisodeNotFoundError) {
+        throw new V1ApiError(404, "NOT_FOUND", err.message);
+      }
       lastError = err;
       if (err instanceof StreamTimeoutError || extractHttpStatus(err) === 404) {
         break;

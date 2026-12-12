@@ -88,6 +88,22 @@ export interface V1StreamResponse {
   referer: string | null;
 }
 
+export interface V1AlternateProviderItem {
+  provider: string;
+  providerName: string;
+  title: string;
+  link: string;
+  image: string | null;
+  year: string | null;
+  type: MediaType | null;
+  context: Record<string, unknown> | null;
+}
+
+export interface V1AlternativesResponse {
+  query: string;
+  alternatives: V1AlternateProviderItem[];
+}
+
 export class V1ApiError extends Error {
   readonly status: number;
   readonly code: V1ErrorCode;
