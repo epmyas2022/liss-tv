@@ -158,7 +158,7 @@ function buildLiveEventChannels(events: LiveSportsEvent[]): PublicLiveChannel[] 
     }
 
     result.push({
-      id: sources[0].id,
+      id: event.id,
       number: 0,
       name: event.title,
       group: SPORTS_EVENTS_GROUP,
@@ -221,7 +221,7 @@ function mergeSportsIntoDeportesChannels(
       }
 
       const resurrected: PublicLiveChannel = {
-        id: dynamicSource.id,
+        id: `resurrected:${matched.id}`,
         number: 0,
         name: matched.name,
         group: matched.group,
@@ -244,6 +244,21 @@ function renumberChannels(channels: PublicLiveChannel[]): PublicLiveChannel[] {
     channels[i].number = i + 1;
   }
   return channels;
+}
+
+function toDynamicLiveChannel(source: SportsSourceRef): LiveChannel {
+  return {
+    id: source.id,
+    number: 0,
+    name: source.channelHint || source.label,
+    group: SPORTS_EVENTS_GROUP,
+    logo: null,
+    playlistId: source.providerId,
+    playlistName: source.providerId,
+    streamUrl: "",
+    headers: {},
+    isDynamic: true,
+  };
 }
 
 export class LiveCatalogService {
@@ -399,22 +414,19 @@ export class LiveCatalogService {
     }
 
     const source = await this.sportsService.getSourceRefById(channelId);
-    if (!source) {
-      return null;
+    if (source) {
+      return toDynamicLiveChannel(source);
     }
 
-    return {
-      id: source.id,
-      number: 0,
-      name: source.channelHint || source.label,
-      group: SPORTS_EVENTS_GROUP,
-      logo: null,
-      playlistId: source.providerId,
-      playlistName: source.providerId,
-      streamUrl: "",
-      headers: {},
-      isDynamic: true,
-    };
+    const { events } = await this.sportsService.getActiveEvents();
+    const matchedEvent = events.find(
+      (event) => event.id === channelId && event.sources.length > 0,
+    );
+    if (matchedEvent) {
+      return toDynamicLiveChannel(matchedEvent.sources[0]);
+    }
+
+    return null;
   }
 }
 

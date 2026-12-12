@@ -189,6 +189,7 @@ describe("LiveCatalogService", () => {
     assert.equal(result.channels.length, 2);
 
     const eventChannel = result.channels[0];
+    assert.equal(eventChannel.id, activeEvent.id);
     assert.equal(eventChannel.number, 1);
     assert.equal(eventChannel.name, "Real Madrid vs Barcelona");
     assert.equal(eventChannel.group, SPORTS_EVENTS_GROUP);
@@ -328,10 +329,23 @@ describe("LiveCatalogService", () => {
     });
 
     const result = await service.getPublicCatalog();
+    const channelIds = result.channels.map((ch) => ch.id);
+    assert.equal(
+      new Set(channelIds).size,
+      channelIds.length,
+      "Expected all PublicLiveChannel.id values to be unique",
+    );
+
+    const eventChannel = result.channels.find((ch) => ch.group === SPORTS_EVENTS_GROUP);
+    assert.ok(eventChannel, "Expected active sports event channel");
+    assert.equal(eventChannel.id, activeEvent.id);
+
     const daznChannel = result.channels.find(
       (ch) => ch.group === "Deportes" && ch.name === "DAZN LaLiga",
     );
     assert.ok(daznChannel, "Expected resurrected DAZN LaLiga channel in Deportes");
+    assert.equal(daznChannel.id, "resurrected:dazn-laliga");
+    assert.notEqual(daznChannel.id, eventChannel.id);
     assert.equal(daznChannel.isDynamic, true);
     assert.equal(daznChannel.sources.length, 2);
     assert.equal(daznChannel.sources[0].id, daznSource1.id);
@@ -372,7 +386,7 @@ describe("LiveCatalogService", () => {
     assert.match(result.partialErrors[0], /lacancha timeout/i);
   });
 
-  it("getChannelById resolves dynamic sports source IDs when not in M3U catalog", async () => {
+  it("getChannelById resolves dynamic sports source IDs and active event IDs when not in M3U catalog", async () => {
     const dynamicSource: SportsSourceRef = {
       id: "lacancha:dyn-42",
       providerId: "lacancha",
@@ -380,21 +394,34 @@ describe("LiveCatalogService", () => {
       channelHint: "DAZN LaLiga",
       targetUrl: "https://lacancha.tv/embed/42",
     };
+    const activeEvent: LiveSportsEvent = {
+      id: "lacancha:evt-42",
+      providerId: "lacancha",
+      title: "Real Betis vs Valencia",
+      isLive: true,
+      sources: [dynamicSource],
+    };
 
     const service = new LiveCatalogService({
       registry: new PlaylistSourceRegistry([]),
       getConfig: () => [],
       sportsService: {
-        getActiveEvents: async () => ({ events: [], errors: [] }),
+        getActiveEvents: async () => ({ events: [activeEvent], errors: [] }),
         getSourceRefById: async (id) => (id === dynamicSource.id ? dynamicSource : null),
       },
     });
 
-    const resolved = await service.getChannelById(dynamicSource.id);
-    assert.ok(resolved, "Expected dynamic channel to resolve");
-    assert.equal(resolved.id, dynamicSource.id);
-    assert.equal(resolved.isDynamic, true);
-    assert.equal(resolved.streamUrl, "");
-    assert.deepEqual(resolved.headers, {});
+    const resolvedBySource = await service.getChannelById(dynamicSource.id);
+    assert.ok(resolvedBySource, "Expected dynamic channel to resolve by source ID");
+    assert.equal(resolvedBySource.id, dynamicSource.id);
+    assert.equal(resolvedBySource.isDynamic, true);
+    assert.equal(resolvedBySource.streamUrl, "");
+    assert.deepEqual(resolvedBySource.headers, {});
+
+    const resolvedByEvent = await service.getChannelById(activeEvent.id);
+    assert.ok(resolvedByEvent, "Expected dynamic channel to resolve by active event ID");
+    assert.equal(resolvedByEvent.id, dynamicSource.id);
+    assert.equal(resolvedByEvent.isDynamic, true);
+    assert.equal(resolvedByEvent.streamUrl, "");
   });
 });
