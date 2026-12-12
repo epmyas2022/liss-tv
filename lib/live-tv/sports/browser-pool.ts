@@ -1,0 +1,381 @@
+import type { Browser, BrowserContext } from "playwright";
+import type { LiveStreamFormat, LiveStreamHeaders } from "@/lib/live-tv/types";
+import {
+  SportsDrmUnsupportedError,
+  SportsStreamNotFoundError,
+} from "@/lib/live-tv/sports/types";
+import { BROWSER_UA } from "@/utils/browser";
+
+export const DEFAULT_PLAYWRIGHT_MAX_CONCURRENCY = 2;
+export const DEFAULT_PLAYWRIGHT_TIMEOUT_MS = 15_000;
+
+const SEMAPHORE_GLOBAL_KEY = Symbol.for("liss-tv.playwright-semaphore");
+
+const CHROMIUM_LAUNCH_ARGS = [
+  "--no-sandbox",
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+  "--disable-extensions",
+  "--mute-audio",
+  "--autoplay-policy=no-user-gesture-required",
+];
+
+const BLOCKED_RESOURCE_TYPES = new Set(["image", "font", "stylesheet"]);
+
+const AD_DOMAIN_SUBSTRINGS = [
+  "doubleclick.net",
+  "googlesyndication.com",
+  "google-analytics.com",
+  "googletagmanager.com",
+  "popads.net",
+  "popcash.net",
+  "adsterra.com",
+  "propellerads.com",
+  "exoclick.com",
+  "juicyads.com",
+  "jads.co",
+  "onclickads.net",
+  "adnxs.com",
+  "taboola.com",
+  "outbrain.com",
+];
+
+export interface BrowserPoolOptions {
+  maxConcurrency?: number;
+  defaultTimeoutMs?: number;
+}
+
+export class PlaywrightSemaphore {
+  private readonly maxConcurrency: number;
+  private readonly defaultTimeoutMs: number;
+  private activeCount = 0;
+  private readonly waitQueue: Array<() => void> = [];
+
+  constructor(options?: BrowserPoolOptions) {
+    const requestedMax =
+      options?.maxConcurrency ?? DEFAULT_PLAYWRIGHT_MAX_CONCURRENCY;
+    const requestedTimeout =
+      options?.defaultTimeoutMs ?? DEFAULT_PLAYWRIGHT_TIMEOUT_MS;
+    this.maxConcurrency = Math.max(1, Math.floor(requestedMax));
+    this.defaultTimeoutMs = Math.max(1, Math.floor(requestedTimeout));
+  }
+
+  public getActiveCount(): number {
+    return this.activeCount;
+  }
+
+  private acquire(): Promise<void> {
+    if (this.activeCount < this.maxConcurrency) {
+      this.activeCount += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.waitQueue.push(resolve);
+    });
+  }
+
+  private release(): void {
+    const nextWaiter = this.waitQueue.shift();
+    if (nextWaiter) {
+      nextWaiter();
+      return;
+    }
+    this.activeCount = Math.max(0, this.activeCount - 1);
+  }
+
+  public async run<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    timeoutMs?: number,
+  ): Promise<T> {
+    await this.acquire();
+
+    const effectiveTimeoutMs = Math.max(
+      1,
+      Math.floor(timeoutMs ?? this.defaultTimeoutMs),
+    );
+    const controller = new AbortController();
+    let released = false;
+    let settled = false;
+
+    const releaseOnce = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      this.release();
+    };
+
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        const timeoutError = new Error(
+          `Playwright task timed out after ${effectiveTimeoutMs}ms`,
+        );
+        controller.abort(timeoutError);
+        releaseOnce();
+        reject(timeoutError);
+      }, effectiveTimeoutMs);
+
+      Promise.resolve()
+        .then(() => task(controller.signal))
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            releaseOnce();
+            if (!settled) {
+              settled = true;
+              resolve(value);
+            }
+          },
+          (error: unknown) => {
+            clearTimeout(timer);
+            releaseOnce();
+            if (!settled) {
+              settled = true;
+              reject(error);
+            }
+          },
+        );
+    });
+  }
+}
+
+type GlobalWithSemaphore = typeof globalThis & {
+  [SEMAPHORE_GLOBAL_KEY]?: PlaywrightSemaphore;
+};
+
+function getOrCreateSharedSemaphore(): PlaywrightSemaphore {
+  const globalStore = globalThis as GlobalWithSemaphore;
+  if (!globalStore[SEMAPHORE_GLOBAL_KEY]) {
+    globalStore[SEMAPHORE_GLOBAL_KEY] = new PlaywrightSemaphore({
+      maxConcurrency: DEFAULT_PLAYWRIGHT_MAX_CONCURRENCY,
+      defaultTimeoutMs: DEFAULT_PLAYWRIGHT_TIMEOUT_MS,
+    });
+  }
+  return globalStore[SEMAPHORE_GLOBAL_KEY];
+}
+
+export const sharedPlaywrightSemaphore: PlaywrightSemaphore =
+  getOrCreateSharedSemaphore();
+
+export type MediaUrlExtractor = (
+  targetUrl: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+) => Promise<{
+  streamUrl: string;
+  headers: LiveStreamHeaders;
+  format: LiveStreamFormat;
+}>;
+
+function isHlsResponse(url: string, contentType: string): boolean {
+  const lowerUrl = url.toLowerCase();
+  const lowerType = contentType.toLowerCase();
+  return (
+    lowerUrl.includes(".m3u8") ||
+    lowerType.includes("mpegurl") ||
+    lowerType.includes("x-mpegurl")
+  );
+}
+
+function isDashResponse(url: string, contentType: string): boolean {
+  const lowerUrl = url.toLowerCase();
+  const lowerType = contentType.toLowerCase();
+  return lowerUrl.includes(".mpd") || lowerType.includes("dash+xml");
+}
+
+function isBlockedRequest(url: string, resourceType: string): boolean {
+  if (BLOCKED_RESOURCE_TYPES.has(resourceType)) {
+    return true;
+  }
+  const lowerUrl = url.toLowerCase();
+  return AD_DOMAIN_SUBSTRINGS.some((domain) => lowerUrl.includes(domain));
+}
+
+function safeOrigin(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildCapturedHeaders(
+  requestHeaders: Record<string, string>,
+  fallbackReferer: string,
+): LiveStreamHeaders {
+  const referer = requestHeaders["referer"] || fallbackReferer;
+  const origin = requestHeaders["origin"] || safeOrigin(referer);
+  const userAgent = requestHeaders["user-agent"] || BROWSER_UA;
+
+  return {
+    userAgent,
+    ...(referer ? { referer } : {}),
+    ...(origin ? { origin } : {}),
+  };
+}
+
+export function extractMediaUrlWithPlaywright(
+  targetUrl: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<{
+  streamUrl: string;
+  headers: LiveStreamHeaders;
+  format: LiveStreamFormat;
+}> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_PLAYWRIGHT_TIMEOUT_MS;
+
+  return sharedPlaywrightSemaphore.run(async (poolSignal) => {
+    const combinedSignal = options?.signal
+      ? AbortSignal.any([poolSignal, options.signal])
+      : poolSignal;
+
+    if (combinedSignal.aborted) {
+      throw (
+        combinedSignal.reason ??
+        new SportsStreamNotFoundError(
+          "playwright",
+          `Extraction aborted before start for ${targetUrl}`,
+        )
+      );
+    }
+
+    const { chromium } = await import("playwright");
+    let browser: Browser | null = null;
+    let context: BrowserContext | null = null;
+
+    const closeSafely = async () => {
+      const currentContext = context;
+      const currentBrowser = browser;
+      context = null;
+      browser = null;
+
+      if (currentContext) {
+        await currentContext.close().catch(() => undefined);
+      }
+      if (currentBrowser) {
+        await currentBrowser.close().catch(() => undefined);
+      }
+    };
+
+    const onAbort = () => {
+      void closeSafely();
+    };
+    combinedSignal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        args: CHROMIUM_LAUNCH_ARGS,
+      });
+
+      context = await browser.newContext({
+        userAgent: BROWSER_UA,
+        ignoreHTTPSErrors: true,
+      });
+
+      const page = await context.newPage();
+
+      await page.route("**/*", (route) => {
+        const request = route.request();
+        if (isBlockedRequest(request.url(), request.resourceType())) {
+          return route.abort();
+        }
+        return route.continue();
+      });
+
+      const mediaPromise = new Promise<{
+        streamUrl: string;
+        headers: LiveStreamHeaders;
+        format: LiveStreamFormat;
+      }>((resolve, reject) => {
+        let done = false;
+
+        const finishResolve = (result: {
+          streamUrl: string;
+          headers: LiveStreamHeaders;
+          format: LiveStreamFormat;
+        }) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          resolve(result);
+        };
+
+        const finishReject = (error: Error) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          reject(error);
+        };
+
+        combinedSignal.addEventListener(
+          "abort",
+          () => {
+            const reason =
+              combinedSignal.reason instanceof Error
+                ? combinedSignal.reason
+                : new SportsStreamNotFoundError(
+                    "playwright",
+                    `Playwright extraction aborted for ${targetUrl}`,
+                  );
+            finishReject(reason);
+          },
+          { once: true },
+        );
+
+        page.on("response", (response) => {
+          if (done) {
+            return;
+          }
+          const responseUrl = response.url();
+          const contentType = response.headers()["content-type"] ?? "";
+
+          if (isDashResponse(responseUrl, contentType)) {
+            finishReject(
+              new SportsDrmUnsupportedError(
+                "playwright",
+                `Unsupported DASH/DRM stream detected at ${responseUrl}`,
+              ),
+            );
+            return;
+          }
+
+          if (isHlsResponse(responseUrl, contentType)) {
+            const fallbackReferer = page.url() || targetUrl;
+            const headers = buildCapturedHeaders(
+              response.request().headers(),
+              fallbackReferer,
+            );
+            finishResolve({
+              streamUrl: responseUrl,
+              headers,
+              format: "hls",
+            });
+          }
+        });
+      });
+
+      const navigationPromise = page
+        .goto(targetUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: timeoutMs,
+        })
+        .catch(() => undefined);
+
+      const result = await Promise.race([
+        mediaPromise,
+        navigationPromise.then(() => mediaPromise),
+      ]);
+
+      return result;
+    } finally {
+      combinedSignal.removeEventListener("abort", onAbort);
+      await closeSafely();
+    }
+  }, timeoutMs);
+}
