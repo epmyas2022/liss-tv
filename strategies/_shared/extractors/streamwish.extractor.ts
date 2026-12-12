@@ -95,7 +95,13 @@ async function fetchStreamwishPage(
       const text = await res.text();
       if (isBlockedOrLoaderHtml(text)) continue;
       if (text.length > 50) return text;
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError")
+      ) {
+        break;
+      }
       // Try next referer candidate
     }
   }

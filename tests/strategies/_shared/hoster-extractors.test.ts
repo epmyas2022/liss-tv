@@ -250,3 +250,22 @@ test("StreamwishExtractor bounds mirror fallback attempts to 4 distinct mirrors"
   assert.equal(result, null);
   assert.ok(triedHosts.size <= 5, `Expected at most 5 hosts tried, got ${triedHosts.size}`);
 });
+
+test("StreamwishExtractor short-circuits remaining referer candidates when a host times out", async () => {
+  const callsPerHost = new Map<string, number>();
+  const timeoutFetch = (async (input: RequestInfo | URL) => {
+    const host = new URL(input.toString()).hostname;
+    callsPerHost.set(host, (callsPerHost.get(host) ?? 0) + 1);
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  }) as typeof fetch;
+
+  const result = await new StreamwishExtractor().extract("https://hglink.to/e/timeout123", {
+    referer: "https://megadede.mobi/",
+    fetchFn: timeoutFetch,
+  });
+
+  assert.equal(result, null);
+  for (const [host, count] of callsPerHost.entries()) {
+    assert.equal(count, 1, `Expected 1 attempt on timed-out host ${host}, got ${count}`);
+  }
+});

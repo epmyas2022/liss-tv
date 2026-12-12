@@ -376,3 +376,57 @@ test("resolveVidurlStreams prefers later healthy stream over earlier transient_f
   );
   assert.equal(result.headers?.Referer, "https://cdn.good-origin.example/");
 });
+
+test("checkHlsManifestHealth runs 403 referer fallback after transient retry and does not mark no-referer-only streams healthy", async () => {
+  let calls = 0;
+  const transientThen403ThenOk = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    calls++;
+    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
+    if (calls === 1) return new Response("Bad Gateway", { status: 502 });
+    if (ref === "https://old-embed.example/") return new Response("Forbidden", { status: 403 });
+    if (ref === "https://cdn.retry-origin.example/") {
+      return new Response("#EXTM3U\n#EXT-X-VERSION:3\nseg.ts", { status: 200 });
+    }
+    return new Response("Forbidden", { status: 403 });
+  }) as typeof fetch;
+
+  const recovered = await checkHlsManifestHealth(
+    "https://cdn.retry-origin.example/hls/master.m3u8",
+    "https://old-embed.example/",
+    transientThen403ThenOk,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(recovered.status, "healthy");
+  assert.equal(recovered.effectiveReferer, "https://cdn.retry-origin.example/");
+
+  const onlyNoRefererFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
+    if (!ref) return new Response("#EXTM3U\nseg.ts", { status: 200 });
+    return new Response("Forbidden", { status: 403 });
+  }) as typeof fetch;
+
+  const deadBecauseProxySendsOrigin = await checkHlsManifestHealth(
+    "https://cdn.strict.example/hls/master.m3u8",
+    "https://old-embed.example/",
+    onlyNoRefererFetch,
+    { retryDelayMs: 0 },
+  );
+  assert.equal(deadBecauseProxySendsOrigin.status, "dead");
+
+  const originOnlyFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
+    if (ref === "https://cdn.origin-only.example/") {
+      return new Response("#EXTM3U\nseg.ts", { status: 200 });
+    }
+    return new Response("Forbidden", { status: 403 });
+  }) as typeof fetch;
+
+  assert.equal(
+    await verifyHlsManifestHealth(
+      "https://cdn.origin-only.example/hls/master.m3u8",
+      "https://old-embed.example/",
+      originOnlyFetch,
+    ),
+    false,
+  );
+});

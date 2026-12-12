@@ -14,6 +14,7 @@ export interface StreamHealthResult {
 export interface StreamHealthCheckOptions {
   timeoutMs?: number;
   retryDelayMs?: number;
+  allowRefererFallback?: boolean;
 }
 
 export type StreamHealthChecker = (
@@ -34,16 +35,12 @@ function resolveStreamOrigin(m3u8Url: string): string | undefined {
   }
 }
 
-function buildRefererFallbacks(m3u8Url: string, primaryReferer: string): (string | undefined)[] {
-  const candidates: (string | undefined)[] = [];
+function buildRefererFallbacks(m3u8Url: string, primaryReferer: string): string[] {
   const streamOrigin = resolveStreamOrigin(m3u8Url);
   if (streamOrigin && streamOrigin !== primaryReferer) {
-    candidates.push(streamOrigin);
+    return [streamOrigin];
   }
-  if (primaryReferer) {
-    candidates.push(undefined);
-  }
-  return candidates;
+  return [];
 }
 
 function isTransientHttpStatus(status: number): boolean {
@@ -113,24 +110,12 @@ export async function checkHlsManifestHealth(
 ): Promise<StreamHealthResult> {
   const timeoutMs = options.timeoutMs ?? MANIFEST_HEALTH_TIMEOUT_MS;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  const allowRefererFallback = options.allowRefererFallback ?? true;
   const primaryReferer = referer || undefined;
 
   let result = await probeManifestOnce(m3u8Url, primaryReferer, fetchFn, timeoutMs);
   if (result.status === "healthy") {
     return { status: "healthy", effectiveReferer: result.effectiveReferer };
-  }
-
-  if (result.httpStatus === 403) {
-    for (const fallbackReferer of buildRefererFallbacks(m3u8Url, referer)) {
-      const alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
-      if (alt.status === "healthy") {
-        return { status: "healthy", effectiveReferer: alt.effectiveReferer };
-      }
-      if (alt.status === "transient_failure") {
-        return { status: "transient_failure", reason: alt.reason };
-      }
-    }
-    return { status: "dead", reason: "http-403" };
   }
 
   if (result.status === "transient_failure") {
@@ -141,6 +126,29 @@ export async function checkHlsManifestHealth(
     }
   }
 
+  if (result.httpStatus === 403 && allowRefererFallback) {
+    let sawTransient = false;
+    let lastTransientReason: string | undefined;
+    for (const fallbackReferer of buildRefererFallbacks(m3u8Url, referer)) {
+      let alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
+      if (alt.status === "transient_failure") {
+        await sleep(retryDelayMs);
+        alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
+      }
+      if (alt.status === "healthy") {
+        return { status: "healthy", effectiveReferer: alt.effectiveReferer };
+      }
+      if (alt.status === "transient_failure") {
+        sawTransient = true;
+        lastTransientReason = alt.reason;
+      }
+    }
+    if (sawTransient) {
+      return { status: "transient_failure", reason: lastTransientReason };
+    }
+    return { status: "dead", reason: "http-403" };
+  }
+
   return { status: result.status, reason: result.reason };
 }
 
@@ -149,7 +157,9 @@ export async function verifyHlsManifestHealth(
   referer: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<boolean> {
-  const result = await checkHlsManifestHealth(m3u8Url, referer, fetchFn);
+  const result = await checkHlsManifestHealth(m3u8Url, referer, fetchFn, {
+    allowRefererFallback: false,
+  });
   return result.status === "healthy";
 }
 
