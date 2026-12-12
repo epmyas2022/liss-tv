@@ -13,6 +13,8 @@ const MAX_TAGS = 4;
 interface JsonLdMeta {
   title?: string;
   description?: string;
+  posterImage?: string;
+  backdropImage?: string;
   isSeries: boolean;
 }
 
@@ -51,6 +53,23 @@ export function toPelis182UpstreamPath(link: string): {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function collectJsonLdImageUrls(rawImage: unknown): string[] {
+  const urls: string[] = [];
+  const pushIfString = (val: unknown) => {
+    if (typeof val === "string" && val.trim()) {
+      urls.push(val.trim());
+    } else if (isRecord(val) && typeof val.url === "string" && val.url.trim()) {
+      urls.push(val.url.trim());
+    }
+  };
+  if (Array.isArray(rawImage)) {
+    for (const item of rawImage) pushIfString(item);
+  } else {
+    pushIfString(rawImage);
+  }
+  return urls;
 }
 
 function parseJsonLd($: cheerio.CheerioAPI): JsonLdMeta {
@@ -95,6 +114,16 @@ function parseJsonLd($: cheerio.CheerioAPI): JsonLdMeta {
         node.description.trim()
       ) {
         meta.description = node.description.trim();
+      }
+      if (!meta.posterImage || !meta.backdropImage) {
+        const imageUrls = collectJsonLdImageUrls(node.image);
+        for (const imgUrl of imageUrls) {
+          if (!meta.backdropImage && /\/t\/p\/(?:w1280|original)\//i.test(imgUrl)) {
+            meta.backdropImage = imgUrl;
+          } else if (!meta.posterImage && /\/t\/p\/w(?:185|342|500|780)\//i.test(imgUrl)) {
+            meta.posterImage = upgradeToPosterImage(imgUrl);
+          }
+        }
       }
     }
   });
@@ -191,6 +220,41 @@ function upgradeToOriginalImage(url?: string): string | undefined {
   return url.replace(/\/t\/p\/w\d+\//, "/t/p/original/");
 }
 
+function upgradeToPosterImage(url?: string): string | undefined {
+  if (!url) return undefined;
+  return url.replace(/\/t\/p\/w\d+\//, "/t/p/w500/");
+}
+
+function extractMainDomPoster(
+  $: cheerio.CheerioAPI,
+  rawTitle: string,
+): string | undefined {
+  const normalizedTitle = rawTitle.trim().toLowerCase();
+  let matchedByTitle: string | undefined;
+  let fallbackW500: string | undefined;
+
+  $("img").each((_, el) => {
+    const $img = $(el);
+    if ($img.closest("article.p182-card, .related").length > 0) return;
+
+    const src = normalizeImageUrl($img.attr("src") ?? $img.attr("data-src"));
+    if (!src || !src.includes("image.tmdb.org/t/p/")) return;
+    if (/\/t\/p\/w1280\//i.test(src)) return;
+
+    const alt = ($img.attr("alt") ?? "").trim().toLowerCase();
+    if (!matchedByTitle && normalizedTitle && alt.includes(normalizedTitle)) {
+      matchedByTitle = upgradeToPosterImage(src);
+      return;
+    }
+
+    if (!fallbackW500 && /\/t\/p\/w500\//i.test(src)) {
+      fallbackW500 = src;
+    }
+  });
+
+  return matchedByTitle ?? fallbackW500;
+}
+
 function buildSeasonsFromTargets(
   targets: Pelis182EpisodeTarget[],
   slug: string,
@@ -246,11 +310,13 @@ export function parsePelis182Detail(
   }
 
   const posterSrc =
-    normalizeImageUrl($('img[src*="image.tmdb.org/t/p/w500/"]').first().attr("src")) ??
+    normalizeImageUrl(ld.posterImage) ??
+    extractMainDomPoster($, rawTitle) ??
     normalizeImageUrl($('meta[property="og:image"]').attr("content")) ??
     "";
 
   const backdropRaw =
+    normalizeImageUrl(ld.backdropImage) ??
     normalizeImageUrl($('img[src*="image.tmdb.org/t/p/w1280/"]').first().attr("src")) ??
     normalizeImageUrl($('meta[property="og:image"]').attr("content")) ??
     posterSrc;

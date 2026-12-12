@@ -180,3 +180,60 @@ test("GetDetail.operation fetches upstream path and returns undefined on error",
   }) as typeof fetch);
   assert.equal(await failing.operation("/pelicula/clayface"), undefined);
 });
+
+test("parsePelis182Detail picks the movie's own poster from JSON-LD or main DOM instead of related-movies w500 cards", () => {
+  const htmlWithRelated = `
+    <html>
+      <head>
+        <meta property="og:image" content="https://image.tmdb.org/t/p/w1280/main-backdrop.jpg" />
+        <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@graph": [
+              {
+                "@type": "Movie",
+                "name": "Cómo robar un banco",
+                "image": [
+                  "https://image.tmdb.org/t/p/w1280/main-backdrop.jpg",
+                  "https://image.tmdb.org/t/p/w500/correct-poster.jpg"
+                ]
+              }
+            ]
+          }
+        </script>
+      </head>
+      <body>
+        <img src="https://image.tmdb.org/t/p/w185/correct-poster.jpg" alt="Póster de Cómo robar un banco" width="185" height="278" />
+        <h1 class="watch-title">Cómo robar un banco</h1>
+        <section class="related">
+          <article class="p182-card">
+            <img src="https://image.tmdb.org/t/p/w500/wrong-related-poster.jpg" alt="Póster de Contra Todos" />
+          </article>
+        </section>
+      </body>
+    </html>
+  `;
+
+  const detail = parsePelis182Detail(htmlWithRelated, "/pelicula/como-robar-un-banco");
+  assert.ok(detail);
+  assert.equal(detail.image, "https://image.tmdb.org/t/p/w500/correct-poster.jpg");
+  assert.equal(
+    detail.backgroundImage,
+    "https://image.tmdb.org/t/p/original/main-backdrop.jpg",
+  );
+
+  // Also verify DOM fallback when JSON-LD has no image: upgrades main w185 poster to w500 and ignores related p182-card w500
+  const htmlWithoutLdImage = htmlWithRelated.replace(
+    /"image":\s*\[[\s\S]*?\]/,
+    '"description": "Sinopsis"',
+  );
+  const domFallbackDetail = parsePelis182Detail(
+    htmlWithoutLdImage,
+    "/pelicula/como-robar-un-banco",
+  );
+  assert.ok(domFallbackDetail);
+  assert.equal(
+    domFallbackDetail.image,
+    "https://image.tmdb.org/t/p/w500/correct-poster.jpg",
+  );
+});
