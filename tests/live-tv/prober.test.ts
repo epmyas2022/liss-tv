@@ -390,6 +390,149 @@ describe("probeChannel & probeChannels", () => {
     assert.equal(aacResult.alive, true);
     assert.equal(aacResult.status, "alive");
   });
+
+  it("measures throughputKbps and segmentDownloadMs when downloading a real segment sample", async () => {
+    const buildValidTsBytes = (size: number): Uint8Array => {
+      const buf = new Uint8Array(size);
+      for (let i = 0; i < size; i += 188) {
+        buf[i] = 0x47;
+      }
+      return buf;
+    };
+
+    const segmentData = buildValidTsBytes(256 * 1024);
+    const chunkSize = 64 * 1024;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://tv.example/live.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n", {
+          status: 200,
+        });
+      }
+      if (url === "https://tv.example/seg0.ts") {
+        let offset = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (offset >= segmentData.byteLength) {
+              controller.close();
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            const next = segmentData.subarray(offset, offset + chunkSize);
+            offset += next.byteLength;
+            controller.enqueue(next);
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await probeChannel(makeEntry("https://tv.example/live.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+
+    assert.equal(result.alive, true);
+    assert.equal(typeof result.throughputKbps, "number");
+    assert.ok((result.throughputKbps ?? 0) > 0);
+    assert.equal(typeof result.segmentDownloadMs, "number");
+  });
+
+  it("rejects stream as too_slow when throughputKbps is below minThroughputKbps", async () => {
+    const segmentData = new Uint8Array(64 * 1024);
+    for (let i = 0; i < segmentData.byteLength; i += 188) {
+      segmentData[i] = 0x47;
+    }
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://tv.example/slow.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nslow.ts\n", {
+          status: 200,
+        });
+      }
+      if (url === "https://tv.example/slow.ts") {
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            controller.enqueue(segmentData);
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await probeChannel(makeEntry("https://tv.example/slow.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+      minThroughputKbps: 5000,
+    });
+
+    assert.equal(result.alive, false);
+    assert.equal(result.status, "too_slow");
+  });
+
+  it("caps segment read at 1 MB and cancels reader when upstream ignores Range header", async () => {
+    const chunk = new Uint8Array(64 * 1024);
+    for (let i = 0; i < chunk.byteLength; i += 188) {
+      chunk[i] = 0x47;
+    }
+
+    let bytesYielded = 0;
+    let cancelled = false;
+    let capturedRange: string | null = null;
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "https://tv.example/live.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ninfinite.ts\n", {
+          status: 200,
+        });
+      }
+      if (url === "https://tv.example/infinite.ts") {
+        const headers = new Headers(init?.headers);
+        capturedRange = headers.get("range");
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              bytesYielded += chunk.byteLength;
+              controller.enqueue(chunk);
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          new CountQueuingStrategy({ highWaterMark: 0 }),
+        );
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await probeChannel(makeEntry("https://tv.example/live.m3u8"), {
+      fetchFn: fakeFetch,
+      verifySegment: true,
+    });
+
+    assert.equal(result.alive, true);
+    assert.equal(capturedRange, "bytes=0-524287");
+    assert.ok(bytesYielded >= 512 * 1024, `expected >= 512 KB read, got ${bytesYielded}`);
+    assert.ok(bytesYielded <= 1024 * 1024, `expected <= 1 MB read, got ${bytesYielded}`);
+    assert.equal(cancelled, true);
+  });
 });
 
 describe("cleanM3uPlaylist & parseCliArgs", () => {

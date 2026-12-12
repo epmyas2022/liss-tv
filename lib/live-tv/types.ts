@@ -81,6 +81,8 @@ export interface ChannelProbeResult {
   reason?: string;
   resolutionHeight?: number;
   bandwidth?: number;
+  throughputKbps?: number;
+  segmentDownloadMs?: number;
 }
 
 export type LivePlaylistErrorCode =

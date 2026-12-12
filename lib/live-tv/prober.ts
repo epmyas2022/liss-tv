@@ -31,6 +31,7 @@ export interface ProbeOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   maxLatencyMs?: number;
+  minThroughputKbps?: number;
   verifySegment?: boolean;
   hlsOnly?: boolean;
 }
@@ -260,11 +261,30 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
 const SEGMENT_HTML_CONTENT_TYPE_PATTERN = /\b(text\/html|application\/xhtml\+xml)\b/i;
 const SEGMENT_HTML_BODY_PATTERN = /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml\b)/i;
 const SEGMENT_PEEK_BYTES = 16 * 1024;
-const SEGMENT_RANGE_HEADER = "bytes=0-16383";
+const MAX_SEGMENT_SAMPLE_BYTES = 1024 * 1024;
+const MIN_THROUGHPUT_SAMPLE_BYTES = 64 * 1024;
+const SEGMENT_RANGE_HEADER = "bytes=0-524287";
 const AAC_STREAM_TYPES = new Set<number>([0x0f, 0x11]);
 const INCOMPATIBLE_HLS_AUDIO_TYPES = new Set<number>([0x03, 0x04, 0x81, 0x87]);
 const INCOMPATIBLE_HLS_VIDEO_TYPES = new Set<number>([0x02, 0x24]);
 const H264_STREAM_TYPE = 0x1b;
+
+interface SegmentSample {
+  sample: Uint8Array;
+  totalBytes: number;
+}
+
+interface SegmentMetrics {
+  throughputKbps?: number;
+  segmentDownloadMs?: number;
+}
+
+interface SegmentVerificationResult extends SegmentMetrics {
+  ok: boolean;
+  failureStatus?: ChannelProbeStatus;
+  httpStatus?: number;
+  reason?: string;
+}
 
 function findIncompatibleHlsCodecReason(sample: Uint8Array): string | null {
   if (!isMpegTsBytes(sample)) {
@@ -301,41 +321,73 @@ function findIncompatibleHlsCodecReason(sample: Uint8Array): string | null {
   return null;
 }
 
-async function readSegmentSample(res: Response): Promise<Uint8Array> {
+async function readSegmentSample(res: Response): Promise<SegmentSample> {
   if (!res.body) {
-    return new Uint8Array(await res.arrayBuffer()).subarray(0, SEGMENT_PEEK_BYTES);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const totalBytes = Math.min(buf.byteLength, MAX_SEGMENT_SAMPLE_BYTES);
+    return {
+      sample: buf.subarray(0, Math.min(totalBytes, SEGMENT_PEEK_BYTES)),
+      totalBytes,
+    };
   }
 
   const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const sampleChunks: Uint8Array[] = [];
+  let sampleBytes = 0;
   let totalBytes = 0;
+  let codecChecked = false;
+  let lastInspectedSampleBytes = 0;
 
   try {
-    while (totalBytes < SEGMENT_PEEK_BYTES) {
+    while (totalBytes < MAX_SEGMENT_SAMPLE_BYTES) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      chunks.push(value);
-      totalBytes += value.byteLength;
 
-      if (totalBytes >= 64) {
-        const merged = concatChunks(chunks, totalBytes);
+      const remainingCap = MAX_SEGMENT_SAMPLE_BYTES - totalBytes;
+      const acceptedBytes = Math.min(value.byteLength, remainingCap);
+      totalBytes += acceptedBytes;
+
+      if (sampleBytes < SEGMENT_PEEK_BYTES) {
+        const neededForSample = SEGMENT_PEEK_BYTES - sampleBytes;
+        const sliceLen = Math.min(acceptedBytes, neededForSample);
+        sampleChunks.push(
+          sliceLen === value.byteLength ? value : value.subarray(0, sliceLen),
+        );
+        sampleBytes += sliceLen;
+      }
+
+      if (!codecChecked && sampleBytes > lastInspectedSampleBytes && sampleBytes >= 64) {
+        lastInspectedSampleBytes = sampleBytes;
+        const merged = concatChunks(sampleChunks, sampleBytes);
         if (!isMpegTsBytes(merged)) {
           break;
         }
         if (isInterlacedH264Sample(merged)) {
-          return merged;
+          return { sample: merged, totalBytes };
         }
-        if (totalBytes >= 4096 && inspectMpegTsCodecs(merged).streamTypes.length > 0) {
-          return merged;
+        if (sampleBytes >= 4096 && inspectMpegTsCodecs(merged).streamTypes.length > 0) {
+          codecChecked = true;
+          if (findIncompatibleHlsCodecReason(merged) !== null) {
+            return { sample: merged, totalBytes };
+          }
+        } else if (sampleBytes >= SEGMENT_PEEK_BYTES) {
+          codecChecked = true;
         }
+      }
+
+      if (acceptedBytes < value.byteLength) {
+        break;
       }
     }
   } finally {
     await reader.cancel().catch(() => undefined);
   }
 
-  return concatChunks(chunks, totalBytes);
+  return {
+    sample: concatChunks(sampleChunks, sampleBytes),
+    totalBytes,
+  };
 }
 
 async function verifySegmentReachable(
@@ -343,8 +395,10 @@ async function verifySegmentReachable(
   headers: Record<string, string>,
   timeoutMs: number,
   fetchFn: typeof fetch,
-): Promise<{ ok: boolean; httpStatus?: number; reason?: string }> {
+  minThroughputKbps?: number,
+): Promise<SegmentVerificationResult> {
   try {
+    const segStart = Date.now();
     const segRes = await probeFetch(fetchFn, segmentUrl, {
       headers: { ...headers, range: SEGMENT_RANGE_HEADER },
       signal: AbortSignal.timeout(timeoutMs),
@@ -355,6 +409,7 @@ async function verifySegmentReachable(
       await segRes.body?.cancel().catch(() => undefined);
       return {
         ok: false,
+        failureStatus: "dead_segment",
         httpStatus: segRes.status,
         reason: `Segment returned HTTP ${segRes.status}`,
       };
@@ -365,15 +420,18 @@ async function verifySegmentReachable(
       await segRes.body?.cancel().catch(() => undefined);
       return {
         ok: false,
+        failureStatus: "dead_segment",
         httpStatus: segRes.status,
         reason: `Segment returned HTML content-type (${contentType})`,
       };
     }
 
-    const sample = await readSegmentSample(segRes);
+    const { sample, totalBytes } = await readSegmentSample(segRes);
+    const elapsedMs = Math.max(1, Date.now() - segStart);
     if (sample.byteLength === 0) {
       return {
         ok: false,
+        failureStatus: "dead_segment",
         httpStatus: segRes.status,
         reason: "Segment returned empty body",
       };
@@ -383,6 +441,7 @@ async function verifySegmentReachable(
     if (SEGMENT_HTML_BODY_PATTERN.test(textPrefix)) {
       return {
         ok: false,
+        failureStatus: "dead_segment",
         httpStatus: segRes.status,
         reason: "Segment returned HTML error page instead of media bytes",
       };
@@ -392,15 +451,40 @@ async function verifySegmentReachable(
     if (incompatibleReason) {
       return {
         ok: false,
+        failureStatus: "dead_segment",
         httpStatus: segRes.status,
         reason: incompatibleReason,
       };
     }
 
-    return { ok: true, httpStatus: segRes.status };
+    const throughputKbps = Math.round((totalBytes * 8) / elapsedMs);
+    const segmentDownloadMs = elapsedMs;
+
+    if (
+      minThroughputKbps !== undefined &&
+      minThroughputKbps > 0 &&
+      totalBytes >= MIN_THROUGHPUT_SAMPLE_BYTES &&
+      throughputKbps < minThroughputKbps
+    ) {
+      return {
+        ok: false,
+        failureStatus: "too_slow",
+        httpStatus: segRes.status,
+        reason: `Segment throughput ${throughputKbps} kbps (below minThroughputKbps=${minThroughputKbps} kbps)`,
+        throughputKbps,
+        segmentDownloadMs,
+      };
+    }
+
+    return {
+      ok: true,
+      httpStatus: segRes.status,
+      throughputKbps,
+      segmentDownloadMs,
+    };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: message };
+    return { ok: false, failureStatus: "dead_segment", reason: message };
   }
 }
 
@@ -411,6 +495,7 @@ export async function probeChannel(
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxLatencyMs = options.maxLatencyMs;
+  const minThroughputKbps = options.minThroughputKbps;
   const verifySegment = options.verifySegment ?? true;
   const hlsOnly = options.hlsOnly ?? false;
   const startedAt = Date.now();
@@ -419,7 +504,13 @@ export async function probeChannel(
   const makeResult = (
     alive: boolean,
     status: ChannelProbeStatus,
-    extra: { httpStatus?: number; reason?: string; format?: LiveStreamFormat } = {},
+    extra: {
+      httpStatus?: number;
+      reason?: string;
+      format?: LiveStreamFormat;
+      throughputKbps?: number;
+      segmentDownloadMs?: number;
+    } = {},
   ): ChannelProbeResult => ({
     entry,
     alive,
@@ -432,8 +523,17 @@ export async function probeChannel(
     httpStatus: number,
     format: LiveStreamFormat,
     quality: { resolutionHeight?: number; bandwidth?: number } = {},
+    metrics: SegmentMetrics = {},
   ): ChannelProbeResult => {
     const durationMs = Date.now() - startedAt;
+    const metricFields: SegmentMetrics = {
+      ...(metrics.throughputKbps !== undefined
+        ? { throughputKbps: metrics.throughputKbps }
+        : {}),
+      ...(metrics.segmentDownloadMs !== undefined
+        ? { segmentDownloadMs: metrics.segmentDownloadMs }
+        : {}),
+    };
     if (maxLatencyMs !== undefined && maxLatencyMs > 0 && durationMs > maxLatencyMs) {
       return {
         entry,
@@ -442,6 +542,7 @@ export async function probeChannel(
         httpStatus,
         durationMs,
         reason: `Probe took ${durationMs}ms (exceeds maxLatencyMs=${maxLatencyMs}ms)`,
+        ...metricFields,
       };
     }
     return {
@@ -455,6 +556,7 @@ export async function probeChannel(
         ? { resolutionHeight: quality.resolutionHeight }
         : {}),
       ...(quality.bandwidth !== undefined ? { bandwidth: quality.bandwidth } : {}),
+      ...metricFields,
     };
   };
 
@@ -496,6 +598,7 @@ export async function probeChannel(
     let mediaBody = inspected.body;
     let mediaUrl = effectiveUrl;
     let selectedQuality: { resolutionHeight?: number; bandwidth?: number } = {};
+    let segmentMetrics: SegmentMetrics = {};
 
     if (isMasterPlaylist(mediaBody)) {
       const variants = parseMasterVariants(mediaBody, effectiveUrl);
@@ -508,7 +611,12 @@ export async function probeChannel(
       const maxAttempts = Math.min(variants.length, MAX_MASTER_VARIANT_ATTEMPTS);
       let resolvedVariant = false;
       let lastFailureStatus: ChannelProbeStatus = "dead_variant";
-      let lastFailure: { httpStatus?: number; reason: string } = {
+      let lastFailure: {
+        httpStatus?: number;
+        reason: string;
+        throughputKbps?: number;
+        segmentDownloadMs?: number;
+      } = {
         reason: "Variant is not a valid HLS media playlist",
       };
 
@@ -565,15 +673,26 @@ export async function probeChannel(
             headers,
             timeoutMs,
             fetchFn,
+            minThroughputKbps,
           );
           if (!segCheck.ok) {
-            lastFailureStatus = "dead_segment";
+            lastFailureStatus = segCheck.failureStatus ?? "dead_segment";
             lastFailure = {
               httpStatus: segCheck.httpStatus,
               reason: segCheck.reason ?? "Segment check failed",
+              ...(segCheck.throughputKbps !== undefined
+                ? { throughputKbps: segCheck.throughputKbps }
+                : {}),
+              ...(segCheck.segmentDownloadMs !== undefined
+                ? { segmentDownloadMs: segCheck.segmentDownloadMs }
+                : {}),
             };
             continue;
           }
+          segmentMetrics = {
+            throughputKbps: segCheck.throughputKbps,
+            segmentDownloadMs: segCheck.segmentDownloadMs,
+          };
         }
 
         mediaUrl = candidateUrl;
@@ -590,7 +709,7 @@ export async function probeChannel(
         return makeResult(false, lastFailureStatus, lastFailure);
       }
 
-      return makeAliveOrSlow(response.status, "hls", selectedQuality);
+      return makeAliveOrSlow(response.status, "hls", selectedQuality, segmentMetrics);
     } else if (!isMediaPlaylist(mediaBody)) {
       return makeResult(false, "empty_playlist", {
         reason: "HLS manifest contains no media segments or variants",
@@ -610,16 +729,27 @@ export async function probeChannel(
         headers,
         timeoutMs,
         fetchFn,
+        minThroughputKbps,
       );
       if (!segCheck.ok) {
-        return makeResult(false, "dead_segment", {
+        return makeResult(false, segCheck.failureStatus ?? "dead_segment", {
           httpStatus: segCheck.httpStatus,
           reason: segCheck.reason,
+          ...(segCheck.throughputKbps !== undefined
+            ? { throughputKbps: segCheck.throughputKbps }
+            : {}),
+          ...(segCheck.segmentDownloadMs !== undefined
+            ? { segmentDownloadMs: segCheck.segmentDownloadMs }
+            : {}),
         });
       }
+      segmentMetrics = {
+        throughputKbps: segCheck.throughputKbps,
+        segmentDownloadMs: segCheck.segmentDownloadMs,
+      };
     }
 
-    return makeAliveOrSlow(response.status, "hls", selectedQuality);
+    return makeAliveOrSlow(response.status, "hls", selectedQuality, segmentMetrics);
   } catch (error: unknown) {
     const classified = classifyError(error);
     return makeResult(false, classified.status, { reason: classified.reason });
