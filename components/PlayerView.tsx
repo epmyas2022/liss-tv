@@ -484,98 +484,118 @@ export function PlayerView() {
   const primaryUrl = movieUrl?.url || movieUrl?.fallbackUrl;
 
   if (errorMessage || (!loading && moviePreview && (!movieUrl || !primaryUrl))) {
-    const backdropSrc = moviePreview?.backgroundImage || moviePreview?.image;
+    const posterSrc =
+      moviePreview?.image && moviePreview.image !== "/logo.png"
+        ? moviePreview.image
+        : "/logo-with-background.png";
+    const backdropSrc = moviePreview?.backgroundImage || posterSrc;
 
     return (
-      <div className="relative min-h-dvh w-full bg-[#090a0c] text-white flex flex-col justify-between overflow-hidden">
-        {backdropSrc && (
-          <div className="pointer-events-none absolute inset-0">
-            <Image
-              src={backdropSrc}
-              alt={moviePreview?.title || "Fondo"}
-              fill
-              sizes="100vw"
-              unoptimized
-              className="object-cover object-center opacity-35 scale-[1.02]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090a0c] via-[#090a0c]/85 to-[#090a0c]/40" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090a0c] via-transparent to-[#090a0c]/70" />
-          </div>
-        )}
+      <div className="relative min-h-dvh w-full bg-[#090a0c] text-white overflow-x-hidden">
+        {/* Same immersive backdrop treatment as HeroBackdrop */}
+        <div className="pointer-events-none fixed inset-0 z-0">
+          <Image
+            src={backdropSrc}
+            alt={moviePreview?.title || "Fondo"}
+            fill
+            sizes="100vw"
+            unoptimized
+            className="object-cover object-top sm:object-center opacity-45 select-none"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090a0c] via-[#090a0c]/75 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#090a0c]/95 via-[#090a0c]/65 to-transparent md:w-3/4" />
+          <div className="absolute top-0 left-0 right-0 h-32 bg-gradient-to-b from-[#090a0c]/85 to-transparent" />
+        </div>
 
         <FocusContextProvider condition={true}>
-          {/* Top navigation */}
-          <div className="relative z-10 px-6 sm:px-12 pt-6 sm:pt-8">
-            <FocusElementProvider
-              className="inline-flex rounded-full"
-              strokeSize={0}
-              styleFocus={{ outline: "2px solid #ffffff" }}
-              onEnterPress={() => router.back()}
-            >
-              <button
-                type="button"
-                onClick={() => router.back()}
-                className="inline-flex items-center gap-2 text-sm font-medium text-white/75 hover:text-white transition cursor-pointer py-1.5 pr-3"
+          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 pt-6 pb-12 flex flex-col gap-10">
+            {/* Back button */}
+            <div>
+              <FocusElementProvider
+                className="inline-flex rounded-full"
+                strokeSize={0}
+                styleFocus={{ outline: "2px solid #e50914" }}
+                onEnterPress={() => router.back()}
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Volver</span>
-              </button>
-            </FocusElementProvider>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => router.back()}
+                  className="inline-flex items-center gap-2 text-sm font-medium text-gray-300 hover:text-white transition cursor-pointer py-1.5 pr-3"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Volver</span>
+                </button>
+              </FocusElementProvider>
+            </div>
 
-          {/* Editorial left-aligned hero + alternate sources rail */}
-          <div className="relative z-10 flex-1 flex flex-col justify-center px-6 sm:px-12 lg:px-16 py-10 max-w-6xl w-full mx-auto">
-            <div className="max-w-2xl space-y-4">
-              <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em] text-white/55">
-                Fuente no disponible
-              </p>
-
-              {moviePreview?.title && (
-                <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1]">
-                  {moviePreview.title}
-                </h1>
+            {/* Hero section matching HeroBackdrop (floating 2:3 poster + Poppins title + red WatchButton CTA) */}
+            <div className="flex flex-col md:flex-row items-center md:items-end gap-6 md:gap-10 pt-2">
+              {moviePreview && (
+                <div className="w-32 sm:w-40 md:w-44 aspect-[2/3] shrink-0 rounded-xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.9)] border border-white/10">
+                  <Image
+                    src={posterSrc}
+                    alt={moviePreview.title || "Poster"}
+                    width={176}
+                    height={264}
+                    unoptimized
+                    className="w-full h-full object-cover"
+                  />
+                </div>
               )}
 
-              <p className="text-sm sm:text-base text-white/70 leading-relaxed max-w-lg">
-                No pudimos iniciar la reproducción desde este servidor en este momento. Puedes volver a intentarlo o elegir otra fuente disponible.
-              </p>
+              <div className="flex flex-col gap-3.5 text-center md:text-left flex-1">
+                {moviePreview?.title && (
+                  <h1 className="font-poppins text-2xl sm:text-4xl md:text-5xl font-extrabold text-white leading-tight tracking-tight drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]">
+                    {moviePreview.title}
+                  </h1>
+                )}
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <FocusElementProvider
-                  className="rounded-md"
-                  strokeSize={0}
-                  styleFocus={{ outline: "2px solid #e50914", outlineOffset: "2px" }}
-                  onEnterPress={handleRetryCurrentProvider}
-                >
-                  <button
-                    type="button"
-                    onClick={handleRetryCurrentProvider}
-                    className="px-7 py-3 rounded-md bg-white hover:bg-white/90 text-black text-sm font-semibold transition cursor-pointer inline-flex items-center gap-2.5"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    <span>Reintentar</span>
-                  </button>
-                </FocusElementProvider>
+                <p className="text-gray-300/90 text-sm sm:text-base leading-relaxed max-w-2xl drop-shadow">
+                  No se pudo iniciar la reproducción desde este proveedor. Puedes reintentar o elegir otra opción disponible abajo.
+                </p>
 
-                <FocusElementProvider
-                  className="rounded-md"
-                  strokeSize={0}
-                  styleFocus={{ outline: "2px solid #ffffff", outlineOffset: "2px" }}
-                  onEnterPress={() => router.back()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => router.back()}
-                    className="px-6 py-3 rounded-md bg-white/15 hover:bg-white/25 text-white text-sm font-medium backdrop-blur-sm transition cursor-pointer"
+                <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-center md:justify-start gap-3">
+                  <FocusElementProvider
+                    className="rounded-xl"
+                    strokeSize={0}
+                    styleFocus={{
+                      outline: "3px solid #ffffff",
+                      outlineOffset: "2px",
+                      transform: "scale(1.02)",
+                    }}
+                    onEnterPress={handleRetryCurrentProvider}
                   >
-                    Salir
-                  </button>
-                </FocusElementProvider>
+                    <button
+                      type="button"
+                      onClick={handleRetryCurrentProvider}
+                      className="cursor-pointer flex items-center justify-center gap-2.5 w-full sm:w-auto py-3.5 px-6 bg-[#e50914] hover:bg-[#b80710] text-white font-bold rounded-xl text-sm sm:text-base transition-all duration-200 active:scale-95 select-none"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Reintentar</span>
+                    </button>
+                  </FocusElementProvider>
+
+                  <FocusElementProvider
+                    className="rounded-xl"
+                    strokeSize={0}
+                    styleFocus={{ outline: "2px solid #e50914" }}
+                    onEnterPress={() => router.back()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => router.back()}
+                      className="cursor-pointer flex items-center justify-center gap-2 w-full sm:w-auto py-3.5 px-6 bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white font-semibold rounded-xl text-sm sm:text-base transition-all duration-200"
+                    >
+                      Volver
+                    </button>
+                  </FocusElementProvider>
+                </div>
               </div>
             </div>
 
+            {/* Alternate providers shelf matching MovieCard grid */}
             {moviePreview?.title && (
-              <div className="mt-10 pt-8 border-t border-white/10">
+              <div className="pt-2">
                 <AlternateProvidersPanel
                   mode="inline"
                   contentTitle={moviePreview.title}
