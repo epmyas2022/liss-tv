@@ -1,4 +1,3 @@
-import type { Browser, BrowserContext } from "playwright";
 import type { LiveStreamFormat, LiveStreamHeaders } from "@/lib/live-tv/types";
 import {
   SportsDrmUnsupportedError,
@@ -217,46 +216,141 @@ function buildCapturedHeaders(
   };
 }
 
+export interface PlaywrightRouteLike {
+  request(): { url(): string; resourceType(): string };
+  abort(): Promise<void>;
+  continue(): Promise<void>;
+}
+
+export interface PlaywrightResponseLike {
+  url(): string;
+  status(): number;
+  headers(): Record<string, string>;
+  request(): { headers(): Record<string, string> };
+}
+
+export interface PlaywrightPageLike {
+  url(): string;
+  route(
+    url: string,
+    handler: (route: PlaywrightRouteLike) => unknown,
+  ): Promise<unknown>;
+  unrouteAll(options?: {
+    behavior?: "wait" | "ignoreErrors" | "default";
+  }): Promise<void>;
+  on(
+    event: "response",
+    listener: (response: PlaywrightResponseLike) => void,
+  ): unknown;
+  goto(
+    url: string,
+    options?: { waitUntil?: "domcontentloaded"; timeout?: number },
+  ): Promise<unknown>;
+}
+
+export interface PlaywrightContextLike {
+  newPage(): Promise<PlaywrightPageLike>;
+  close(): Promise<void>;
+}
+
+export interface PlaywrightBrowserLike {
+  newContext(options?: {
+    userAgent?: string;
+    ignoreHTTPSErrors?: boolean;
+  }): Promise<PlaywrightContextLike>;
+  close(): Promise<void>;
+}
+
+export interface PlaywrightExtractorDeps {
+  launchBrowser?: (options: {
+    headless: boolean;
+    args: string[];
+  }) => Promise<PlaywrightBrowserLike>;
+  semaphore?: PlaywrightSemaphore;
+}
+
+function toAbortError(signal: AbortSignal, targetUrl: string): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new SportsStreamNotFoundError(
+        "playwright",
+        `Playwright extraction aborted for ${targetUrl}`,
+      );
+}
+
 export function extractMediaUrlWithPlaywright(
   targetUrl: string,
   options?: { timeoutMs?: number; signal?: AbortSignal },
+  deps?: PlaywrightExtractorDeps,
 ): Promise<{
   streamUrl: string;
   headers: LiveStreamHeaders;
   format: LiveStreamFormat;
 }> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_PLAYWRIGHT_TIMEOUT_MS;
+  const semaphore = deps?.semaphore ?? sharedPlaywrightSemaphore;
 
-  return sharedPlaywrightSemaphore.run(async (poolSignal) => {
+  return semaphore.run(async (poolSignal) => {
     const combinedSignal = options?.signal
       ? AbortSignal.any([poolSignal, options.signal])
       : poolSignal;
 
     if (combinedSignal.aborted) {
-      throw (
-        combinedSignal.reason ??
-        new SportsStreamNotFoundError(
-          "playwright",
-          `Extraction aborted before start for ${targetUrl}`,
-        )
-      );
+      throw toAbortError(combinedSignal, targetUrl);
     }
 
-    const { chromium } = await import("playwright");
-    let browser: Browser | null = null;
-    let context: BrowserContext | null = null;
+    const launchBrowser =
+      deps?.launchBrowser ??
+      (async (launchOptions: { headless: boolean; args: string[] }) => {
+        const { chromium } = await import("playwright");
+        return chromium.launch(launchOptions);
+      });
 
-    const closeSafely = async () => {
+    let browser: PlaywrightBrowserLike | null = null;
+    let context: PlaywrightContextLike | null = null;
+    let page: PlaywrightPageLike | null = null;
+    let inFlightClose: Promise<void> | null = null;
+
+    const closeSafely = async (): Promise<void> => {
+      if (inFlightClose) {
+        await inFlightClose;
+        if (!page && !context && !browser) {
+          return;
+        }
+      }
+
+      const currentPage = page;
       const currentContext = context;
       const currentBrowser = browser;
+      page = null;
       context = null;
       browser = null;
 
-      if (currentContext) {
-        await currentContext.close().catch(() => undefined);
+      if (!currentPage && !currentContext && !currentBrowser) {
+        return;
       }
-      if (currentBrowser) {
-        await currentBrowser.close().catch(() => undefined);
+
+      const runClose = (async () => {
+        if (currentPage) {
+          await currentPage
+            .unrouteAll({ behavior: "ignoreErrors" })
+            .catch(() => undefined);
+        }
+        if (currentContext) {
+          await currentContext.close().catch(() => undefined);
+        }
+        if (currentBrowser) {
+          await currentBrowser.close().catch(() => undefined);
+        }
+      })();
+
+      inFlightClose = runClose;
+      try {
+        await runClose;
+      } finally {
+        if (inFlightClose === runClose) {
+          inFlightClose = null;
+        }
       }
     };
 
@@ -266,32 +360,50 @@ export function extractMediaUrlWithPlaywright(
     combinedSignal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      browser = await chromium.launch({
+      browser = await launchBrowser({
         headless: true,
         args: CHROMIUM_LAUNCH_ARGS,
       });
+      if (combinedSignal.aborted) {
+        throw toAbortError(combinedSignal, targetUrl);
+      }
 
       context = await browser.newContext({
         userAgent: BROWSER_UA,
         ignoreHTTPSErrors: true,
       });
+      if (combinedSignal.aborted) {
+        throw toAbortError(combinedSignal, targetUrl);
+      }
 
-      const page = await context.newPage();
+      page = await context.newPage();
+      if (combinedSignal.aborted) {
+        throw toAbortError(combinedSignal, targetUrl);
+      }
 
       await page.route("**/*", (route) => {
         const request = route.request();
         if (isBlockedRequest(request.url(), request.resourceType())) {
-          return route.abort();
+          void route.abort().catch(() => undefined);
+          return;
         }
-        return route.continue();
+        void route.continue().catch(() => undefined);
       });
+      if (combinedSignal.aborted) {
+        throw toAbortError(combinedSignal, targetUrl);
+      }
 
+      const activePage = page;
       const mediaPromise = new Promise<{
         streamUrl: string;
         headers: LiveStreamHeaders;
         format: LiveStreamFormat;
       }>((resolve, reject) => {
         let done = false;
+
+        const onMediaAbort = () => {
+          finishReject(toAbortError(combinedSignal, targetUrl));
+        };
 
         const finishResolve = (result: {
           streamUrl: string;
@@ -302,6 +414,7 @@ export function extractMediaUrlWithPlaywright(
             return;
           }
           done = true;
+          combinedSignal.removeEventListener("abort", onMediaAbort);
           resolve(result);
         };
 
@@ -310,26 +423,23 @@ export function extractMediaUrlWithPlaywright(
             return;
           }
           done = true;
+          combinedSignal.removeEventListener("abort", onMediaAbort);
           reject(error);
         };
 
-        combinedSignal.addEventListener(
-          "abort",
-          () => {
-            const reason =
-              combinedSignal.reason instanceof Error
-                ? combinedSignal.reason
-                : new SportsStreamNotFoundError(
-                    "playwright",
-                    `Playwright extraction aborted for ${targetUrl}`,
-                  );
-            finishReject(reason);
-          },
-          { once: true },
-        );
+        if (combinedSignal.aborted) {
+          finishReject(toAbortError(combinedSignal, targetUrl));
+          return;
+        }
 
-        page.on("response", (response) => {
+        combinedSignal.addEventListener("abort", onMediaAbort, { once: true });
+
+        activePage.on("response", (response) => {
           if (done) {
+            return;
+          }
+          const status = response.status();
+          if (status < 200 || status >= 400) {
             return;
           }
           const responseUrl = response.url();
@@ -346,7 +456,7 @@ export function extractMediaUrlWithPlaywright(
           }
 
           if (isHlsResponse(responseUrl, contentType)) {
-            const fallbackReferer = page.url() || targetUrl;
+            const fallbackReferer = activePage.url() || targetUrl;
             const headers = buildCapturedHeaders(
               response.request().headers(),
               fallbackReferer,
@@ -360,19 +470,14 @@ export function extractMediaUrlWithPlaywright(
         });
       });
 
-      const navigationPromise = page
+      void activePage
         .goto(targetUrl, {
           waitUntil: "domcontentloaded",
           timeout: timeoutMs,
         })
         .catch(() => undefined);
 
-      const result = await Promise.race([
-        mediaPromise,
-        navigationPromise.then(() => mediaPromise),
-      ]);
-
-      return result;
+      return await mediaPromise;
     } finally {
       combinedSignal.removeEventListener("abort", onAbort);
       await closeSafely();

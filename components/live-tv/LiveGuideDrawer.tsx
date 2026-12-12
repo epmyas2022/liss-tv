@@ -7,6 +7,8 @@ import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { LiveChannelCard } from "@/components/live-tv/LiveChannelCard";
 import type { PublicLiveChannel } from "@/lib/live-tv/types";
 
+const SPORTS_EVENTS_GROUP = "Eventos en Vivo";
+
 interface LiveGuideDrawerProps {
   open: boolean;
   focusSearchOnOpen: boolean;
@@ -65,7 +67,11 @@ export function LiveGuideDrawer({
         map.set(ch.group, [ch]);
       }
     }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], "es"));
+    return [...map.entries()].sort((a, b) => {
+      if (a[0] === SPORTS_EVENTS_GROUP) return -1;
+      if (b[0] === SPORTS_EVENTS_GROUP) return 1;
+      return a[0].localeCompare(b[0], "es");
+    });
   }, [channels]);
 
   const favoriteChannels = useMemo(

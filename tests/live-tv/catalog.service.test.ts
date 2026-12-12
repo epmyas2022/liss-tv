@@ -424,4 +424,56 @@ describe("LiveCatalogService", () => {
     assert.equal(resolvedByEvent.isDynamic, true);
     assert.equal(resolvedByEvent.streamUrl, "");
   });
+
+  it('getChannelById resolves "resurrected:<catalogId>" channels and fails open to null when sportsService throws', async () => {
+    const daznSource: SportsSourceRef = {
+      id: "lacancha:dazn-live-1",
+      providerId: "lacancha",
+      label: "DAZN LaLiga HD",
+      channelHint: "DAZN LaLiga",
+      targetUrl: "https://lacancha.tv/embed/dazn-live-1",
+    };
+    const activeEvent: LiveSportsEvent = {
+      id: "lacancha:evt-dazn",
+      providerId: "lacancha",
+      title: "Real Madrid vs Sevilla",
+      isLive: true,
+      sources: [daznSource],
+    };
+
+    const service = new LiveCatalogService({
+      registry: new PlaylistSourceRegistry([]),
+      getConfig: () => [],
+      sportsService: {
+        getActiveEvents: async () => ({ events: [activeEvent], errors: [] }),
+        getSourceRefById: async () => null,
+      },
+    });
+
+    const resurrected = await service.getChannelById("resurrected:dazn-laliga");
+    assert.ok(resurrected, "Expected resurrected:dazn-laliga to resolve");
+    assert.equal(resurrected.id, daznSource.id);
+    assert.equal(resurrected.isDynamic, true);
+    assert.equal(resurrected.streamUrl, "");
+    assert.deepEqual(resurrected.headers, {});
+
+    const missing = await service.getChannelById("resurrected:non-existent-channel");
+    assert.equal(missing, null);
+
+    const failingService = new LiveCatalogService({
+      registry: new PlaylistSourceRegistry([]),
+      getConfig: () => [],
+      sportsService: {
+        getActiveEvents: async () => {
+          throw new Error("sports backend down");
+        },
+        getSourceRefById: async () => {
+          throw new Error("sports backend down");
+        },
+      },
+    });
+
+    const failedLookup = await failingService.getChannelById("resurrected:dazn-laliga");
+    assert.equal(failedLookup, null);
+  });
 });

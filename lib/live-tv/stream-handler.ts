@@ -35,6 +35,44 @@ type ResolveDynamicSourceFn = (
   options?: { forceRefresh?: boolean },
 ) => Promise<ResolvedSportsStream | null>;
 
+interface SharedAttemptError {
+  responseStatus: number;
+  upstreamStatus?: number;
+  jsonError?: string;
+}
+
+interface SharedErrorBox {
+  error: SharedAttemptError | null;
+}
+
+const activeAttemptErrorsByCache = new WeakMap<
+  LiveStreamCache,
+  Map<string, SharedErrorBox>
+>();
+
+function getActiveAttemptErrors(
+  streamCache: LiveStreamCache,
+): Map<string, SharedErrorBox> {
+  let map = activeAttemptErrorsByCache.get(streamCache);
+  if (!map) {
+    map = new Map<string, SharedErrorBox>();
+    activeAttemptErrorsByCache.set(streamCache, map);
+  }
+  return map;
+}
+
+function buildSharedErrorResponse(error: SharedAttemptError): NextResponse {
+  if (error.jsonError) {
+    return NextResponse.json(
+      error.upstreamStatus !== undefined
+        ? { error: error.jsonError, status: error.upstreamStatus }
+        : { error: error.jsonError },
+      { status: error.responseStatus },
+    );
+  }
+  return new NextResponse(null, { status: error.responseStatus });
+}
+
 const liveAgent = new Agent({
   keepAliveTimeout: 30_000,
   keepAliveMaxTimeout: 60_000,
@@ -256,7 +294,7 @@ function buildCachedSegmentResponse(entry: CachedStreamEntry): NextResponse {
 }
 
 async function fetchChannelOrManifestDirect(
-  req: NextRequest,
+  reqSignal: AbortSignal | undefined,
   targetUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
@@ -271,7 +309,7 @@ async function fetchChannelOrManifestDirect(
   onUpstreamErrorStatus?: (status: number) => void,
 ): Promise<NextResponse> {
   const { controller, clearConnectTimeout, cleanupAll } =
-    createAbortLinkedController(req.signal, MANIFEST_TIMEOUT_MS);
+    createAbortLinkedController(reqSignal, MANIFEST_TIMEOUT_MS);
 
   try {
     const upstreamRes = await fetchLiveUpstream(fetchFn, targetUrl, {
@@ -333,6 +371,7 @@ async function fetchChannelOrManifestDirect(
         contentType: "application/vnd.apple.mpegurl",
         status: 200,
         effectiveUrl,
+        streamHeaders,
       });
       return buildRewrittenManifestResponse(
         text,
@@ -377,7 +416,7 @@ async function fetchChannelOrManifestDirect(
             ? createMpegTsAudioRemuxStream(
                 reader,
                 initialChunks,
-                req.signal,
+                reqSignal,
                 cleanupAll,
               )
             : wrapPullStream(reader, initialChunks, cleanupAll);
@@ -447,6 +486,7 @@ async function fetchChannelOrManifestDirect(
       contentType: "application/vnd.apple.mpegurl",
       status: 200,
       effectiveUrl,
+      streamHeaders,
     });
     return buildRewrittenManifestResponse(
       body,
@@ -457,7 +497,7 @@ async function fetchChannelOrManifestDirect(
     );
   } catch (error: unknown) {
     cleanupAll();
-    if (req.signal?.aborted) {
+    if (reqSignal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -485,10 +525,14 @@ async function proxyChannelOrManifest(
     retried?: boolean;
   },
 ): Promise<NextResponse> {
+  if (req.signal?.aborted) {
+    return new NextResponse(null, { status: 499 });
+  }
+
   if (options.probeOnly) {
     let upstreamErrorStatus: number | null = null;
     const response = await fetchChannelOrManifestDirect(
-      req,
+      req.signal,
       targetUrl,
       streamHeaders,
       fetchFn,
@@ -528,29 +572,132 @@ async function proxyChannelOrManifest(
   }
 
   const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders);
+  const activeAttemptErrors = getActiveAttemptErrors(streamCache);
+  let errorBox = activeAttemptErrors.get(cacheKey);
+  if (!errorBox) {
+    errorBox = { error: null };
+    activeAttemptErrors.set(cacheKey, errorBox);
+  }
+
   let directResponse: NextResponse | null = null;
-  let upstreamErrorStatus: number | null = null;
 
   const cached = await streamCache.getOrFetch(cacheKey, "manifest", async () => {
-    let cacheableEntry: Omit<CachedStreamEntry, "expiresAt"> | null = null;
-    directResponse = await fetchChannelOrManifestDirect(
-      req,
-      targetUrl,
-      streamHeaders,
-      fetchFn,
-      tokenSecret,
-      options,
-      (entry) => {
-        cacheableEntry = entry;
-      },
-      (status) => {
-        upstreamErrorStatus = status;
-      },
-    );
-    return cacheableEntry;
+    try {
+      let cacheableEntry: Omit<CachedStreamEntry, "expiresAt"> | null = null;
+      let upstreamErrorStatus: number | null = null;
+
+      // Do not bind the shared in-flight manifest fetch to a single viewer's abort signal
+      directResponse = await fetchChannelOrManifestDirect(
+        undefined,
+        targetUrl,
+        streamHeaders,
+        fetchFn,
+        tokenSecret,
+        options,
+        (entry) => {
+          cacheableEntry = entry;
+        },
+        (status) => {
+          upstreamErrorStatus = status;
+        },
+      );
+
+      if (cacheableEntry) {
+        return cacheableEntry;
+      }
+
+      if (
+        upstreamErrorStatus !== null &&
+        RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
+        options.dynamicSourceId &&
+        !options.retried
+      ) {
+        const refreshed = await resolveDynamicSourceSafe(
+          resolveDynamicSource,
+          options.dynamicSourceId,
+          { forceRefresh: true },
+        );
+        if (!refreshed) {
+          errorBox.error = {
+            responseStatus: 502,
+            upstreamStatus: upstreamErrorStatus,
+            jsonError: "Upstream live stream error",
+          };
+          return null;
+        }
+
+        let retryCacheableEntry: Omit<CachedStreamEntry, "expiresAt"> | null = null;
+        let retryErrorStatus: number | null = null;
+        directResponse = await fetchChannelOrManifestDirect(
+          undefined,
+          refreshed.streamUrl,
+          refreshed.headers,
+          fetchFn,
+          tokenSecret,
+          {
+            allowMpegTs: options.allowMpegTs,
+            probeOnly: options.probeOnly,
+            rawMode: options.rawMode,
+            dynamicSourceId: options.dynamicSourceId,
+          },
+          (entry) => {
+            retryCacheableEntry = entry;
+          },
+          (status) => {
+            retryErrorStatus = status;
+          },
+        );
+
+        if (retryCacheableEntry) {
+          return retryCacheableEntry;
+        }
+
+        if (retryErrorStatus !== null) {
+          errorBox.error = {
+            responseStatus: 502,
+            upstreamStatus: retryErrorStatus,
+            jsonError: "Upstream live stream error",
+          };
+        } else if (directResponse.status >= 400) {
+          errorBox.error = {
+            responseStatus: directResponse.status,
+            jsonError:
+              directResponse.status === 504
+                ? "Failed to fetch live stream"
+                : "Upstream live stream error",
+          };
+        }
+        return null;
+      }
+
+      if (upstreamErrorStatus !== null) {
+        errorBox.error = {
+          responseStatus: 502,
+          upstreamStatus: upstreamErrorStatus,
+          jsonError: "Upstream live stream error",
+        };
+      } else if (directResponse.status >= 400) {
+        errorBox.error = {
+          responseStatus: directResponse.status,
+          jsonError:
+            directResponse.status === 504
+              ? "Failed to fetch live stream"
+              : "Upstream live stream error",
+        };
+      }
+
+      return null;
+    } finally {
+      if (activeAttemptErrors.get(cacheKey) === errorBox) {
+        activeAttemptErrors.delete(cacheKey);
+      }
+    }
   });
 
   if (cached) {
+    if (activeAttemptErrors.get(cacheKey) === errorBox) {
+      activeAttemptErrors.delete(cacheKey);
+    }
     if (req.signal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
@@ -558,51 +705,26 @@ async function proxyChannelOrManifest(
     return buildRewrittenManifestResponse(
       manifestBody,
       cached.effectiveUrl,
-      streamHeaders,
+      cached.streamHeaders ?? streamHeaders,
       tokenSecret,
       options.dynamicSourceId,
     );
   }
 
-  if (
-    upstreamErrorStatus !== null &&
-    RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
-    options.dynamicSourceId &&
-    !options.retried
-  ) {
-    streamCache.invalidate(cacheKey);
-    const refreshed = await resolveDynamicSourceSafe(
-      resolveDynamicSource,
-      options.dynamicSourceId,
-      { forceRefresh: true },
-    );
-    if (!refreshed) {
-      return (
-        directResponse ??
-        NextResponse.json(
-          { error: "Upstream live stream error", status: upstreamErrorStatus },
-          { status: 502 },
-        )
-      );
-    }
-    return proxyChannelOrManifest(
-      req,
-      refreshed.streamUrl,
-      refreshed.headers,
-      fetchFn,
-      tokenSecret,
-      streamCache,
-      resolveDynamicSource,
-      { ...options, retried: true },
-    );
+  if (req.signal?.aborted) {
+    return new NextResponse(null, { status: 499 });
   }
 
   if (directResponse) {
     return directResponse;
   }
 
+  if (errorBox.error) {
+    return buildSharedErrorResponse(errorBox.error);
+  }
+
   return fetchChannelOrManifestDirect(
-    req,
+    req.signal,
     targetUrl,
     streamHeaders,
     fetchFn,
@@ -751,124 +873,204 @@ async function proxySegment(
 
   const rangeHeader = req.headers.get("range");
   const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders, rangeHeader);
+  const activeAttemptErrors = getActiveAttemptErrors(streamCache);
+  let errorBox = activeAttemptErrors.get(cacheKey);
+  if (!errorBox) {
+    errorBox = { error: null };
+    activeAttemptErrors.set(cacheKey, errorBox);
+  }
+
   let directResponse: NextResponse | null = null;
-  let upstreamErrorStatus: number | null = null;
 
   let cached: CachedStreamEntry | null;
   try {
     cached = await streamCache.getOrFetch(cacheKey, "segment", async () => {
-      // Do not bind the shared in-flight fetch to a single viewer's abort signal
-      const { response: upstreamRes, lastError } =
-        await fetchUpstreamSegmentWithRetry(
+      try {
+        let effectiveHeaders = streamHeaders;
+        // Do not bind the shared in-flight fetch to a single viewer's abort signal
+        const initialOutcome = await fetchUpstreamSegmentWithRetry(
           undefined,
           targetUrl,
-          streamHeaders,
+          effectiveHeaders,
           rangeHeader,
           fetchFn,
         );
+        let upstreamRes = initialOutcome.response;
+        const { lastError } = initialOutcome;
 
-      if (!upstreamRes) {
-        const details = lastError instanceof Error ? lastError.message : String(lastError);
-        console.warn("[live-tv] Failed to fetch live segment:", details);
-        directResponse = NextResponse.json(
-          { error: "Failed to fetch live segment" },
-          { status: 502 },
-        );
-        return null;
-      }
-
-      if (!upstreamRes.ok && upstreamRes.status !== 206) {
-        upstreamErrorStatus = upstreamRes.status;
-        await upstreamRes.body?.cancel().catch(() => undefined);
-        directResponse =
-          options.retried && RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamRes.status)
-            ? NextResponse.json(
-                { error: "Upstream live stream error", status: upstreamRes.status },
-                { status: 502 },
-              )
-            : new NextResponse(null, { status: upstreamRes.status });
-        return null;
-      }
-
-      const upstreamContentType = upstreamRes.headers.get("content-type") || "video/mp2t";
-      const contentRange = upstreamRes.headers.get("content-range");
-      const acceptRanges = upstreamRes.headers.get("accept-ranges");
-      const effectiveUrl = upstreamRes.url || targetUrl;
-      const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
-
-      if (isMpegUrlContentType(upstreamContentType)) {
-        const manifestBody = await upstreamRes.text();
-        if (!isHlsManifestText(manifestBody)) {
-          directResponse = NextResponse.json(
-            { error: "Upstream did not return a valid HLS manifest" },
-            { status: 502 },
-          );
+        if (!upstreamRes) {
+          const details = lastError instanceof Error ? lastError.message : String(lastError);
+          console.warn("[live-tv] Failed to fetch live segment:", details);
+          errorBox.error = {
+            responseStatus: 502,
+            jsonError: "Failed to fetch live segment",
+          };
+          directResponse = buildSharedErrorResponse(errorBox.error);
           return null;
         }
-        directResponse = buildRewrittenManifestResponse(
-          manifestBody,
-          effectiveUrl,
-          streamHeaders,
-          tokenSecret,
-          options.dynamicSourceId,
-        );
-        // Never cache live HLS sub-manifests under the 12 s segment TTL
-        return null;
-      }
 
-      const declaredLength = Number(upstreamRes.headers.get("content-length"));
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_CACHEABLE_SEGMENT_BYTES) {
-        const headers = buildSegmentHeaders(upstreamContentType, contentRange, acceptRanges);
-        const stream = upstreamRes.body
-          ? wrapPullStream(upstreamRes.body.getReader())
-          : null;
-        directResponse = new NextResponse(stream, { status, headers });
-        return null;
-      }
+        if (!upstreamRes.ok && upstreamRes.status !== 206) {
+          const failedStatus = upstreamRes.status;
+          await upstreamRes.body?.cancel().catch(() => undefined);
 
-      let body: Uint8Array;
-      if (!upstreamRes.body) {
-        body = new Uint8Array(await upstreamRes.arrayBuffer());
-      } else {
-        const reader = upstreamRes.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let totalBytes = 0;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-
-          chunks.push(value);
-          totalBytes += value.byteLength;
-
-          if (totalBytes > MAX_CACHEABLE_SEGMENT_BYTES) {
-            const headers = buildSegmentHeaders(
-              upstreamContentType,
-              contentRange,
-              acceptRanges,
+          if (
+            RETRYABLE_UPSTREAM_AUTH_STATUSES.has(failedStatus) &&
+            options.dynamicSourceId &&
+            !options.retried
+          ) {
+            const refreshed = await resolveDynamicSourceSafe(
+              resolveDynamicSource,
+              options.dynamicSourceId,
+              { forceRefresh: true },
             );
-            directResponse = new NextResponse(wrapPullStream(reader, chunks), {
-              status,
-              headers,
-            });
+            if (!refreshed) {
+              errorBox.error = {
+                responseStatus: 502,
+                upstreamStatus: failedStatus,
+                jsonError: "Upstream live stream error",
+              };
+              directResponse = buildSharedErrorResponse(errorBox.error);
+              return null;
+            }
+
+            effectiveHeaders = refreshed.headers;
+            const retryOutcome = await fetchUpstreamSegmentWithRetry(
+              undefined,
+              targetUrl,
+              effectiveHeaders,
+              rangeHeader,
+              fetchFn,
+            );
+            if (!retryOutcome.response) {
+              const details =
+                retryOutcome.lastError instanceof Error
+                  ? retryOutcome.lastError.message
+                  : String(retryOutcome.lastError);
+              console.warn("[live-tv] Failed to fetch live segment:", details);
+              errorBox.error = {
+                responseStatus: 502,
+                jsonError: "Failed to fetch live segment",
+              };
+              directResponse = buildSharedErrorResponse(errorBox.error);
+              return null;
+            }
+            if (!retryOutcome.response.ok && retryOutcome.response.status !== 206) {
+              const retryStatus = retryOutcome.response.status;
+              await retryOutcome.response.body?.cancel().catch(() => undefined);
+              errorBox.error = RETRYABLE_UPSTREAM_AUTH_STATUSES.has(retryStatus)
+                ? {
+                    responseStatus: 502,
+                    upstreamStatus: retryStatus,
+                    jsonError: "Upstream live stream error",
+                  }
+                : { responseStatus: retryStatus };
+              directResponse = buildSharedErrorResponse(errorBox.error);
+              return null;
+            }
+            upstreamRes = retryOutcome.response;
+          } else {
+            errorBox.error =
+              options.retried && RETRYABLE_UPSTREAM_AUTH_STATUSES.has(failedStatus)
+                ? {
+                    responseStatus: 502,
+                    upstreamStatus: failedStatus,
+                    jsonError: "Upstream live stream error",
+                  }
+                : { responseStatus: failedStatus };
+            directResponse = buildSharedErrorResponse(errorBox.error);
             return null;
           }
         }
 
-        body = concatBytes(chunks, totalBytes);
-      }
+        const upstreamContentType = upstreamRes.headers.get("content-type") || "video/mp2t";
+        const contentRange = upstreamRes.headers.get("content-range");
+        const acceptRanges = upstreamRes.headers.get("accept-ranges");
+        const effectiveUrl = upstreamRes.url || targetUrl;
+        const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
 
-      return {
-        body,
-        contentType: upstreamContentType,
-        status,
-        effectiveUrl,
-        contentRange: contentRange ?? undefined,
-        acceptRanges: acceptRanges ?? undefined,
-      };
+        if (isMpegUrlContentType(upstreamContentType)) {
+          const manifestBody = await upstreamRes.text();
+          if (!isHlsManifestText(manifestBody)) {
+            errorBox.error = {
+              responseStatus: 502,
+              jsonError: "Upstream did not return a valid HLS manifest",
+            };
+            directResponse = buildSharedErrorResponse(errorBox.error);
+            return null;
+          }
+          directResponse = buildRewrittenManifestResponse(
+            manifestBody,
+            effectiveUrl,
+            effectiveHeaders,
+            tokenSecret,
+            options.dynamicSourceId,
+          );
+          // Never cache live HLS sub-manifests under the 12 s segment TTL
+          return null;
+        }
+
+        const declaredLength = Number(upstreamRes.headers.get("content-length"));
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_CACHEABLE_SEGMENT_BYTES) {
+          const headers = buildSegmentHeaders(upstreamContentType, contentRange, acceptRanges);
+          const stream = upstreamRes.body
+            ? wrapPullStream(upstreamRes.body.getReader())
+            : null;
+          directResponse = new NextResponse(stream, { status, headers });
+          return null;
+        }
+
+        let body: Uint8Array;
+        if (!upstreamRes.body) {
+          body = new Uint8Array(await upstreamRes.arrayBuffer());
+        } else {
+          const reader = upstreamRes.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let totalBytes = 0;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+
+            chunks.push(value);
+            totalBytes += value.byteLength;
+
+            if (totalBytes > MAX_CACHEABLE_SEGMENT_BYTES) {
+              const headers = buildSegmentHeaders(
+                upstreamContentType,
+                contentRange,
+                acceptRanges,
+              );
+              directResponse = new NextResponse(wrapPullStream(reader, chunks), {
+                status,
+                headers,
+              });
+              return null;
+            }
+          }
+
+          body = concatBytes(chunks, totalBytes);
+        }
+
+        return {
+          body,
+          contentType: upstreamContentType,
+          status,
+          effectiveUrl,
+          streamHeaders: effectiveHeaders,
+          contentRange: contentRange ?? undefined,
+          acceptRanges: acceptRanges ?? undefined,
+        };
+      } finally {
+        if (activeAttemptErrors.get(cacheKey) === errorBox) {
+          activeAttemptErrors.delete(cacheKey);
+        }
+      }
     });
   } catch (error: unknown) {
+    if (activeAttemptErrors.get(cacheKey) === errorBox) {
+      activeAttemptErrors.delete(cacheKey);
+    }
     if (req.signal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
@@ -881,44 +1083,25 @@ async function proxySegment(
   }
 
   if (cached) {
+    if (activeAttemptErrors.get(cacheKey) === errorBox) {
+      activeAttemptErrors.delete(cacheKey);
+    }
     if (req.signal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
     return buildCachedSegmentResponse(cached);
   }
 
-  if (
-    upstreamErrorStatus !== null &&
-    RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
-    options.dynamicSourceId &&
-    !options.retried
-  ) {
-    streamCache.invalidate(cacheKey);
-    const refreshed = await resolveDynamicSourceSafe(
-      resolveDynamicSource,
-      options.dynamicSourceId,
-      { forceRefresh: true },
-    );
-    if (!refreshed) {
-      return NextResponse.json(
-        { error: "Upstream live stream error", status: upstreamErrorStatus },
-        { status: 502 },
-      );
-    }
-    return proxySegment(
-      req,
-      targetUrl,
-      refreshed.headers,
-      fetchFn,
-      streamCache,
-      resolveDynamicSource,
-      tokenSecret,
-      { ...options, retried: true },
-    );
+  if (req.signal?.aborted) {
+    return new NextResponse(null, { status: 499 });
   }
 
   if (directResponse) {
     return directResponse;
+  }
+
+  if (errorBox.error) {
+    return buildSharedErrorResponse(errorBox.error);
   }
 
   return fetchSegmentDirect(

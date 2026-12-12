@@ -451,4 +451,120 @@ describe("/api/live/stream GET handler", () => {
       { sourceId: "sports:lacancha:m3:op1", forceRefresh: true },
     ]);
   });
+
+  it("coalesces 2 concurrent viewers hitting an expired (403) dynamic manifest so both get 200 with 1 forceRefresh", async () => {
+    const resolveCalls: Array<{ sourceId: string; forceRefresh?: boolean }> = [];
+    const fetchedUrls: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (url === "https://expired.sports.cdn/live/concurrent.m3u8") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (url === "https://refreshed.sports.cdn/live/concurrent.m3u8") {
+        return new Response("#EXTM3U\n#EXTINF:4,\nseg-concurrent.ts\n", {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+      }
+      return new Response("", { status: 404 });
+    };
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      streamCache: new LiveStreamCache(),
+      resolveDynamicSource: async (sourceId, options) => {
+        resolveCalls.push({ sourceId, forceRefresh: options?.forceRefresh });
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return {
+          streamUrl: "https://refreshed.sports.cdn/live/concurrent.m3u8",
+          headers: { referer: "https://refreshed.embed.example/" },
+          format: "hls",
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+    });
+
+    const manifestToken = sealLiveToken(
+      {
+        url: "https://expired.sports.cdn/live/concurrent.m3u8",
+        dynamicSourceId: "sports:lacancha:m-concurrent:op1",
+      },
+      { secret: "s" },
+    );
+    const reqUrl = `http://localhost/api/live/stream?t=${encodeURIComponent(manifestToken)}&kind=manifest`;
+
+    const [res1, res2] = await Promise.all([
+      handler(new NextRequest(reqUrl)),
+      handler(new NextRequest(reqUrl)),
+    ]);
+
+    assert.equal(res1.status, 200);
+    assert.equal(res2.status, 200);
+    assert.deepEqual(resolveCalls, [
+      { sourceId: "sports:lacancha:m-concurrent:op1", forceRefresh: true },
+    ]);
+    assert.deepEqual(fetchedUrls, [
+      "https://expired.sports.cdn/live/concurrent.m3u8",
+      "https://refreshed.sports.cdn/live/concurrent.m3u8",
+    ]);
+
+    for (const res of [res1, res2]) {
+      const body = await res.text();
+      assert.equal(body.includes("refreshed.sports.cdn"), false);
+      const segLine = body.split("\n").find((line) => line.includes("&kind=segment"));
+      assert.ok(segLine);
+      const segToken = new URL(segLine, "http://localhost").searchParams.get("t");
+      assert.ok(segToken);
+      const decodedSeg = openLiveToken(segToken, { secret: "s" });
+      assert.equal(decodedSeg?.url, "https://refreshed.sports.cdn/live/seg-concurrent.ts");
+      assert.equal(decodedSeg?.headers?.referer, "https://refreshed.embed.example/");
+    }
+  });
+
+  it("isolates shared in-flight manifest fetch from caller #1 aborting", async () => {
+    let fetchCalls = 0;
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      fetchCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(init?.signal?.aborted, false);
+      return new Response("#EXTM3U\n#EXTINF:4,\nseg-isolated.ts\n", {
+        status: 200,
+        headers: { "content-type": "application/vnd.apple.mpegurl" },
+      });
+    };
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      streamCache: new LiveStreamCache(),
+    });
+
+    const manifestToken = sealLiveToken(
+      { url: "https://cdn.example.com/live/isolated.m3u8" },
+      { secret: "s" },
+    );
+    const reqUrl = `http://localhost/api/live/stream?t=${encodeURIComponent(manifestToken)}&kind=manifest`;
+
+    const abortController = new AbortController();
+    const req1 = new NextRequest(reqUrl, { signal: abortController.signal });
+    const req2 = new NextRequest(reqUrl);
+
+    const p1 = handler(req1);
+    const p2 = handler(req2);
+
+    setTimeout(() => abortController.abort(), 5);
+
+    const [res1, res2] = await Promise.all([p1, p2]);
+    assert.equal(fetchCalls, 1);
+    assert.equal(res1.status, 499);
+    assert.equal(res2.status, 200);
+  });
 });

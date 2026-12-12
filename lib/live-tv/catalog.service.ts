@@ -29,6 +29,7 @@ import type {
 
 export const LIVE_STREAM_BASE_PATH = "/api/live/stream";
 const DEPORTES_GROUP_NORMALIZED = "deportes";
+const RESURRECTED_CHANNEL_PREFIX = "resurrected:";
 
 export type SportsCatalogBridge = Pick<
   SportsLiveService,
@@ -221,7 +222,7 @@ function mergeSportsIntoDeportesChannels(
       }
 
       const resurrected: PublicLiveChannel = {
-        id: `resurrected:${matched.id}`,
+        id: `${RESURRECTED_CHANNEL_PREFIX}${matched.id}`,
         number: 0,
         name: matched.name,
         group: matched.group,
@@ -413,17 +414,42 @@ export class LiveCatalogService {
       return null;
     }
 
-    const source = await this.sportsService.getSourceRefById(channelId);
-    if (source) {
-      return toDynamicLiveChannel(source);
-    }
+    try {
+      const source = await this.sportsService.getSourceRefById(channelId);
+      if (source) {
+        return toDynamicLiveChannel(source);
+      }
 
-    const { events } = await this.sportsService.getActiveEvents();
-    const matchedEvent = events.find(
-      (event) => event.id === channelId && event.sources.length > 0,
-    );
-    if (matchedEvent) {
-      return toDynamicLiveChannel(matchedEvent.sources[0]);
+      const { events } = await this.sportsService.getActiveEvents();
+
+      if (channelId.startsWith(RESURRECTED_CHANNEL_PREFIX)) {
+        const targetCatalogId = channelId.slice(RESURRECTED_CHANNEL_PREFIX.length);
+        if (!targetCatalogId) {
+          return null;
+        }
+        const catalogConfig = await this.getCatalogConfig();
+        for (const event of events) {
+          for (const eventSource of event.sources) {
+            const matched = matchSportsSourceToCatalogChannel(
+              eventSource,
+              catalogConfig,
+            );
+            if (matched && matched.id === targetCatalogId) {
+              return toDynamicLiveChannel(eventSource);
+            }
+          }
+        }
+        return null;
+      }
+
+      const matchedEvent = events.find(
+        (event) => event.id === channelId && event.sources.length > 0,
+      );
+      if (matchedEvent) {
+        return toDynamicLiveChannel(matchedEvent.sources[0]);
+      }
+    } catch {
+      return null;
     }
 
     return null;

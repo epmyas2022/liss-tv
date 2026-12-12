@@ -328,4 +328,86 @@ describe("lacancha provider", () => {
     assert.equal(resolved.headers.referer, "https://frame1.test/inner-frame");
     assert.equal(resolved.headers.origin, "https://frame1.test");
   });
+
+  it("getStream rejects Playwright-extracted .m3u8 containing Widevine #EXT-X-KEY with SportsDrmUnsupportedError", async () => {
+    const widevineManifest = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:6",
+      '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="data:text/plain;base64,AAA",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"',
+      "#EXTINF:4.0,",
+      "chunk1.m4s",
+    ].join("\n");
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://lacancha.tv/embed/js-drm") {
+        return makeResponse("<html><body><script>bootPlayer();</script></body></html>");
+      }
+      if (url === "https://drm-cdn.test/live/widevine.m3u8") {
+        return makeResponse(widevineManifest, 200, "application/vnd.apple.mpegurl");
+      }
+      return makeResponse("Not found", 404);
+    };
+
+    const provider = createLacanchaProvider({
+      baseUrl: "https://lacancha.tv",
+      fetchFn: mockFetch,
+      browserExtractor: async () => ({
+        streamUrl: "https://drm-cdn.test/live/widevine.m3u8",
+        headers: {
+          referer: "https://lacancha.tv/embed/js-drm",
+          origin: "https://lacancha.tv",
+          userAgent: "TestAgent/1.0",
+        },
+        format: "hls",
+      }),
+    });
+
+    await assert.rejects(
+      () =>
+        provider.resolveStream({
+          id: "sports:lacancha:4444444444444444",
+          providerId: "lacancha",
+          label: "Playwright DRM HLS",
+          targetUrl: "https://lacancha.tv/embed/js-drm",
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof SportsDrmUnsupportedError);
+        assert.equal(err.providerId, "lacancha");
+        return true;
+      },
+    );
+  });
+
+  it("getStream does not invoke browserExtractor when signal is already aborted after HTTP attempt", async () => {
+    const controller = new AbortController();
+    let browserCalls = 0;
+
+    const provider = createLacanchaProvider({
+      baseUrl: "https://lacancha.tv",
+      fetchFn: async () => {
+        controller.abort(new Error("caller cancelled"));
+        throw new Error("aborted");
+      },
+      browserExtractor: async () => {
+        browserCalls += 1;
+        throw new Error("should not be invoked");
+      },
+    });
+
+    await assert.rejects(
+      () =>
+        provider.resolveStream(
+          {
+            id: "sports:lacancha:5555555555555555",
+            providerId: "lacancha",
+            label: "Aborted Source",
+            targetUrl: "https://lacancha.tv/embed/aborted",
+          },
+          controller.signal,
+        ),
+      /aborted/i,
+    );
+    assert.equal(browserCalls, 0);
+  });
 });

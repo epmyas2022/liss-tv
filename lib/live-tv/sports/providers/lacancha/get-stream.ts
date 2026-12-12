@@ -262,17 +262,25 @@ export async function getLacanchaStream(
     };
   }
 
+  if (signal?.aborted) {
+    throw new SportsStreamNotFoundError(
+      LACANCHA_PROVIDER_ID,
+      `Extraction aborted before browser fallback for ${source.targetUrl}`,
+      { cause: signal.reason },
+    );
+  }
+
   try {
     const browserResult = await deps.browserExtractor(source.targetUrl, {
       signal,
     });
 
-    if (isMpdUrl(browserResult.streamUrl)) {
-      throw new SportsDrmUnsupportedError(
-        LACANCHA_PROVIDER_ID,
-        `Encrypted DASH (.mpd) stream is not supported: ${browserResult.streamUrl}`,
-      );
-    }
+    await assertManifestHasNoDrm(
+      browserResult.streamUrl,
+      browserResult.headers,
+      deps.fetchFn,
+      signal,
+    );
 
     return {
       streamUrl: browserResult.streamUrl,

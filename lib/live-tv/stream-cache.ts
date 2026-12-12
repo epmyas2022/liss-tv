@@ -9,6 +9,7 @@ export interface CachedStreamEntry {
   contentType: string;
   status: number;
   effectiveUrl: string;
+  streamHeaders?: LiveStreamHeaders;
   contentRange?: string;
   acceptRanges?: string;
   expiresAt: number;
