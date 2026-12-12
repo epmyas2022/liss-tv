@@ -31,5 +31,7 @@ export interface VideoPlayerProps {
   fallbackUrl?: string | null;
   canSwitchToFallback?: boolean;
   onSwitchToFallback?: () => void;
+  onOpenProviders?: () => void;
+  hasAlternateProviderActive?: boolean;
   onErrorCapture?: ReactEventHandler<HTMLElement> | undefined;
 }

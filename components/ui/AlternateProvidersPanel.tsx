@@ -52,17 +52,25 @@ export function AlternateProvidersPanel({
 }: AlternateProvidersPanelProps) {
   const isOverlay = mode === "overlay";
   const panelClasses = isOverlay
-    ? "w-[360px] max-w-[92vw] max-h-[72vh] flex flex-col rounded-2xl bg-[#131519]/95 border border-white/[0.10] shadow-[0_24px_64px_rgba(0,0,0,0.88)] backdrop-blur-xl overflow-hidden text-left"
+    ? "fixed inset-x-0 bottom-0 sm:inset-y-0 sm:right-0 sm:left-auto z-50 w-full sm:w-[390px] max-h-[78dvh] sm:max-h-none flex flex-col rounded-t-3xl sm:rounded-none bg-[#0f1115]/96 border-t sm:border-t-0 sm:border-l border-white/[0.10] shadow-[0_-16px_48px_rgba(0,0,0,0.85)] sm:shadow-[-24px_0_64px_rgba(0,0,0,0.88)] backdrop-blur-2xl overflow-hidden text-left"
     : "w-full max-w-xl flex flex-col rounded-2xl bg-[#131519]/90 border border-white/[0.09] shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-xl overflow-hidden text-left";
 
   const panelBody = (
     <div
       className={panelClasses}
-      role="region"
+      role="dialog"
+      aria-modal={isOverlay || undefined}
       aria-label="Fuentes alternativas disponibles"
     >
+      {/* Mobile drag handle */}
+      {isOverlay && (
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+          <div className="w-10 h-1 rounded-full bg-white/20" />
+        </div>
+      )}
+
       {/* Header */}
-      <div className="px-5 py-4 border-b border-white/[0.07] bg-gradient-to-b from-white/[0.04] to-transparent flex items-center justify-between gap-3">
+      <div className="px-5 py-4 border-b border-white/[0.07] bg-gradient-to-b from-white/[0.03] to-transparent flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-[#e50914]/15 border border-[#e50914]/30">
@@ -268,10 +276,10 @@ export function AlternateProvidersPanel({
     return (
       <>
         <div
-          className="fixed inset-0 z-10 bg-black/45 backdrop-blur-[2px]"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[3px] transition-opacity"
           onClick={onClose}
         />
-        <div className="relative z-20">{panelBody}</div>
+        {panelBody}
       </>
     );
   }

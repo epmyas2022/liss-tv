@@ -10,7 +10,7 @@ import {
 
 import { useState, useRef, useEffect } from "react";
 
-import { ArrowLeftRight, Maximize2, Minimize2 } from "lucide-react";
+import { ArrowLeftRight, Maximize2, Minimize2, Server } from "lucide-react";
 import {
   DefaultVideoLayout,
   defaultLayoutIcons,
@@ -41,6 +41,8 @@ export default function MobileAndDeskPlayer({
   onErrorCapture,
   canSwitchToFallback,
   onSwitchToFallback,
+  onOpenProviders,
+  hasAlternateProviderActive,
 }: VideoPlayerProps) {
   const [isFullScreenIOS, setIsFullScreenIOS] = useState(false);
   const initialSeekDoneRef = useRef(startTime <= 0);
@@ -89,6 +91,29 @@ export default function MobileAndDeskPlayer({
       >
         <ArrowLeftRight size={19} />
       </button>
+    ) : null;
+
+  const providersButton = onOpenProviders ? (
+    <button
+      type="button"
+      onClick={onOpenProviders}
+      className="vds-button relative"
+      aria-label="Cambiar servidor o proveedor"
+      title="Cambiar servidor o proveedor"
+    >
+      <Server size={19} />
+      {hasAlternateProviderActive && (
+        <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#e50914]" />
+      )}
+    </button>
+  ) : null;
+
+  const extraControls =
+    fallbackButton || providersButton ? (
+      <>
+        {providersButton}
+        {fallbackButton}
+      </>
     ) : null;
 
   return (
@@ -200,7 +225,7 @@ export default function MobileAndDeskPlayer({
               thumbnails={thumbnails}
               icons={defaultLayoutIcons}
               slots={{
-                beforeFullscreenButton: fallbackButton,
+                beforeFullscreenButton: extraControls,
                 fullscreenButton: !canFullscreen ? (
                   <button
                     onClick={() => setIsFullScreenIOS(!isFullScreenIOS)}
@@ -217,7 +242,7 @@ export default function MobileAndDeskPlayer({
                 smallLayout: {
                   beforeFullscreenButton: (
                     <>
-                      {fallbackButton}
+                      {extraControls}
                       <PictureInPictureButton />
                     </>
                   ),

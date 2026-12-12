@@ -13,6 +13,7 @@ import {
   ArrowLeftRight,
   Play,
   Pause,
+  Server,
   SkipBack,
   SkipForward,
   Volume2,
@@ -186,6 +187,8 @@ export default function SmartTvPlayer({
   onErrorCapture,
   canSwitchToFallback,
   onSwitchToFallback,
+  onOpenProviders,
+  hasAlternateProviderActive,
 }: VideoPlayerProps) {
   const internalRef = useRef<MediaPlayerInstance | null>(null);
   const playerRef =
@@ -519,6 +522,23 @@ export default function SmartTvPlayer({
                   label="Cambiar a fuente alternativa"
                   onPress={() => {
                     onSwitchToFallback();
+                    revealControls();
+                  }}
+                />
+              )}
+              {onOpenProviders && (
+                <ControlButton
+                  icon={
+                    <span className="relative inline-flex items-center justify-center">
+                      <Server size={18} />
+                      {hasAlternateProviderActive && (
+                        <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#e50914]" />
+                      )}
+                    </span>
+                  }
+                  label="Cambiar proveedor"
+                  onPress={() => {
+                    onOpenProviders();
                     revealControls();
                   }}
                 />

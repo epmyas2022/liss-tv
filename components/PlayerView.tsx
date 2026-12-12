@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
-import { AlertTriangle, ArrowLeft, RefreshCw, Server } from "lucide-react";
+import { AlertTriangle, ArrowLeft, RefreshCw } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -104,7 +104,6 @@ export function PlayerView() {
   const isProvidersPanelOpen = isCurrentAltState ? altState.isOpen : false;
   const resolvingProvider = isCurrentAltState ? altState.resolvingProvider : null;
   const activeStreamProvider = isCurrentAltState ? altState.activeProvider : null;
-  const activeStreamProviderName = isCurrentAltState ? altState.activeProviderName : null;
   const itemErrors = isCurrentAltState ? altState.itemErrors : {};
   const overrideStartTime = isCurrentAltState ? altState.overrideStartTime : null;
   const lastSavedTimeRef = useRef<number>(moviePreview?.startTime || 0);
@@ -598,69 +597,22 @@ export function PlayerView() {
   return (
     <div className="h-dvh bg-black flex flex-col justify-center px-2 py-2 relative">
       <FocusContextProvider condition={true}>
-        <div className="absolute top-0 left-0 w-full z-20 p-5 flex items-start justify-start pointer-events-none">
-          <div className="pointer-events-auto flex flex-col items-start gap-3">
-            <div className="flex items-center gap-2.5">
-              <FocusElementProvider
-                className="rounded-full"
-                strokeSize={0}
-                styleFocus={{ outline: "2px solid #e50914" }}
-                onEnterPress={() => router.back()}
+        <div className="absolute top-0 left-0 w-full z-20 p-5 pointer-events-none">
+          <div className="pointer-events-auto inline-flex">
+            <FocusElementProvider
+              className="rounded-full"
+              strokeSize={0}
+              styleFocus={{ outline: "2px solid #e50914" }}
+              onEnterPress={() => router.back()}
+            >
+              <button
+                onClick={() => router.back()}
+                className="cursor-pointer w-9 h-9 rounded-full bg-black/45 hover:bg-black/75 border border-white/15 backdrop-blur-md flex items-center justify-center text-white transition"
+                aria-label="Volver"
               >
-                <button
-                  onClick={() => router.back()}
-                  className="cursor-pointer w-9 h-9 rounded-full bg-black/50 hover:bg-black/80 border border-white/15 backdrop-blur-md flex items-center justify-center text-white transition"
-                  aria-label="Volver"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-              </FocusElementProvider>
-
-              <FocusElementProvider
-                className="rounded-full"
-                strokeSize={0}
-                styleFocus={{ outline: "2px solid #e50914" }}
-                onEnterPress={handleToggleProvidersPanel}
-              >
-                <button
-                  type="button"
-                  onClick={handleToggleProvidersPanel}
-                  className={`cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs sm:text-sm font-medium backdrop-blur-md transition-all ${
-                    isProvidersPanelOpen
-                      ? "bg-[#131519]/95 border-[#e50914]/60 text-white shadow-lg"
-                      : "bg-black/50 hover:bg-black/80 border-white/15 text-white/90 hover:text-white"
-                  }`}
-                >
-                  <Server className="w-3.5 h-3.5 text-[#e50914]" />
-                  <span>
-                    {activeStreamProviderName
-                      ? activeStreamProviderName
-                      : "Cambiar fuente"}
-                  </span>
-                  {activeStreamProviderName && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#e50914]" />
-                  )}
-                </button>
-              </FocusElementProvider>
-            </div>
-
-            {isProvidersPanelOpen && (
-              <AlternateProvidersPanel
-                mode="overlay"
-                contentTitle={moviePreview.title}
-                alternatives={alternatives}
-                loading={loadingAlternatives}
-                searchError={alternativesError}
-                resolvingProvider={resolvingProvider}
-                activeProvider={activeStreamProvider}
-                itemErrors={itemErrors}
-                onSelect={handleSelectAlternateProvider}
-                onRetrySearch={() =>
-                  moviePreview && void loadAlternativesForPreview(moviePreview, true)
-                }
-                onClose={() => setAltState((prev) => ({ ...prev, isOpen: false }))}
-              />
-            )}
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            </FocusElementProvider>
           </div>
         </div>
 
@@ -687,6 +639,8 @@ export function PlayerView() {
           title={moviePreview.title}
           poster={moviePreview.backgroundImage || moviePreview.image}
           fallback={fallback}
+          onOpenProviders={handleToggleProvidersPanel}
+          hasAlternateProviderActive={Boolean(activeStreamProvider)}
         >
           {moviePreview.next && (
             <NextEpisode
@@ -696,6 +650,24 @@ export function PlayerView() {
             />
           )}
         </VideoPlayer>
+
+        {isProvidersPanelOpen && (
+          <AlternateProvidersPanel
+            mode="overlay"
+            contentTitle={moviePreview.title}
+            alternatives={alternatives}
+            loading={loadingAlternatives}
+            searchError={alternativesError}
+            resolvingProvider={resolvingProvider}
+            activeProvider={activeStreamProvider}
+            itemErrors={itemErrors}
+            onSelect={handleSelectAlternateProvider}
+            onRetrySearch={() =>
+              moviePreview && void loadAlternativesForPreview(moviePreview, true)
+            }
+            onClose={() => setAltState((prev) => ({ ...prev, isOpen: false }))}
+          />
+        )}
       </FocusContextProvider>
     </div>
   );
