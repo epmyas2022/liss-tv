@@ -34,4 +34,15 @@ describe("maintain-m3u CLI arg parser", () => {
 
     assert.throws(() => parseMaintainArgs(["--unknown-flag"]));
   });
+
+  it("parses --min-throughput and --no-min-throughput flags", () => {
+    const defaults = parseMaintainArgs([]);
+    assert.equal(defaults.minThroughputKbps, 800);
+
+    const custom = parseMaintainArgs(["--min-throughput", "1200"]);
+    assert.equal(custom.minThroughputKbps, 1200);
+
+    const disabled = parseMaintainArgs(["--no-min-throughput"]);
+    assert.equal(disabled.minThroughputKbps, undefined);
+  });
 });

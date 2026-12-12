@@ -21,6 +21,21 @@ export interface RankedWinner {
 
 export const DEFAULT_MAX_SOURCES_PER_CHANNEL = 3;
 
+const HEALTHY_LATENCY_THRESHOLD_MS = 2_500;
+const MAX_LATENCY_BONUS = 30;
+const BASE_SLOW_LATENCY_PENALTY = 15;
+const MAX_EXTRA_SLOW_LATENCY_PENALTY = 35;
+const SLOW_LATENCY_PENALTY_PER_SECOND = 10;
+const THROUGHPUT_CAP_KBPS = 5_000;
+const LOW_THROUGHPUT_THRESHOLD_KBPS = 1_500;
+const MAX_THROUGHPUT_BONUS = 35;
+const MIN_LOW_THROUGHPUT_PENALTY = 10;
+const MAX_EXTRA_LOW_THROUGHPUT_PENALTY = 20;
+const HLS_FORMAT_BONUS = 15;
+const AFFINITY_SCORE_WEIGHT = 5;
+const QUALITY_TIER_BONUS_WEIGHT = 8;
+const DEAD_CANDIDATE_SCORE = -10_000;
+
 function extractHostname(url: string): string | null {
   try {
     return new URL(url).hostname.toLowerCase();
@@ -29,10 +44,65 @@ function extractHostname(url: string): string | null {
   }
 }
 
+function computeLatencyPoints(durationMs: number): number {
+  if (!Number.isFinite(durationMs) || durationMs < 0) {
+    return 0;
+  }
+  if (durationMs <= HEALTHY_LATENCY_THRESHOLD_MS) {
+    return MAX_LATENCY_BONUS * (1 - durationMs / HEALTHY_LATENCY_THRESHOLD_MS);
+  }
+  const excessSeconds = (durationMs - HEALTHY_LATENCY_THRESHOLD_MS) / 1_000;
+  return -(
+    BASE_SLOW_LATENCY_PENALTY +
+    Math.min(MAX_EXTRA_SLOW_LATENCY_PENALTY, excessSeconds * SLOW_LATENCY_PENALTY_PER_SECOND)
+  );
+}
+
+function computeThroughputPoints(throughputKbps?: number): number {
+  if (throughputKbps === undefined || !Number.isFinite(throughputKbps) || throughputKbps < 0) {
+    return 0;
+  }
+  if (throughputKbps < LOW_THROUGHPUT_THRESHOLD_KBPS) {
+    const deficitRatio =
+      (LOW_THROUGHPUT_THRESHOLD_KBPS - throughputKbps) / LOW_THROUGHPUT_THRESHOLD_KBPS;
+    return -(MIN_LOW_THROUGHPUT_PENALTY + deficitRatio * MAX_EXTRA_LOW_THROUGHPUT_PENALTY);
+  }
+  const cappedThroughput = Math.min(THROUGHPUT_CAP_KBPS, throughputKbps);
+  return (cappedThroughput / THROUGHPUT_CAP_KBPS) * MAX_THROUGHPUT_BONUS;
+}
+
+/**
+ * Scores an alive stream candidate prioritizing playback fluidity (low latency
+ * and healthy measured throughput) while retaining quality tier, HLS, and affinity signals.
+ */
+export function computeFluidityScore(candidate: ProbedCatalogCandidate): number {
+  if (!candidate.probe.alive) {
+    return DEAD_CANDIDATE_SCORE;
+  }
+
+  const effectiveHeight = resolveEffectiveHeight(
+    candidate.probe.entry,
+    candidate.probe.resolutionHeight,
+  );
+  const tier = classifyQualityTier(effectiveHeight);
+
+  const latencyPoints = computeLatencyPoints(candidate.probe.durationMs);
+  const throughputPoints = computeThroughputPoints(candidate.probe.throughputKbps);
+  const formatBonus = candidate.probe.format === "hls" ? HLS_FORMAT_BONUS : 0;
+  const affinityBonus = candidate.affinityScore * AFFINITY_SCORE_WEIGHT;
+  const qualityBonus = qualityTierRank(tier) * QUALITY_TIER_BONUS_WEIGHT;
+
+  return latencyPoints + throughputPoints + formatBonus + affinityBonus + qualityBonus;
+}
+
+interface ScoredWinner extends RankedWinner {
+  fluidityScore: number;
+}
+
 export function rankCandidates(
   candidates: ProbedCatalogCandidate[],
 ): RankedWinner[] {
-  const scored: RankedWinner[] = [];
+  const scored: ScoredWinner[] = [];
 
   for (const candidate of candidates) {
     if (!candidate.probe.alive) continue;
@@ -41,10 +111,14 @@ export function rankCandidates(
       candidate.probe.resolutionHeight,
     );
     const tier = classifyQualityTier(effectiveHeight);
-    scored.push({ candidate, effectiveHeight, tier });
+    const fluidityScore = computeFluidityScore(candidate);
+    scored.push({ candidate, effectiveHeight, tier, fluidityScore });
   }
 
   scored.sort((a, b) => {
+    const scoreDiff = b.fluidityScore - a.fluidityScore;
+    if (scoreDiff !== 0) return scoreDiff;
+
     const tierDiff = qualityTierRank(b.tier) - qualityTierRank(a.tier);
     if (tierDiff !== 0) return tierDiff;
 
@@ -54,14 +128,14 @@ export function rankCandidates(
     const affinityDiff = b.candidate.affinityScore - a.candidate.affinityScore;
     if (affinityDiff !== 0) return affinityDiff;
 
-    const aIsHls = a.candidate.probe.format === "hls" ? 1 : 0;
-    const bIsHls = b.candidate.probe.format === "hls" ? 1 : 0;
-    if (aIsHls !== bIsHls) return bIsHls - aIsHls;
-
     return a.candidate.probe.durationMs - b.candidate.probe.durationMs;
   });
 
-  return scored;
+  return scored.map(({ candidate, effectiveHeight, tier }) => ({
+    candidate,
+    effectiveHeight,
+    tier,
+  }));
 }
 
 export function selectTopCandidates(

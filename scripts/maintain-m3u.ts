@@ -11,6 +11,7 @@ const DEFAULT_REPORT = "data/live-maintenance-report.json";
 const DEFAULT_CONCURRENCY = 16;
 const DEFAULT_TIMEOUT_MS = 7_500;
 const DEFAULT_MAX_LATENCY_MS = 6_000;
+const DEFAULT_MIN_THROUGHPUT_KBPS = 800;
 const DEFAULT_MAX_CANDIDATES_PER_CHANNEL = 25;
 const DEFAULT_MAX_SOURCES_PER_CHANNEL = 3;
 const DEFAULT_MIN_SURVIVAL_RATIO = 0.3;
@@ -22,8 +23,9 @@ export interface MaintainCliOptions extends MaintainOptions {
 export const USAGE_TEXT = [
   "Usage: npm run live:maintain -- [options]",
   "",
-  "Maintains a single consolidated, deduplicated, HD-prioritized Latino/El Salvador M3U playlist",
+  "Maintains a single consolidated, deduplicated, fluidity-first Latino/El Salvador M3U playlist",
   "driven by data/live-catalog.json (falling back to config/live-catalog.default.json).",
+  "Recommended schedule: run via cron every 6-12h with GITHUB_TOKEN set for full discovery.",
   "",
   "Options:",
   "      --catalog <path>           Path to live-catalog JSON (default: data/live-catalog.json -> config/live-catalog.default.json)",
@@ -40,6 +42,8 @@ export const USAGE_TEXT = [
   `  -t, --timeout <ms>             Per-channel probe timeout in ms (default: ${DEFAULT_TIMEOUT_MS})`,
   `      --max-latency <ms>         Reject channels slower than N ms (default: ${DEFAULT_MAX_LATENCY_MS})`,
   "      --no-max-latency           Disable latency filter",
+  `      --min-throughput <kbps>    Reject streams slower than N kbps (default: ${DEFAULT_MIN_THROUGHPUT_KBPS})`,
+  "      --no-min-throughput        Disable minimum throughput filter",
   "      --no-verify-segment        Skip downloading the first media segment",
   "      --token <token>            GitHub token (defaults to GITHUB_TOKEN env var / .env.local)",
   "  -h, --help                     Show this help message",
@@ -94,6 +98,7 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
   let concurrency = DEFAULT_CONCURRENCY;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let maxLatencyMs: number | undefined = DEFAULT_MAX_LATENCY_MS;
+  let minThroughputKbps: number | undefined = DEFAULT_MIN_THROUGHPUT_KBPS;
   let maxCandidatesPerChannel = DEFAULT_MAX_CANDIDATES_PER_CHANNEL;
   let maxSourcesPerChannel = DEFAULT_MAX_SOURCES_PER_CHANNEL;
   let verifySegment = true;
@@ -156,6 +161,12 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
       i = read.nextIndex;
     } else if (arg === "--no-max-latency") {
       maxLatencyMs = undefined;
+    } else if (arg === "--min-throughput") {
+      const read = readFlagValue(argv, i, arg, inlineValue);
+      minThroughputKbps = parsePositiveInt(read.value, arg);
+      i = read.nextIndex;
+    } else if (arg === "--no-min-throughput") {
+      minThroughputKbps = undefined;
     } else if (arg === "--verify-segment") {
       verifySegment = true;
     } else if (arg === "--no-verify-segment") {
@@ -180,6 +191,7 @@ export function parseMaintainArgs(argv: string[]): MaintainCliOptions {
     concurrency,
     timeoutMs,
     maxLatencyMs,
+    minThroughputKbps,
     maxCandidatesPerChannel,
     maxSourcesPerChannel,
     verifySegment,

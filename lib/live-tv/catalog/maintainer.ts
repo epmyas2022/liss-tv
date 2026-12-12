@@ -49,6 +49,7 @@ export interface MaintainOptions {
   concurrency: number;
   timeoutMs: number;
   maxLatencyMs?: number;
+  minThroughputKbps?: number;
   maxCandidatesPerChannel: number;
   maxSourcesPerChannel?: number;
   verifySegment: boolean;
@@ -515,6 +516,7 @@ export async function maintainLiveCatalog(
         fetchFn: deps.fetchFn,
         timeoutMs: options.timeoutMs,
         maxLatencyMs: options.maxLatencyMs,
+        minThroughputKbps: options.minThroughputKbps,
         verifySegment: options.verifySegment,
       });
 

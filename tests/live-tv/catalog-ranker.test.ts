@@ -7,6 +7,8 @@ import {
 } from "@/lib/live-tv/catalog/quality";
 import {
   buildCanonicalOutputEntry,
+  computeFluidityScore,
+  rankCandidates,
   selectBestCandidate,
   selectTopCandidates,
   type ProbedCatalogCandidate,
@@ -39,6 +41,8 @@ const makeCandidate = (
       durationMs: overrides.durationMs ?? 400,
       resolutionHeight: overrides.resolutionHeight,
       bandwidth: overrides.bandwidth,
+      throughputKbps: overrides.throughputKbps,
+      segmentDownloadMs: overrides.segmentDownloadMs,
     },
   };
 };
@@ -168,5 +172,74 @@ describe("quality & HD-first candidate ranker", () => {
         "https://server-a.example/laliga2.m3u8",
       ],
     );
+  });
+
+  it("ranks a fast stable 720p HLS stream above a slow saturated 1080p stream", () => {
+    const fast720p = makeCandidate("ESPN 720p", "https://fast.example/720.m3u8", {
+      format: "hls",
+      resolutionHeight: 720,
+      durationMs: 350,
+      throughputKbps: 6500,
+    });
+    const slow1080p = makeCandidate("ESPN 1080p", "https://slow.example/1080.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 4800,
+      throughputKbps: 900,
+    });
+
+    assert.ok(computeFluidityScore(fast720p) > computeFluidityScore(slow1080p));
+    const ranked = rankCandidates([slow1080p, fast720p]);
+    assert.equal(ranked[0]?.candidate.probe.entry.url, "https://fast.example/720.m3u8");
+  });
+
+  it("prefers 1080p over 720p when both streams are equally fast and stable", () => {
+    const fast720p = makeCandidate("ESPN 720p", "https://cdn-a.example/720.m3u8", {
+      format: "hls",
+      resolutionHeight: 720,
+      durationMs: 400,
+      throughputKbps: 6000,
+    });
+    const fast1080p = makeCandidate("ESPN 1080p", "https://cdn-b.example/1080.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 450,
+      throughputKbps: 6500,
+    });
+
+    const ranked = rankCandidates([fast720p, fast1080p]);
+    assert.equal(ranked[0]?.candidate.probe.entry.url, "https://cdn-b.example/1080.m3u8");
+  });
+
+  it("preserves host diversity in selectTopCandidates when picking backups", () => {
+    const hostA1 = makeCandidate("ESPN", "https://alpha.example/1.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 300,
+      throughputKbps: 6200,
+    });
+    const hostA2 = makeCandidate("ESPN", "https://alpha.example/2.m3u8", {
+      format: "hls",
+      resolutionHeight: 1080,
+      durationMs: 320,
+      throughputKbps: 6100,
+    });
+    const hostB = makeCandidate("ESPN", "https://beta.example/live.m3u8", {
+      format: "hls",
+      resolutionHeight: 720,
+      durationMs: 360,
+      throughputKbps: 5800,
+    });
+    const hostC = makeCandidate("ESPN", "https://gamma.example/live.m3u8", {
+      format: "hls",
+      resolutionHeight: 720,
+      durationMs: 410,
+      throughputKbps: 5400,
+    });
+
+    const selected = selectTopCandidates([hostA1, hostA2, hostB, hostC], 3);
+    assert.equal(selected.length, 3);
+    const hosts = selected.map((winner) => new URL(winner.candidate.probe.entry.url).hostname);
+    assert.deepEqual(hosts, ["alpha.example", "beta.example", "gamma.example"]);
   });
 });
