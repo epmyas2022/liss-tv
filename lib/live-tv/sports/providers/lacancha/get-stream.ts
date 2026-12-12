@@ -252,6 +252,26 @@ export async function getLacanchaStream(
   deps: GetLacanchaStreamDeps,
   signal?: AbortSignal,
 ): Promise<ResolvedSportsStream> {
+  if (/\.m3u8(?:$|\?)/i.test(source.targetUrl)) {
+    const directHeaders: LiveStreamHeaders = {
+      userAgent: BROWSER_UA,
+      referer: `${deps.baseUrl.replace(/\/+$/, "")}/`,
+      origin: new URL(deps.baseUrl).origin,
+    };
+    await assertManifestHasNoDrm(
+      source.targetUrl,
+      directHeaders,
+      deps.fetchFn,
+      signal,
+    );
+    return {
+      streamUrl: source.targetUrl,
+      headers: directHeaders,
+      format: "hls",
+      expiresAt: deps.nowFn() + STREAM_TTL_MS,
+    };
+  }
+
   const httpResult = await tryHttpExtraction(source.targetUrl, deps, signal);
   if (httpResult) {
     return {

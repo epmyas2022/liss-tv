@@ -85,6 +85,67 @@ describe("lacancha provider", () => {
     assert.equal(premier.sources[0].channelHint, "ESPN Deportes");
   });
 
+  it("mapper extracts real Next.js RSC self.__next_f.push agenda payload with embed_url and hlsUrl", () => {
+    const rscPayload = JSON.stringify({
+      agenda: [
+        {
+          key: "futbol",
+          label: { es: "Fútbol" },
+          events: [
+            {
+              id: "33471",
+              name: "Borussia Dortmund vs. FC Augsburg",
+              league: "Bundesliga",
+              posterUrl: "https://static.ppvservices.st/assets/thumb/sample.jpg",
+              startsAtMs: 1797085800000,
+              isLive: true,
+              alwaysLive: false,
+              options: [
+                {
+                  id: "hub:1033471",
+                  embed_name: "ESPN 2",
+                  embed_url: "https://taifood-blog.asia/embed/bundesliga/dor-fca",
+                  channel: { name: "ESPN 2", slug: "espn-2" },
+                },
+                {
+                  id: "gen:espn-direct",
+                  embed_name: "ESPN Directo",
+                  embed_url: null,
+                  hlsUrl: "https://cdn.example.test/live/espn/index.m3u8",
+                  channel: { name: "ESPN", slug: "espn-directo" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const escapedChunk = JSON.stringify(`2c:${rscPayload}`);
+    const rscHtml = `<!DOCTYPE html><html><body><script>self.__next_f.push([1,${escapedChunk}])</script></body></html>`;
+
+    const events = mapLacanchaHtmlToEvents(rscHtml, {
+      baseUrl: "https://lacancha.tv",
+      nowMs: 1797086000000,
+    });
+
+    assert.equal(events.length, 1);
+    assert.equal(events[0].title, "Borussia Dortmund vs. FC Augsburg");
+    assert.equal(events[0].league, "Bundesliga");
+    assert.equal(events[0].isLive, true);
+    assert.equal(events[0].startsAt, new Date(1797085800000).toISOString());
+    assert.equal(events[0].sources.length, 2);
+    assert.equal(
+      events[0].sources[0].targetUrl,
+      "https://taifood-blog.asia/embed/bundesliga/dor-fca",
+    );
+    assert.equal(events[0].sources[0].channelHint, "ESPN 2");
+    assert.equal(
+      events[0].sources[1].targetUrl,
+      "https://cdn.example.test/live/espn/index.m3u8",
+    );
+    assert.equal(events[0].sources[1].channelHint, "ESPN");
+  });
+
   it("getStream resolves direct .m3u8 + Referer/Origin via HTTP without invoking browserExtractor when embed HTML exposes the stream URL", async () => {
     let browserExtractorCalls = 0;
     const browserExtractor: MediaUrlExtractor = async () => {

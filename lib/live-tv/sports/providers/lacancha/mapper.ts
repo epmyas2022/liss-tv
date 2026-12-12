@@ -232,11 +232,255 @@ function hasExplicitLiveFlag(container: Cheerio<AnyNode>): boolean {
   return LIVE_TEXT_REGEX.test(badgeText);
 }
 
+const RSC_PUSH_STRING_REGEX = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
+const AGENDA_KEY_TOKEN = '"agenda":[';
+const DIRECT_HTTP_URL_REGEX = /^https?:\/\//i;
+
+interface LacanchaRscOption {
+  id?: unknown;
+  embed_name?: unknown;
+  embed_url?: unknown;
+  hlsUrl?: unknown;
+  channel?: {
+    name?: unknown;
+    slug?: unknown;
+  } | null;
+}
+
+interface LacanchaRscEvent {
+  id?: unknown;
+  name?: unknown;
+  league?: unknown;
+  posterUrl?: unknown;
+  startsAtMs?: unknown;
+  endsAtMs?: unknown;
+  isLive?: unknown;
+  alwaysLive?: unknown;
+  options?: unknown;
+}
+
+interface LacanchaRscCategory {
+  key?: unknown;
+  label?: { es?: unknown; en?: unknown } | null;
+  events?: unknown;
+}
+
+function extractBalancedJsonArray(text: string, keyToken: string): string | null {
+  const keyIdx = text.indexOf(keyToken);
+  if (keyIdx < 0) {
+    return null;
+  }
+  const arrStart = text.indexOf("[", keyIdx);
+  if (arrStart < 0) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = arrStart; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(arrStart, i + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function decodeRscPayload(html: string): string {
+  const chunks: string[] = [];
+  RSC_PUSH_STRING_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null = RSC_PUSH_STRING_REGEX.exec(html);
+  while (match !== null) {
+    try {
+      const decoded: unknown = JSON.parse(`"${match[1]}"`);
+      if (typeof decoded === "string") {
+        chunks.push(decoded);
+      }
+    } catch {
+      // Skip malformed RSC string chunks
+    }
+    match = RSC_PUSH_STRING_REGEX.exec(html);
+  }
+  return chunks.join("");
+}
+
+function asNonEmptyStr(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = normalizeWhitespace(value);
+  return trimmed.length > 0 && trimmed !== "$undefined" ? trimmed : undefined;
+}
+
+function mapRscAgendaToEvents(
+  html: string,
+  options: MapLacanchaOptions,
+  nowMs: number,
+): LiveSportsEvent[] {
+  const decoded = decodeRscPayload(html);
+  if (!decoded) {
+    return [];
+  }
+  const agendaJson = extractBalancedJsonArray(decoded, AGENDA_KEY_TOKEN);
+  if (!agendaJson) {
+    return [];
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(agendaJson);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+
+  const events: LiveSportsEvent[] = [];
+  const seenEventIds = new Set<string>();
+
+  for (const rawCategory of parsed) {
+    if (!rawCategory || typeof rawCategory !== "object") {
+      continue;
+    }
+    const category = rawCategory as LacanchaRscCategory;
+    if (!Array.isArray(category.events)) {
+      continue;
+    }
+
+    for (const rawEvent of category.events) {
+      if (!rawEvent || typeof rawEvent !== "object") {
+        continue;
+      }
+      const ev = rawEvent as LacanchaRscEvent;
+      if (ev.alwaysLive === true) {
+        continue;
+      }
+
+      const title = asNonEmptyStr(ev.name);
+      if (!title) {
+        continue;
+      }
+
+      const rawId = asNonEmptyStr(ev.id);
+      const rawOptions = Array.isArray(ev.options) ? ev.options : [];
+      const sources: SportsSourceRef[] = [];
+      const seenUrls = new Set<string>();
+
+      for (let i = 0; i < rawOptions.length; i += 1) {
+        const rawOpt = rawOptions[i];
+        if (!rawOpt || typeof rawOpt !== "object") {
+          continue;
+        }
+        const opt = rawOpt as LacanchaRscOption;
+        const hlsUrl = asNonEmptyStr(opt.hlsUrl);
+        const embedUrl = asNonEmptyStr(opt.embed_url);
+        const rawTarget =
+          (hlsUrl && DIRECT_HTTP_URL_REGEX.test(hlsUrl) ? hlsUrl : undefined) ??
+          (embedUrl && DIRECT_HTTP_URL_REGEX.test(embedUrl) ? embedUrl : undefined) ??
+          (rawId ? `/es/ver/${rawId}` : undefined);
+
+        const targetUrl = resolveAbsoluteUrl(rawTarget, options.baseUrl);
+        if (!targetUrl || seenUrls.has(targetUrl)) {
+          continue;
+        }
+        seenUrls.add(targetUrl);
+
+        const channelName =
+          opt.channel && typeof opt.channel === "object"
+            ? asNonEmptyStr(opt.channel.name)
+            : undefined;
+        const label =
+          asNonEmptyStr(opt.embed_name) ||
+          channelName ||
+          `Opción ${i + 1}`;
+        const channelHint = deriveChannelHint(channelName, label);
+        const sourceId = buildDeterministicId(
+          `source:${targetUrl}:${label.toLowerCase()}`,
+        );
+
+        sources.push({
+          id: sourceId,
+          providerId: LACANCHA_PROVIDER_ID,
+          label,
+          targetUrl,
+          ...(channelHint ? { channelHint } : {}),
+        });
+      }
+
+      if (sources.length === 0) {
+        continue;
+      }
+
+      const startsAtMs =
+        typeof ev.startsAtMs === "number" && Number.isFinite(ev.startsAtMs) && ev.startsAtMs > 0
+          ? ev.startsAtMs
+          : undefined;
+      const startsAt = startsAtMs !== undefined ? new Date(startsAtMs).toISOString() : undefined;
+      const isLive = resolveIsLive(ev.isLive === true, startsAt, nowMs);
+      const league =
+        asNonEmptyStr(ev.league) ||
+        (category.label && typeof category.label === "object"
+          ? asNonEmptyStr(category.label.es)
+          : undefined);
+      const logo = resolveAbsoluteUrl(asNonEmptyStr(ev.posterUrl), options.baseUrl);
+
+      const eventId = buildDeterministicId(
+        `event:${rawId ?? title.toLowerCase()}:${startsAt ?? ""}:${sources[0].targetUrl}`,
+      );
+      if (seenEventIds.has(eventId)) {
+        continue;
+      }
+      seenEventIds.add(eventId);
+
+      events.push({
+        id: eventId,
+        providerId: LACANCHA_PROVIDER_ID,
+        title,
+        ...(league ? { league } : {}),
+        ...(startsAt ? { startsAt } : {}),
+        isLive,
+        logo,
+        sources,
+      });
+    }
+  }
+
+  return events;
+}
+
 export function mapLacanchaHtmlToEvents(
   html: string,
   options: MapLacanchaOptions,
 ): LiveSportsEvent[] {
   const nowMs = options.nowMs ?? Date.now();
+
+  const rscEvents = mapRscAgendaToEvents(html, options, nowMs);
+  if (rscEvents.length > 0) {
+    return rscEvents;
+  }
+
   const $ = load(html);
 
   let containers = $(EVENT_CONTAINER_SELECTORS);
