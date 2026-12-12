@@ -11,7 +11,6 @@ export const DEFAULT_PLAYWRIGHT_TIMEOUT_MS = 15_000;
 const SEMAPHORE_GLOBAL_KEY = Symbol.for("liss-tv.playwright-semaphore");
 
 const CHROMIUM_LAUNCH_ARGS = [
-  "--headless=new",
   "--no-sandbox",
   "--disable-dev-shm-usage",
   "--disable-blink-features=AutomationControlled",
@@ -280,6 +279,7 @@ export interface PlaywrightBrowserLike {
 export interface PlaywrightExtractorDeps {
   launchBrowser?: (options: {
     headless: boolean;
+    channel?: string;
     args: string[];
   }) => Promise<PlaywrightBrowserLike>;
   semaphore?: PlaywrightSemaphore;
@@ -317,7 +317,11 @@ export function extractMediaUrlWithPlaywright(
 
     const launchBrowser =
       deps?.launchBrowser ??
-      (async (launchOptions: { headless: boolean; args: string[] }) => {
+      (async (launchOptions: {
+        headless: boolean;
+        channel?: string;
+        args: string[];
+      }) => {
         const { chromium } = await import("playwright");
         return chromium.launch(launchOptions);
       });
@@ -377,7 +381,8 @@ export function extractMediaUrlWithPlaywright(
 
     try {
       browser = await launchBrowser({
-        headless: false,
+        headless: true,
+        channel: "chromium",
         args: CHROMIUM_LAUNCH_ARGS,
       });
       if (combinedSignal.aborted) {
