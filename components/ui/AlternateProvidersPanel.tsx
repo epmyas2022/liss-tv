@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { AlertCircle, Check, Film, Play, RefreshCw, Server, X } from "lucide-react";
+import { Check, Film, Play, RefreshCw, X } from "lucide-react";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { Spinner } from "./Spinner";
@@ -20,14 +20,24 @@ export interface AlternateProvidersPanelProps {
   onClose?: () => void;
 }
 
-function SkeletonCard() {
+function InlineSkeletonCard() {
   return (
-    <div className="relative overflow-hidden flex items-center gap-3.5 p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.06]">
-      <div className="w-11 h-16 rounded-lg bg-white/[0.07] shrink-0" />
-      <div className="flex-1 min-w-0 space-y-2 py-1">
-        <div className="h-3 w-20 rounded-full bg-white/[0.09]" />
-        <div className="h-4 w-3/4 rounded bg-white/[0.07]" />
-        <div className="h-2.5 w-12 rounded bg-white/[0.05]" />
+    <div className="relative overflow-hidden rounded-md bg-white/[0.06] aspect-[16/10] w-full">
+      <div
+        className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/[0.08] to-transparent"
+        style={{ animation: "shimmer 1.6s infinite" }}
+      />
+    </div>
+  );
+}
+
+function OverlaySkeletonRow() {
+  return (
+    <div className="relative overflow-hidden flex items-center gap-3.5 py-3 px-2 rounded-lg">
+      <div className="w-12 h-16 rounded bg-white/[0.08] shrink-0" />
+      <div className="flex-1 min-w-0 space-y-2">
+        <div className="h-3.5 w-24 rounded bg-white/[0.09]" />
+        <div className="h-3 w-3/4 rounded bg-white/[0.06]" />
       </div>
       <div
         className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/[0.07] to-transparent"
@@ -50,118 +60,54 @@ export function AlternateProvidersPanel({
   onRetrySearch,
   onClose,
 }: AlternateProvidersPanelProps) {
-  const isOverlay = mode === "overlay";
-  const panelClasses = isOverlay
-    ? "fixed inset-x-0 bottom-0 sm:inset-y-0 sm:right-0 sm:left-auto z-50 w-full sm:w-[390px] max-h-[78dvh] sm:max-h-none flex flex-col rounded-t-3xl sm:rounded-none bg-[#0f1115]/96 border-t sm:border-t-0 sm:border-l border-white/[0.10] shadow-[0_-16px_48px_rgba(0,0,0,0.85)] sm:shadow-[-24px_0_64px_rgba(0,0,0,0.88)] backdrop-blur-2xl overflow-hidden text-left"
-    : "w-full max-w-xl flex flex-col rounded-2xl bg-[#131519]/90 border border-white/[0.09] shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-xl overflow-hidden text-left";
-
-  const panelBody = (
-    <div
-      className={panelClasses}
-      role="dialog"
-      aria-modal={isOverlay || undefined}
-      aria-label="Fuentes alternativas disponibles"
-    >
-      {/* Mobile drag handle */}
-      {isOverlay && (
-        <div className="sm:hidden flex justify-center pt-2.5 pb-1">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-white/[0.07] bg-gradient-to-b from-white/[0.03] to-transparent flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-[#e50914]/15 border border-[#e50914]/30">
-              <Server className="w-3.5 h-3.5 text-[#e50914]" />
-            </span>
-            <h2 className="text-sm font-semibold tracking-tight text-white">
-              Cambiar fuente de video
-            </h2>
-          </div>
-          {contentTitle && (
-            <p className="text-xs text-gray-400 truncate mt-1 pl-8">
-              {contentTitle}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
+  // ── INLINE MODE (Error Screen): Borderless Netflix/Prime editorial rail ──
+  if (mode === "inline") {
+    return (
+      <section
+        className="w-full text-left"
+        aria-label="Disponible en otros servidores"
+      >
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h2 className="text-sm sm:text-base font-medium tracking-wide text-white/80">
+            {loading
+              ? "Buscando fuentes disponibles..."
+              : alternatives.length > 0
+                ? "Disponible en otros servidores"
+                : "Otros servidores"}
+          </h2>
           {onRetrySearch && !loading && (
             <FocusElementProvider
-              className="rounded-lg"
+              className="rounded-md"
               strokeSize={0}
-              styleFocus={{ outline: "2px solid #e50914" }}
+              styleFocus={{ outline: "2px solid #ffffff", outlineOffset: "2px" }}
               onEnterPress={onRetrySearch}
             >
               <button
                 type="button"
                 onClick={onRetrySearch}
-                title="Volver a buscar"
-                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-white/60 hover:text-white transition cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-            </FocusElementProvider>
-          )}
-          {onClose && (
-            <FocusElementProvider
-              className="rounded-lg"
-              strokeSize={0}
-              styleFocus={{ outline: "2px solid #e50914" }}
-              onEnterPress={onClose}
-            >
-              <button
-                type="button"
-                onClick={onClose}
-                title="Cerrar"
-                className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
+                <span>Actualizar</span>
               </button>
             </FocusElementProvider>
           )}
         </div>
-      </div>
 
-      {/* Content */}
-      <div className="p-4 overflow-y-auto custom-scrollbar">
         {loading ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2 text-xs text-gray-400 pb-1">
-              <Spinner size="sm" className="!w-3.5 !h-3.5" />
-              <span>Buscando en otros servidores...</span>
-            </div>
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+            <InlineSkeletonCard />
+            <InlineSkeletonCard />
+            <InlineSkeletonCard />
           </div>
         ) : searchError ? (
-          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-            <span>{searchError}</span>
-          </div>
+          <p className="text-sm text-white/50">{searchError}</p>
         ) : alternatives.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-7 px-4 text-center gap-2">
-            <div className="w-10 h-10 rounded-full bg-white/[0.05] border border-white/[0.08] flex items-center justify-center">
-              <Film className="w-4 h-4 text-gray-400" />
-            </div>
-            <p className="text-sm font-medium text-gray-200">
-              Sin coincidencias disponibles
-            </p>
-            <p className="text-xs text-gray-500 max-w-xs">
-              No encontramos este título en los demás servidores habilitados en este momento.
-            </p>
-          </div>
+          <p className="text-sm text-white/45">
+            No encontramos este título en otros servidores por ahora.
+          </p>
         ) : (
-          <ul
-            className={
-              isOverlay
-                ? "flex flex-col gap-2.5"
-                : "grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-            }
-          >
+          <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
             {alternatives.map((item) => {
               const isResolving = resolvingProvider === item.provider;
               const isActive = activeProvider === item.provider;
@@ -171,11 +117,11 @@ export function AlternateProvidersPanel({
               return (
                 <li key={`${item.provider}:${item.link}`}>
                   <FocusElementProvider
-                    className="rounded-xl"
+                    className="rounded-md"
                     strokeSize={0}
                     styleFocus={{
-                      outline: "2px solid #e50914",
-                      outlineOffset: "1px",
+                      outline: "2px solid #ffffff",
+                      outlineOffset: "3px",
                     }}
                     onEnterPress={() => {
                       if (!isDisabled) onSelect(item);
@@ -185,18 +131,199 @@ export function AlternateProvidersPanel({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onSelect(item)}
-                      className={`group w-full text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3.5 ${
+                      className={`group relative w-full text-left rounded-md overflow-hidden bg-[#16181d] transition-transform duration-200 ${
+                        isDisabled && !isResolving
+                          ? "opacity-45 cursor-not-allowed"
+                          : "cursor-pointer hover:scale-[1.03] focus:outline-none"
+                      }`}
+                    >
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-white/[0.04]">
+                        {item.image ? (
+                          <Image
+                            src={item.image}
+                            alt={item.title}
+                            fill
+                            sizes="(max-width: 640px) 50vw, 240px"
+                            unoptimized
+                            className="object-cover transition-transform duration-300 group-hover:scale-105 opacity-85 group-hover:opacity-100"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Film className="w-6 h-6 text-white/20" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+
+                        {/* Center play/loading indicator on hover or active */}
+                        <div
+                          className={`absolute inset-0 flex items-center justify-center transition-opacity duration-200 ${
+                            isResolving
+                              ? "opacity-100 bg-black/50"
+                              : "opacity-0 group-hover:opacity-100"
+                          }`}
+                        >
+                          {isResolving ? (
+                            <Spinner size="sm" />
+                          ) : (
+                            <span className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-xl">
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Provider label at bottom-left */}
+                        <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white tracking-wide">
+                              {item.providerName}
+                            </p>
+                            <p className="text-[11px] text-white/65 truncate">
+                              {item.title}
+                            </p>
+                          </div>
+                          {item.year && (
+                            <span className="text-[10px] text-white/50 shrink-0">
+                              {item.year}
+                            </span>
+                          )}
+                        </div>
+
+                        {isActive && (
+                          <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-white text-black flex items-center justify-center">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </div>
+
+                      {itemError && (
+                        <div className="px-3 py-2 bg-black/90 border-t border-white/10">
+                          <p className="text-[11px] text-red-400 line-clamp-2">
+                            {itemError}
+                          </p>
+                        </div>
+                      )}
+                    </button>
+                  </FocusElementProvider>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    );
+  }
+
+  // ── OVERLAY MODE (In-player): Mobile bottom-sheet / Desktop & TV side drawer ──
+  const drawerBody = (
+    <div
+      className="fixed inset-x-0 bottom-0 sm:inset-y-0 sm:right-0 sm:left-auto z-50 w-full sm:w-[360px] max-h-[76dvh] sm:max-h-none flex flex-col rounded-t-2xl sm:rounded-none bg-[#0c0d10]/96 border-t sm:border-t-0 sm:border-l border-white/[0.08] shadow-2xl backdrop-blur-2xl overflow-hidden text-left"
+      role="dialog"
+      aria-modal={true}
+      aria-label="Cambiar servidor"
+    >
+      <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+        <div className="w-9 h-1 rounded-full bg-white/20" />
+      </div>
+
+      <div className="px-6 py-5 border-b border-white/[0.07] flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-white tracking-tight">
+            Servidores
+          </h2>
+          {contentTitle && (
+            <p className="text-xs text-white/50 truncate mt-0.5">
+              {contentTitle}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {onRetrySearch && !loading && (
+            <FocusElementProvider
+              className="rounded-full"
+              strokeSize={0}
+              styleFocus={{ outline: "2px solid #ffffff" }}
+              onEnterPress={onRetrySearch}
+            >
+              <button
+                type="button"
+                onClick={onRetrySearch}
+                title="Actualizar"
+                className="p-2 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            </FocusElementProvider>
+          )}
+          {onClose && (
+            <FocusElementProvider
+              className="rounded-full"
+              strokeSize={0}
+              styleFocus={{ outline: "2px solid #ffffff" }}
+              onEnterPress={onClose}
+            >
+              <button
+                type="button"
+                onClick={onClose}
+                title="Cerrar"
+                className="p-2 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </FocusElementProvider>
+          )}
+        </div>
+      </div>
+
+      <div className="px-4 py-3 overflow-y-auto custom-scrollbar flex-1">
+        {loading ? (
+          <div className="space-y-1">
+            <OverlaySkeletonRow />
+            <OverlaySkeletonRow />
+            <OverlaySkeletonRow />
+          </div>
+        ) : searchError ? (
+          <p className="px-2 py-4 text-xs text-red-400">{searchError}</p>
+        ) : alternatives.length === 0 ? (
+          <p className="px-2 py-8 text-center text-sm text-white/50">
+            No hay otros servidores disponibles para este título.
+          </p>
+        ) : (
+          <ul className="divide-y divide-white/[0.06]">
+            {alternatives.map((item) => {
+              const isResolving = resolvingProvider === item.provider;
+              const isActive = activeProvider === item.provider;
+              const itemError = itemErrors[item.provider];
+              const isDisabled = Boolean(resolvingProvider);
+
+              return (
+                <li key={`${item.provider}:${item.link}`} className="py-1.5">
+                  <FocusElementProvider
+                    className="rounded-lg"
+                    strokeSize={0}
+                    styleFocus={{
+                      outline: "2px solid #ffffff",
+                      outlineOffset: "-2px",
+                    }}
+                    onEnterPress={() => {
+                      if (!isDisabled) onSelect(item);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => onSelect(item)}
+                      className={`group w-full text-left px-2.5 py-2.5 rounded-lg transition-colors flex items-center gap-3.5 ${
                         isActive
-                          ? "bg-[#e50914]/[0.14] border-[#e50914]/60 shadow-[0_0_24px_rgba(229,9,20,0.18)]"
-                          : "bg-white/[0.03] hover:bg-[#1c1f26] border-white/[0.07] hover:border-white/20"
+                          ? "bg-white/[0.10]"
+                          : "hover:bg-white/[0.06]"
                       } ${
                         isDisabled && !isResolving
                           ? "opacity-45 cursor-not-allowed"
                           : "cursor-pointer"
                       }`}
                     >
-                      {/* Poster Thumbnail */}
-                      <div className="relative w-11 h-16 rounded-lg overflow-hidden bg-white/[0.06] border border-white/[0.08] shrink-0 flex items-center justify-center">
+                      <div className="relative w-11 h-16 rounded overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
                         {item.image ? (
                           <Image
                             src={item.image}
@@ -204,61 +331,39 @@ export function AlternateProvidersPanel({
                             fill
                             sizes="44px"
                             unoptimized
-                            className="object-cover transition-transform duration-300 group-hover:scale-105"
+                            className="object-cover"
                           />
                         ) : (
-                          <Film className="w-4 h-4 text-gray-500" />
+                          <Film className="w-4 h-4 text-white/25" />
                         )}
                       </div>
 
-                      {/* Metadata */}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                              isActive
-                                ? "bg-[#e50914] text-white"
-                                : "bg-white/[0.08] text-gray-200 group-hover:bg-[#e50914]/20 group-hover:text-red-300"
-                            } transition-colors`}
-                          >
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-white">
                             {item.providerName}
                           </span>
                           {item.year && (
-                            <span className="text-[11px] font-medium text-gray-400">
-                              {item.year}
-                            </span>
+                            <span className="text-xs text-white/40">{item.year}</span>
                           )}
                         </div>
-                        <p className="text-sm font-medium text-white truncate mt-1">
+                        <p className="text-xs text-white/60 truncate mt-0.5">
                           {item.title}
                         </p>
-                        {itemError ? (
+                        {itemError && (
                           <p className="text-[11px] text-red-400 mt-1 line-clamp-2">
                             {itemError}
-                          </p>
-                        ) : (
-                          <p className="text-[11px] text-gray-400 mt-0.5">
-                            {isResolving
-                              ? "Cargando fuente..."
-                              : isActive
-                                ? "Reproduciendo ahora"
-                                : "Tocar para reproducir"}
                           </p>
                         )}
                       </div>
 
-                      {/* Action Indicator */}
-                      <div className="shrink-0 pr-0.5">
+                      <div className="shrink-0">
                         {isResolving ? (
-                          <Spinner size="sm" className="!w-5 !h-5" />
+                          <Spinner size="sm" className="!w-4 !h-4" />
                         ) : isActive ? (
-                          <span className="w-7 h-7 rounded-full bg-[#e50914] text-white flex items-center justify-center shadow-lg">
-                            <Check className="w-3.5 h-3.5" />
-                          </span>
+                          <Check className="w-4 h-4 text-white" />
                         ) : (
-                          <span className="w-7 h-7 rounded-full bg-white/[0.06] group-hover:bg-[#e50914] text-gray-300 group-hover:text-white flex items-center justify-center transition-colors">
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          </span>
+                          <Play className="w-4 h-4 text-white/40 group-hover:text-white transition-colors" />
                         )}
                       </div>
                     </button>
@@ -272,17 +377,17 @@ export function AlternateProvidersPanel({
     </div>
   );
 
-  if (isOverlay && onClose) {
+  if (onClose) {
     return (
       <>
         <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[3px] transition-opacity"
+          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]"
           onClick={onClose}
         />
-        {panelBody}
+        {drawerBody}
       </>
     );
   }
 
-  return panelBody;
+  return drawerBody;
 }
