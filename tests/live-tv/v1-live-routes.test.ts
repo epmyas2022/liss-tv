@@ -6,7 +6,7 @@ import {
   resolveV1LiveStreamPayload,
 } from "@/services/v1-live.service";
 import { createLiveStreamGetHandler } from "@/lib/live-tv/stream-handler";
-import { sealLiveToken } from "@/lib/live-tv/token";
+import { openLiveToken, sealLiveToken } from "@/lib/live-tv/token";
 import { V1ApiError } from "@/utils/api-v1";
 import type { LiveChannel, PublicLiveChannel } from "@/lib/live-tv/types";
 
@@ -173,6 +173,101 @@ describe("v1-live.service", () => {
         ),
       (err: unknown) => err instanceof V1ApiError && err.status === 404 && err.code === "NOT_FOUND",
     );
+  });
+
+  it("POST /api/v1/live/stream returns deferred dynamicSourceId entry token without blocking on upstream probe for dynamic channels", async () => {
+    let fetchCalls = 0;
+    const dynamicChannel: LiveChannel = {
+      id: "sports:lacancha:match-99:op1",
+      number: 99,
+      name: "Real Madrid vs Barcelona",
+      group: "Eventos en Vivo",
+      logo: null,
+      playlistId: "sports",
+      playlistName: "Eventos en Vivo",
+      streamUrl: "",
+      headers: {},
+      isDynamic: true,
+    };
+
+    const payload = await resolveV1LiveStreamPayload(
+      { channelId: dynamicChannel.id, mode: "browser", origin: "https://tv.example" },
+      {
+        getChannelById: async (id) => (id === dynamicChannel.id ? dynamicChannel : null),
+        fetchFn: async () => {
+          fetchCalls += 1;
+          throw new Error("Should not probe dynamic channel");
+        },
+        tokenSecret: "unit-secret",
+      },
+    );
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(payload.format, "hls");
+    assert.equal(payload.mimeType, "application/vnd.apple.mpegurl");
+    assert.ok(payload.url.includes("kind=entry"));
+
+    const token = new URL(payload.url).searchParams.get("t");
+    assert.ok(token);
+    const decoded = openLiveToken(token, { secret: "unit-secret" });
+    assert.equal(decoded?.dynamicSourceId, dynamicChannel.id);
+    assert.equal(decoded?.url, undefined);
+  });
+
+  it('GET /api/v1/live/channels pins "Eventos en Vivo" first in categories', async () => {
+    const withSports: PublicLiveChannel[] = [
+      ...SAMPLE_PUBLIC_CHANNELS,
+      {
+        id: "sports:lacancha:m1:op1",
+        number: 4,
+        name: "Boca vs River",
+        group: "Eventos en Vivo",
+        logo: null,
+        playbackUrl: "/api/live/stream?channelId=sports%3Alacancha%3Am1%3Aop1",
+        streamHint: "hls",
+        sources: [
+          {
+            id: "sports:lacancha:m1:op1",
+            playbackUrl: "/api/live/stream?channelId=sports%3Alacancha%3Am1%3Aop1",
+            streamHint: "hls",
+          },
+        ],
+      },
+      {
+        id: "ch-cine",
+        number: 5,
+        name: "Cinecanal",
+        group: "Cine",
+        logo: null,
+        playbackUrl: "/api/live/stream?channelId=ch-cine",
+        streamHint: "hls",
+        sources: [
+          {
+            id: "ch-cine",
+            playbackUrl: "/api/live/stream?channelId=ch-cine",
+            streamHint: "hls",
+          },
+        ],
+      },
+    ];
+
+    const res = await getV1LiveChannelsPayload(
+      {},
+      {
+        getPublicCatalog: async () => ({
+          channels: withSports,
+          partialErrors: [],
+        }),
+      },
+    );
+
+    assert.deepEqual(res.categories, [
+      "Eventos en Vivo",
+      "Cine",
+      "Deportes",
+      "General",
+      "Películas",
+    ]);
   });
 });
 

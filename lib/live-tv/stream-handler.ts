@@ -14,6 +14,8 @@ import {
   LiveStreamCache,
   type CachedStreamEntry,
 } from "@/lib/live-tv/stream-cache";
+import { sportsLiveService } from "@/lib/live-tv/sports/service";
+import type { ResolvedSportsStream } from "@/lib/live-tv/sports/types";
 import { openLiveToken } from "@/lib/live-tv/token";
 import type { LiveChannel, LiveStreamHeaders } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
@@ -25,6 +27,13 @@ const MAX_MANIFEST_BYTES = 512 * 1024;
 const MAX_CACHEABLE_SEGMENT_BYTES = 16 * 1024 * 1024;
 const MPEG_TS_PEEK_BYTES = 564;
 const NO_STORE_CACHE_CONTROL = "no-store, no-cache, must-revalidate";
+const DYNAMIC_SOURCE_PREFIX = "sports:";
+const RETRYABLE_UPSTREAM_AUTH_STATUSES = new Set([401, 403, 410]);
+
+type ResolveDynamicSourceFn = (
+  sourceId: string,
+  options?: { forceRefresh?: boolean },
+) => Promise<ResolvedSportsStream | null>;
 
 const liveAgent = new Agent({
   keepAliveTimeout: 30_000,
@@ -41,6 +50,21 @@ export interface LiveStreamHandlerDeps {
   fetchFn?: typeof fetch;
   tokenSecret?: string;
   streamCache?: LiveStreamCache;
+  resolveDynamicSource?: ResolveDynamicSourceFn;
+}
+
+async function resolveDynamicSourceSafe(
+  resolveDynamicSource: ResolveDynamicSourceFn,
+  sourceId: string,
+  options?: { forceRefresh?: boolean },
+): Promise<ResolvedSportsStream | null> {
+  try {
+    return await resolveDynamicSource(sourceId, options);
+  } catch (error: unknown) {
+    const details = error instanceof Error ? error.message : String(error);
+    console.warn("[live-tv] Failed to resolve dynamic live source:", details);
+    return null;
+  }
 }
 
 function buildUpstreamHeaders(
@@ -189,10 +213,12 @@ function buildRewrittenManifestResponse(
   effectiveUrl: string,
   streamHeaders: LiveStreamHeaders | undefined,
   tokenSecret: string | undefined,
+  dynamicSourceId?: string,
 ): NextResponse {
   const rewritten = rewriteLiveManifest(manifestBody, effectiveUrl, {
     headers: streamHeaders,
     secret: tokenSecret,
+    dynamicSourceId,
   });
   return new NextResponse(rewritten, {
     status: 200,
@@ -235,8 +261,14 @@ async function fetchChannelOrManifestDirect(
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
   tokenSecret: string | undefined,
-  options: { allowMpegTs: boolean; probeOnly: boolean; rawMode?: boolean },
+  options: {
+    allowMpegTs: boolean;
+    probeOnly: boolean;
+    rawMode?: boolean;
+    dynamicSourceId?: string;
+  },
   onCacheableManifest?: (entry: Omit<CachedStreamEntry, "expiresAt">) => void,
+  onUpstreamErrorStatus?: (status: number) => void,
 ): Promise<NextResponse> {
   const { controller, clearConnectTimeout, cleanupAll } =
     createAbortLinkedController(req.signal, MANIFEST_TIMEOUT_MS);
@@ -250,6 +282,7 @@ async function fetchChannelOrManifestDirect(
     });
 
     if (!upstreamRes.ok) {
+      onUpstreamErrorStatus?.(upstreamRes.status);
       await upstreamRes.body?.cancel().catch(() => undefined);
       cleanupAll();
       return NextResponse.json(
@@ -301,7 +334,13 @@ async function fetchChannelOrManifestDirect(
         status: 200,
         effectiveUrl,
       });
-      return buildRewrittenManifestResponse(text, effectiveUrl, streamHeaders, tokenSecret);
+      return buildRewrittenManifestResponse(
+        text,
+        effectiveUrl,
+        streamHeaders,
+        tokenSecret,
+        options.dynamicSourceId,
+      );
     }
 
     const reader = upstreamRes.body.getReader();
@@ -409,7 +448,13 @@ async function fetchChannelOrManifestDirect(
       status: 200,
       effectiveUrl,
     });
-    return buildRewrittenManifestResponse(body, effectiveUrl, streamHeaders, tokenSecret);
+    return buildRewrittenManifestResponse(
+      body,
+      effectiveUrl,
+      streamHeaders,
+      tokenSecret,
+      options.dynamicSourceId,
+    );
   } catch (error: unknown) {
     cleanupAll();
     if (req.signal?.aborted) {
@@ -431,21 +476,60 @@ async function proxyChannelOrManifest(
   fetchFn: typeof fetch,
   tokenSecret: string | undefined,
   streamCache: LiveStreamCache,
-  options: { allowMpegTs: boolean; probeOnly: boolean; rawMode?: boolean },
+  resolveDynamicSource: ResolveDynamicSourceFn,
+  options: {
+    allowMpegTs: boolean;
+    probeOnly: boolean;
+    rawMode?: boolean;
+    dynamicSourceId?: string;
+    retried?: boolean;
+  },
 ): Promise<NextResponse> {
   if (options.probeOnly) {
-    return fetchChannelOrManifestDirect(
+    let upstreamErrorStatus: number | null = null;
+    const response = await fetchChannelOrManifestDirect(
       req,
       targetUrl,
       streamHeaders,
       fetchFn,
       tokenSecret,
       options,
+      undefined,
+      (status) => {
+        upstreamErrorStatus = status;
+      },
     );
+    if (
+      upstreamErrorStatus !== null &&
+      RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
+      options.dynamicSourceId &&
+      !options.retried
+    ) {
+      const refreshed = await resolveDynamicSourceSafe(
+        resolveDynamicSource,
+        options.dynamicSourceId,
+        { forceRefresh: true },
+      );
+      if (!refreshed) {
+        return response;
+      }
+      return proxyChannelOrManifest(
+        req,
+        refreshed.streamUrl,
+        refreshed.headers,
+        fetchFn,
+        tokenSecret,
+        streamCache,
+        resolveDynamicSource,
+        { ...options, retried: true },
+      );
+    }
+    return response;
   }
 
   const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders);
   let directResponse: NextResponse | null = null;
+  let upstreamErrorStatus: number | null = null;
 
   const cached = await streamCache.getOrFetch(cacheKey, "manifest", async () => {
     let cacheableEntry: Omit<CachedStreamEntry, "expiresAt"> | null = null;
@@ -458,6 +542,9 @@ async function proxyChannelOrManifest(
       options,
       (entry) => {
         cacheableEntry = entry;
+      },
+      (status) => {
+        upstreamErrorStatus = status;
       },
     );
     return cacheableEntry;
@@ -473,6 +560,40 @@ async function proxyChannelOrManifest(
       cached.effectiveUrl,
       streamHeaders,
       tokenSecret,
+      options.dynamicSourceId,
+    );
+  }
+
+  if (
+    upstreamErrorStatus !== null &&
+    RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
+    options.dynamicSourceId &&
+    !options.retried
+  ) {
+    streamCache.invalidate(cacheKey);
+    const refreshed = await resolveDynamicSourceSafe(
+      resolveDynamicSource,
+      options.dynamicSourceId,
+      { forceRefresh: true },
+    );
+    if (!refreshed) {
+      return (
+        directResponse ??
+        NextResponse.json(
+          { error: "Upstream live stream error", status: upstreamErrorStatus },
+          { status: 502 },
+        )
+      );
+    }
+    return proxyChannelOrManifest(
+      req,
+      refreshed.streamUrl,
+      refreshed.headers,
+      fetchFn,
+      tokenSecret,
+      streamCache,
+      resolveDynamicSource,
+      { ...options, retried: true },
     );
   }
 
@@ -552,6 +673,7 @@ async function fetchSegmentDirect(
   rangeHeader: string | null,
   fetchFn: typeof fetch,
   tokenSecret: string | undefined,
+  dynamicSourceId?: string,
 ): Promise<NextResponse> {
   const { response: upstreamRes, aborted, lastError } =
     await fetchUpstreamSegmentWithRetry(
@@ -595,6 +717,7 @@ async function fetchSegmentDirect(
       effectiveUrl,
       streamHeaders,
       tokenSecret,
+      dynamicSourceId,
     );
   }
 
@@ -618,7 +741,9 @@ async function proxySegment(
   streamHeaders: LiveStreamHeaders | undefined,
   fetchFn: typeof fetch,
   streamCache: LiveStreamCache,
+  resolveDynamicSource: ResolveDynamicSourceFn,
   tokenSecret?: string,
+  options: { dynamicSourceId?: string; retried?: boolean } = {},
 ): Promise<NextResponse> {
   if (req.signal?.aborted) {
     return new NextResponse(null, { status: 499 });
@@ -627,6 +752,7 @@ async function proxySegment(
   const rangeHeader = req.headers.get("range");
   const cacheKey = buildStreamCacheKey(targetUrl, streamHeaders, rangeHeader);
   let directResponse: NextResponse | null = null;
+  let upstreamErrorStatus: number | null = null;
 
   let cached: CachedStreamEntry | null;
   try {
@@ -652,8 +778,15 @@ async function proxySegment(
       }
 
       if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        upstreamErrorStatus = upstreamRes.status;
         await upstreamRes.body?.cancel().catch(() => undefined);
-        directResponse = new NextResponse(null, { status: upstreamRes.status });
+        directResponse =
+          options.retried && RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamRes.status)
+            ? NextResponse.json(
+                { error: "Upstream live stream error", status: upstreamRes.status },
+                { status: 502 },
+              )
+            : new NextResponse(null, { status: upstreamRes.status });
         return null;
       }
 
@@ -677,6 +810,7 @@ async function proxySegment(
           effectiveUrl,
           streamHeaders,
           tokenSecret,
+          options.dynamicSourceId,
         );
         // Never cache live HLS sub-manifests under the 12 s segment TTL
         return null;
@@ -753,6 +887,36 @@ async function proxySegment(
     return buildCachedSegmentResponse(cached);
   }
 
+  if (
+    upstreamErrorStatus !== null &&
+    RETRYABLE_UPSTREAM_AUTH_STATUSES.has(upstreamErrorStatus) &&
+    options.dynamicSourceId &&
+    !options.retried
+  ) {
+    streamCache.invalidate(cacheKey);
+    const refreshed = await resolveDynamicSourceSafe(
+      resolveDynamicSource,
+      options.dynamicSourceId,
+      { forceRefresh: true },
+    );
+    if (!refreshed) {
+      return NextResponse.json(
+        { error: "Upstream live stream error", status: upstreamErrorStatus },
+        { status: 502 },
+      );
+    }
+    return proxySegment(
+      req,
+      targetUrl,
+      refreshed.headers,
+      fetchFn,
+      streamCache,
+      resolveDynamicSource,
+      tokenSecret,
+      { ...options, retried: true },
+    );
+  }
+
   if (directResponse) {
     return directResponse;
   }
@@ -764,6 +928,7 @@ async function proxySegment(
     rangeHeader,
     fetchFn,
     tokenSecret,
+    options.dynamicSourceId,
   );
 }
 
@@ -777,6 +942,9 @@ export function createLiveStreamGetHandler(
   const tokenSecret = deps.tokenSecret;
   const streamCache =
     deps.streamCache ?? (deps.fetchFn ? new LiveStreamCache() : defaultLiveStreamCache);
+  const resolveDynamicSource: ResolveDynamicSourceFn =
+    deps.resolveDynamicSource ??
+    ((id, opts) => sportsLiveService.resolveSourceById(id, opts));
 
   return async function GET(req: NextRequest): Promise<NextResponse> {
     const tokenParam = req.nextUrl.searchParams.get("t");
@@ -795,6 +963,41 @@ export function createLiveStreamGetHandler(
       }
 
       if (kindParam === "entry") {
+        if (payload.dynamicSourceId && !payload.url) {
+          const resolved = await resolveDynamicSourceSafe(
+            resolveDynamicSource,
+            payload.dynamicSourceId,
+          );
+          if (!resolved) {
+            return NextResponse.json(
+              { error: "Dynamic live stream unavailable" },
+              { status: 502 },
+            );
+          }
+          return proxyChannelOrManifest(
+            req,
+            resolved.streamUrl,
+            resolved.headers,
+            fetchFn,
+            tokenSecret,
+            streamCache,
+            resolveDynamicSource,
+            {
+              allowMpegTs: true,
+              probeOnly,
+              rawMode,
+              dynamicSourceId: payload.dynamicSourceId,
+            },
+          );
+        }
+
+        if (!payload.url) {
+          return NextResponse.json(
+            { error: "Invalid or expired live stream token" },
+            { status: 403 },
+          );
+        }
+
         return proxyChannelOrManifest(
           req,
           payload.url,
@@ -802,7 +1005,20 @@ export function createLiveStreamGetHandler(
           fetchFn,
           tokenSecret,
           streamCache,
-          { allowMpegTs: true, probeOnly, rawMode },
+          resolveDynamicSource,
+          {
+            allowMpegTs: true,
+            probeOnly,
+            rawMode,
+            dynamicSourceId: payload.dynamicSourceId,
+          },
+        );
+      }
+
+      if (!payload.url) {
+        return NextResponse.json(
+          { error: "Invalid or expired live stream token" },
+          { status: 403 },
         );
       }
 
@@ -814,16 +1030,25 @@ export function createLiveStreamGetHandler(
           fetchFn,
           tokenSecret,
           streamCache,
-          { allowMpegTs: false, probeOnly: false, rawMode: false },
+          resolveDynamicSource,
+          {
+            allowMpegTs: false,
+            probeOnly: false,
+            rawMode: false,
+            dynamicSourceId: payload.dynamicSourceId,
+          },
         );
       }
+
       return proxySegment(
         req,
         payload.url,
         payload.headers,
         fetchFn,
         streamCache,
+        resolveDynamicSource,
         tokenSecret,
+        { dynamicSourceId: payload.dynamicSourceId },
       );
     }
 
@@ -844,6 +1069,33 @@ export function createLiveStreamGetHandler(
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
     }
 
+    const isDynamicChannel =
+      channel.isDynamic === true || channel.id.startsWith(DYNAMIC_SOURCE_PREFIX);
+    if (isDynamicChannel) {
+      const resolved = await resolveDynamicSourceSafe(resolveDynamicSource, channel.id);
+      if (!resolved) {
+        return NextResponse.json(
+          { error: "Dynamic live stream unavailable" },
+          { status: 502 },
+        );
+      }
+      return proxyChannelOrManifest(
+        req,
+        resolved.streamUrl,
+        resolved.headers,
+        fetchFn,
+        tokenSecret,
+        streamCache,
+        resolveDynamicSource,
+        {
+          allowMpegTs: true,
+          probeOnly,
+          rawMode,
+          dynamicSourceId: channel.id,
+        },
+      );
+    }
+
     return proxyChannelOrManifest(
       req,
       channel.streamUrl,
@@ -851,6 +1103,7 @@ export function createLiveStreamGetHandler(
       fetchFn,
       tokenSecret,
       streamCache,
+      resolveDynamicSource,
       { allowMpegTs: true, probeOnly, rawMode },
     );
   };

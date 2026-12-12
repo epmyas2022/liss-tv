@@ -13,8 +13,9 @@ interface GlobalWithLiveKey {
 }
 
 export interface LiveTokenPayload {
-  url: string;
+  url?: string;
   headers?: LiveStreamHeaders;
+  dynamicSourceId?: string;
   exp: number;
 }
 
@@ -45,14 +46,29 @@ function deriveKey(secretOverride?: string): Buffer {
   return getProcessEphemeralKey();
 }
 
+function isValidHttpUrl(value: unknown): value is string {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function sealLiveToken(
   payload: Omit<LiveTokenPayload, "exp">,
   options: SealTokenOptions = {},
 ): string {
+  const hasUrl = isValidHttpUrl(payload.url);
+  const hasDynamicSourceId = isNonEmptyString(payload.dynamicSourceId);
+  if ((payload.url !== undefined && !hasUrl) || (!hasUrl && !hasDynamicSourceId)) {
+    throw new Error("Live token payload requires a valid http(s) url or dynamicSourceId");
+  }
+
   const nowMs = options.nowMs ?? Date.now();
   const ttlMs = options.ttlMs ?? DEFAULT_TOKEN_TTL_MS;
   const fullPayload: LiveTokenPayload = {
-    url: payload.url,
+    ...(hasUrl ? { url: payload.url } : {}),
+    ...(hasDynamicSourceId ? { dynamicSourceId: payload.dynamicSourceId?.trim() } : {}),
     ...(payload.headers && Object.keys(payload.headers).length > 0
       ? { headers: payload.headers }
       : {}),
@@ -100,10 +116,12 @@ export function openLiveToken(
     }
 
     const record = parsed as Partial<LiveTokenPayload>;
+    const hasValidUrl = isValidHttpUrl(record.url);
+    const hasDynamicSourceId = isNonEmptyString(record.dynamicSourceId);
     if (
-      typeof record.url !== "string" ||
-      !/^https?:\/\//i.test(record.url) ||
-      typeof record.exp !== "number"
+      typeof record.exp !== "number" ||
+      (record.url !== undefined && !hasValidUrl) ||
+      (!hasValidUrl && !hasDynamicSourceId)
     ) {
       return null;
     }
@@ -114,7 +132,8 @@ export function openLiveToken(
     }
 
     return {
-      url: record.url,
+      ...(hasValidUrl ? { url: record.url } : {}),
+      ...(hasDynamicSourceId ? { dynamicSourceId: record.dynamicSourceId } : {}),
       ...(record.headers ? { headers: record.headers } : {}),
       exp: record.exp,
     };

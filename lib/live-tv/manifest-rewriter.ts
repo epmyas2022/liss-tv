@@ -7,6 +7,7 @@ export interface RewriteLiveManifestOptions {
   headers?: LiveStreamHeaders;
   secret?: string;
   basePath?: string;
+  dynamicSourceId?: string;
 }
 
 function buildOpaqueProxyUri(
@@ -18,7 +19,11 @@ function buildOpaqueProxyUri(
   const absolute = resolveUrl(targetUri, manifestUrl);
   const kind = forceKind ?? (isManifestUri(absolute) ? "manifest" : "segment");
   const token = sealLiveToken(
-    { url: absolute, headers: options.headers },
+    {
+      url: absolute,
+      headers: options.headers,
+      ...(options.dynamicSourceId ? { dynamicSourceId: options.dynamicSourceId } : {}),
+    },
     { secret: options.secret },
   );
   const basePath = options.basePath ?? LIVE_STREAM_BASE_PATH;

@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { LiveStreamCache } from "@/lib/live-tv/stream-cache";
 import { createLiveStreamGetHandler } from "@/lib/live-tv/stream-handler";
 import { extractPocketBaseToken } from "@/lib/live-tv/auth";
-import { sealLiveToken } from "@/lib/live-tv/token";
+import { openLiveToken, sealLiveToken } from "@/lib/live-tv/token";
 
 describe("extractPocketBaseToken", () => {
   it("extracts token from Authorization Bearer header, raw JSON pb_auth cookie, or encoded pb_auth cookie", () => {
@@ -285,5 +285,170 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(fetchCalls, 2);
     assert.equal(streamCache.getStats().entries, 0);
     assert.ok(secondBody.includes("#EXT-X-MEDIA-SEQUENCE:2"));
+  });
+
+  it("resolves deferred dynamicSourceId token lazily on entry request", async () => {
+    const resolveCalls: Array<{ sourceId: string; forceRefresh?: boolean }> = [];
+    let seenReferer: string | null = null;
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "https://fresh.sports.cdn/live/index.m3u8") {
+        seenReferer = new Headers(init?.headers).get("referer");
+        return new Response("#EXTM3U\n#EXTINF:4,\nseg1.ts\n", {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+      }
+      return new Response("", { status: 404 });
+    };
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => false,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      resolveDynamicSource: async (sourceId, options) => {
+        resolveCalls.push({ sourceId, forceRefresh: options?.forceRefresh });
+        return {
+          streamUrl: "https://fresh.sports.cdn/live/index.m3u8",
+          headers: { referer: "https://embed.sports.example/" },
+          format: "hls",
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+    });
+
+    const entryToken = sealLiveToken(
+      { dynamicSourceId: "sports:lacancha:m1:op1" },
+      { secret: "s" },
+    );
+
+    const res = await handler(
+      new NextRequest(
+        `http://localhost/api/live/stream?t=${encodeURIComponent(entryToken)}&kind=entry`,
+      ),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(seenReferer, "https://embed.sports.example/");
+    assert.equal(resolveCalls.length, 1);
+    assert.equal(resolveCalls[0].sourceId, "sports:lacancha:m1:op1");
+    assert.equal(resolveCalls[0].forceRefresh, undefined);
+
+    const body = await res.text();
+    assert.equal(body.includes("fresh.sports.cdn"), false);
+    const segLine = body.split("\n").find((line) => line.includes("&kind=segment"));
+    assert.ok(segLine);
+    const segToken = new URL(segLine, "http://localhost").searchParams.get("t");
+    assert.ok(segToken);
+    const decodedSeg = openLiveToken(segToken, { secret: "s" });
+    assert.equal(decodedSeg?.dynamicSourceId, "sports:lacancha:m1:op1");
+    assert.equal(decodedSeg?.url, "https://fresh.sports.cdn/live/seg1.ts");
+  });
+
+  it("transparently re-resolves dynamicSourceId once when upstream returns 403 mid-match", async () => {
+    const resolveCalls: Array<{ sourceId: string; forceRefresh?: boolean }> = [];
+    const fetchedUrls: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url === "https://expired.sports.cdn/live/index.m3u8") {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (url === "https://refreshed.sports.cdn/live/index.m3u8") {
+        return new Response("#EXTM3U\n#EXTINF:4,\nseg-fresh.ts\n", {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+      }
+      return new Response("", { status: 404 });
+    };
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      resolveDynamicSource: async (sourceId, options) => {
+        resolveCalls.push({ sourceId, forceRefresh: options?.forceRefresh });
+        return {
+          streamUrl: "https://refreshed.sports.cdn/live/index.m3u8",
+          headers: { referer: "https://embed.sports.example/" },
+          format: "hls",
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+    });
+
+    const manifestToken = sealLiveToken(
+      {
+        url: "https://expired.sports.cdn/live/index.m3u8",
+        dynamicSourceId: "sports:lacancha:m2:op1",
+      },
+      { secret: "s" },
+    );
+
+    const res = await handler(
+      new NextRequest(
+        `http://localhost/api/live/stream?t=${encodeURIComponent(manifestToken)}&kind=manifest`,
+      ),
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(resolveCalls, [
+      { sourceId: "sports:lacancha:m2:op1", forceRefresh: true },
+    ]);
+    assert.deepEqual(fetchedUrls, [
+      "https://expired.sports.cdn/live/index.m3u8",
+      "https://refreshed.sports.cdn/live/index.m3u8",
+    ]);
+    const body = await res.text();
+    assert.equal(body.includes("refreshed.sports.cdn"), false);
+    assert.ok(body.includes("/api/live/stream?t="));
+  });
+
+  it("stops after 1 re-resolution retry when refreshed upstream also returns 403 (Review Focus #4)", async () => {
+    const resolveCalls: Array<{ sourceId: string; forceRefresh?: boolean }> = [];
+    let fetchCalls = 0;
+
+    const fakeFetch: typeof fetch = async () => {
+      fetchCalls += 1;
+      return new Response("Forbidden", { status: 403 });
+    };
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      resolveDynamicSource: async (sourceId, options) => {
+        resolveCalls.push({ sourceId, forceRefresh: options?.forceRefresh });
+        return {
+          streamUrl: "https://still-forbidden.sports.cdn/live/index.m3u8",
+          headers: {},
+          format: "hls",
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+    });
+
+    const manifestToken = sealLiveToken(
+      {
+        url: "https://expired.sports.cdn/live/index.m3u8",
+        dynamicSourceId: "sports:lacancha:m3:op1",
+      },
+      { secret: "s" },
+    );
+
+    const res = await handler(
+      new NextRequest(
+        `http://localhost/api/live/stream?t=${encodeURIComponent(manifestToken)}&kind=manifest`,
+      ),
+    );
+    assert.equal(res.status, 502);
+    assert.equal(fetchCalls, 2);
+    assert.deepEqual(resolveCalls, [
+      { sourceId: "sports:lacancha:m3:op1", forceRefresh: true },
+    ]);
   });
 });

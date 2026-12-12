@@ -50,6 +50,19 @@ describe("sealLiveToken & openLiveToken", () => {
       else process.env.LIVE_PLAYLISTS = prevPlaylists;
     }
   });
+
+  it("seals and opens deferred token with dynamicSourceId and no raw url", () => {
+    const token = sealLiveToken(
+      { dynamicSourceId: "sports:lacancha:match-1:op1" },
+      { secret: "test-secret", ttlMs: 1000, nowMs: 10_000 },
+    );
+    assert.equal(token.includes("lacancha"), false);
+
+    const decoded = openLiveToken(token, { secret: "test-secret", nowMs: 10_500 });
+    assert.ok(decoded);
+    assert.equal(decoded.dynamicSourceId, "sports:lacancha:match-1:op1");
+    assert.equal(decoded.url, undefined);
+  });
 });
 
 describe("rewriteLiveManifest", () => {
@@ -110,5 +123,43 @@ describe("rewriteLiveManifest", () => {
     assert.ok(rewritten.includes("#EXT-X-STREAM-INF:"));
     assert.ok(rewritten.includes("/api/live/stream?t="));
     assert.ok(rewritten.includes("&kind=manifest"));
+  });
+
+  it("rewriteLiveManifest propagates dynamicSourceId into rewritten manifest and segment tokens", () => {
+    const manifest = [
+      "#EXTM3U",
+      "#EXT-X-STREAM-INF:BANDWIDTH=1200000",
+      "video/720p.m3u8",
+      "#EXTINF:4.0,",
+      "seg_01.ts",
+    ].join("\n");
+
+    const rewritten = rewriteLiveManifest(
+      manifest,
+      "https://cdn.secret.iptv/live/master.m3u8",
+      {
+        secret: "test-secret",
+        dynamicSourceId: "sports:lacancha:match-42:op2",
+      },
+    );
+
+    const lines = rewritten.split("\n");
+    const manifestLine = lines.find((line) => line.includes("&kind=manifest"));
+    const segmentLine = lines.find((line) => line.includes("&kind=segment"));
+    assert.ok(manifestLine);
+    assert.ok(segmentLine);
+
+    const manifestToken = new URL(manifestLine, "http://localhost").searchParams.get("t");
+    const segmentToken = new URL(segmentLine, "http://localhost").searchParams.get("t");
+    assert.ok(manifestToken);
+    assert.ok(segmentToken);
+
+    const decodedManifest = openLiveToken(manifestToken, { secret: "test-secret" });
+    const decodedSegment = openLiveToken(segmentToken, { secret: "test-secret" });
+
+    assert.equal(decodedManifest?.dynamicSourceId, "sports:lacancha:match-42:op2");
+    assert.equal(decodedManifest?.url, "https://cdn.secret.iptv/live/video/720p.m3u8");
+    assert.equal(decodedSegment?.dynamicSourceId, "sports:lacancha:match-42:op2");
+    assert.equal(decodedSegment?.url, "https://cdn.secret.iptv/live/seg_01.ts");
   });
 });

@@ -3,6 +3,7 @@ import {
   liveCatalogService,
 } from "@/lib/live-tv/catalog.service";
 import { probeChannel } from "@/lib/live-tv/prober";
+import { SPORTS_EVENTS_GROUP } from "@/lib/live-tv/sports/service";
 import { sealLiveToken } from "@/lib/live-tv/token";
 import type {
   LiveCatalogResult,
@@ -15,6 +16,7 @@ import { V1ApiError } from "@/utils/api-v1";
 
 const FALLBACK_LOGO_PATH = "/logo-with-background.png";
 const STREAM_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
+const DYNAMIC_SOURCE_PREFIX = "sports:";
 
 export type V1LiveStreamMode = "native" | "browser";
 
@@ -107,7 +109,11 @@ export async function getV1LiveChannelsPayload(
   for (const ch of channels) {
     categorySet.add(ch.group);
   }
-  const categories = [...categorySet].sort((a, b) => a.localeCompare(b, "es"));
+  const hasSportsGroup = categorySet.delete(SPORTS_EVENTS_GROUP);
+  const sortedCategories = [...categorySet].sort((a, b) => a.localeCompare(b, "es"));
+  const categories = hasSportsGroup
+    ? [SPORTS_EVENTS_GROUP, ...sortedCategories]
+    : sortedCategories;
 
   const normalizedGroup = input.group?.trim().toLowerCase();
   const normalizedSearch = input.search?.trim().toLowerCase();
@@ -183,37 +189,47 @@ export async function resolveV1LiveStreamPayload(
     );
   }
 
-  let format = inferFormatFromUrl(channel.streamUrl);
-  if (!format) {
-    const probe = await probeChannel(
-      {
-        name: channel.name,
-        url: channel.streamUrl,
-        group: channel.group,
-        headers: channel.headers,
-        rawExtinfAttributes: {},
-        rawVlcOpts: [],
-      },
-      {
-        fetchFn: deps.fetchFn,
-        timeoutMs: 6_000,
-        verifySegment: false,
-      },
-    );
+  const isDynamicChannel =
+    channel.isDynamic === true || channel.id.startsWith(DYNAMIC_SOURCE_PREFIX);
+  let format: LiveStreamFormat | null;
 
-    if (!probe.alive || !probe.format) {
-      throw new V1ApiError(
-        502,
-        "STREAM_UNAVAILABLE",
-        `La señal de '${channel.name}' no está disponible en este momento`,
+  if (isDynamicChannel) {
+    format = "hls";
+  } else {
+    format = inferFormatFromUrl(channel.streamUrl);
+    if (!format) {
+      const probe = await probeChannel(
+        {
+          name: channel.name,
+          url: channel.streamUrl,
+          group: channel.group,
+          headers: channel.headers,
+          rawExtinfAttributes: {},
+          rawVlcOpts: [],
+        },
+        {
+          fetchFn: deps.fetchFn,
+          timeoutMs: 6_000,
+          verifySegment: false,
+        },
       );
+
+      if (!probe.alive || !probe.format) {
+        throw new V1ApiError(
+          502,
+          "STREAM_UNAVAILABLE",
+          `La señal de '${channel.name}' no está disponible en este momento`,
+        );
+      }
+      format = probe.format;
     }
-    format = probe.format;
   }
 
   const nowMs = deps.nowMs ?? Date.now();
   const token = sealLiveToken(
-    { url: channel.streamUrl, headers: channel.headers },
+    isDynamicChannel
+      ? { dynamicSourceId: channel.id }
+      : { url: channel.streamUrl, headers: channel.headers },
     { secret: deps.tokenSecret, ttlMs: STREAM_TOKEN_TTL_MS, nowMs },
   );
 

@@ -33,6 +33,7 @@ export interface LiveChannel {
   playlistName: string;
   streamUrl: string;
   headers: LiveStreamHeaders;
+  isDynamic?: boolean;
 }
 
 export type LiveStreamFormat = "hls" | "mpegts";
