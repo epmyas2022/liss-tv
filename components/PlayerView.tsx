@@ -228,7 +228,12 @@ export function PlayerView() {
       if (!moviePreview) return;
 
       const linkKey = moviePreview.link;
-      const currentTime = player.current?.currentTime;
+      let currentTime: number | undefined;
+      try {
+        currentTime = player.current?.currentTime;
+      } catch {
+        currentTime = undefined;
+      }
       setAltState((prev) => {
         const nextErrors = prev.linkKey === linkKey ? { ...prev.itemErrors } : {};
         delete nextErrors[match.provider];

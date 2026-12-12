@@ -36,8 +36,12 @@ export default function VideoPlayer(props: VideoPlayerProps) {
 
     if (!targetUrl || targetUrl === currentSrc) return;
 
-    if (props.ref?.current?.currentTime) {
-      setOverrideStartTime(props.ref.current.currentTime);
+    try {
+      if (props.ref?.current?.currentTime) {
+        setOverrideStartTime(props.ref.current.currentTime);
+      }
+    } catch {
+      // Player instance may be unmounted or have no active provider yet
     }
 
     setSrcFallback(targetUrl);
@@ -55,8 +59,12 @@ export default function VideoPlayer(props: VideoPlayerProps) {
       "❌ Error al cargar el video, se intentará con la ruta de fallback",
     );
 
-    if (props.ref?.current?.currentTime) {
-      setOverrideStartTime(props.ref.current.currentTime);
+    try {
+      if (props.ref?.current?.currentTime) {
+        setOverrideStartTime(props.ref.current.currentTime);
+      }
+    } catch {
+      // Player instance may be unmounted or have no active provider yet
     }
 
     setSrcFallback(url);
