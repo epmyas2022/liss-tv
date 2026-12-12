@@ -33,5 +33,6 @@ export interface VideoPlayerProps {
   onSwitchToFallback?: () => void;
   onOpenProviders?: () => void;
   hasAlternateProviderActive?: boolean;
+  onFatalError?: (message: string) => void;
   onErrorCapture?: ReactEventHandler<HTMLElement> | undefined;
 }

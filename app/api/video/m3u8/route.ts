@@ -124,6 +124,7 @@ export async function GET(req: NextRequest) {
               ...(effectiveReferer ? { referer: effectiveReferer } : {}),
             },
             throwHttpErrors: false,
+            retry: { limit: 0 },
             timeout: { request: 5000 },
             https: { rejectUnauthorized: false },
             ...(agent ? { agent: { https: agent, http: agent } } : {}),

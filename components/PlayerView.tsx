@@ -641,6 +641,12 @@ export function PlayerView() {
           fallback={fallback}
           onOpenProviders={handleToggleProvidersPanel}
           hasAlternateProviderActive={Boolean(activeStreamProvider)}
+          onFatalError={(message) => {
+            setErrorMessage(message);
+            if (moviePreview) {
+              void loadAlternativesForPreview(moviePreview, false);
+            }
+          }}
         >
           {moviePreview.next && (
             <NextEpisode

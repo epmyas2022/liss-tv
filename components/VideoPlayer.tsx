@@ -46,7 +46,10 @@ export default function VideoPlayer(props: VideoPlayerProps) {
   const errorHandler = async () => {
     const url = fallbackUrl || (await fallback?.());
 
-    if (!url || url === currentSrc) return;
+    if (!url || url === currentSrc) {
+      props.onFatalError?.("No se pudo reproducir el video desde este servidor.");
+      return;
+    }
 
     console.error(
       "❌ Error al cargar el video, se intentará con la ruta de fallback",
