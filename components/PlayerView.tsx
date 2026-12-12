@@ -486,7 +486,7 @@ export function PlayerView() {
     return (
       <div className="flex flex-col items-center justify-center min-h-dvh w-full bg-[#090a0c] text-white px-5 py-8 text-center">
         <FocusContextProvider condition={true}>
-          <div className="w-full max-w-md flex flex-col items-center gap-5">
+          <div className="w-full max-w-lg flex flex-col items-center gap-5">
             <div className="space-y-1.5">
               <h1 className="font-poppins text-xl sm:text-2xl font-bold text-white">
                 No se pudo reproducir

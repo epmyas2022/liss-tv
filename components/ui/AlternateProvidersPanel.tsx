@@ -49,10 +49,10 @@ export function AlternateProvidersPanel({
   onRetrySearch,
   onClose,
 }: AlternateProvidersPanelProps) {
-  // ── INLINE MODE (Player Error Screen): Compact server pills, no poster cards ──
+  // ── INLINE MODE (Player Error Screen): Compact cards with movie thumbnails ──
   if (mode === "inline") {
     return (
-      <div className="w-full max-w-md pt-4 border-t border-white/10">
+      <div className="w-full max-w-lg pt-5 border-t border-white/10 text-left">
         <div className="flex items-center justify-between mb-3">
           <span className="text-xs font-medium text-gray-400">
             {loading
@@ -79,18 +79,18 @@ export function AlternateProvidersPanel({
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-3 text-xs text-gray-400">
-            <Spinner size="sm" className="!w-4 !h-4" />
-            <span>Consultando proveedores...</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <OverlaySkeletonRow />
+            <OverlaySkeletonRow />
           </div>
         ) : searchError ? (
-          <p className="text-xs text-gray-500">{searchError}</p>
+          <p className="text-xs text-gray-500 text-center py-2">{searchError}</p>
         ) : alternatives.length === 0 ? (
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-gray-500 text-center py-2">
             No se encontraron otros servidores para este título.
           </p>
         ) : (
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {alternatives.map((item) => {
               const isResolving = resolvingProvider === item.provider;
               const isActive = activeProvider === item.provider;
@@ -98,7 +98,7 @@ export function AlternateProvidersPanel({
               const isDisabled = Boolean(resolvingProvider);
 
               return (
-                <div key={`${item.provider}:${item.link}`} className="flex flex-col items-center">
+                <li key={`${item.provider}:${item.link}`}>
                   <FocusElementProvider
                     className="rounded-xl"
                     strokeSize={0}
@@ -111,33 +111,67 @@ export function AlternateProvidersPanel({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onSelect(item)}
-                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+                      className={`group w-full text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3 ${
                         isActive
-                          ? "bg-[#e50914] border-[#e50914] text-white"
-                          : "bg-[#131519] hover:bg-[#1c1f26] border-white/10 hover:border-white/25 text-white"
+                          ? "bg-white/[0.09] border-[#e50914]/60"
+                          : "bg-[#131519] hover:bg-[#1c1f26] border-white/[0.08] hover:border-white/20"
                       } ${
                         isDisabled && !isResolving
                           ? "opacity-45 cursor-not-allowed"
                           : "cursor-pointer"
                       }`}
                     >
-                      {isResolving ? (
-                        <Spinner size="sm" className="!w-3.5 !h-3.5" />
-                      ) : (
-                        <Play className="w-3 h-3 fill-current text-[#e50914]" />
-                      )}
-                      <span>{item.providerName}</span>
+                      <div className="relative w-11 h-16 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                        {item.image ? (
+                          <Image
+                            src={item.image}
+                            alt={item.title}
+                            fill
+                            sizes="44px"
+                            unoptimized
+                            className="object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <Film className="w-4 h-4 text-gray-500" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#e50914] text-white">
+                            {item.providerName}
+                          </span>
+                          {item.year && (
+                            <span className="text-[11px] text-gray-400">
+                              {item.year}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm font-medium text-white truncate mt-1">
+                          {item.title}
+                        </p>
+                        {itemError && (
+                          <p className="text-[11px] text-red-400 mt-1 line-clamp-2">
+                            {itemError}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="shrink-0 pr-0.5">
+                        {isResolving ? (
+                          <Spinner size="sm" className="!w-4 !h-4" />
+                        ) : isActive ? (
+                          <Check className="w-4 h-4 text-[#e50914]" />
+                        ) : (
+                          <Play className="w-4 h-4 text-gray-400 group-hover:text-[#e50914] fill-current transition-colors" />
+                        )}
+                      </div>
                     </button>
                   </FocusElementProvider>
-                  {itemError && (
-                    <span className="text-[11px] text-red-400 mt-1 max-w-[180px] truncate">
-                      {itemError}
-                    </span>
-                  )}
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
     );
