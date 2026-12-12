@@ -11,6 +11,10 @@ import {
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { LiveHlsPlayer } from "@/components/live-tv/LiveHlsPlayer";
 import { LiveMpegTsPlayer } from "@/components/live-tv/LiveMpegTsPlayer";
+import {
+  DEFAULT_SOURCE_COOLDOWN_MS,
+  pickNextHealthySourceIndex,
+} from "@/components/live-tv/stall-monitor";
 import type {
   LiveStreamFormat,
   PublicLiveChannel,
@@ -66,9 +70,16 @@ export function LiveVideoPlayer({
   const [isBuffering, setIsBuffering] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
+  const [failoverNotice, setFailoverNotice] = useState<string | null>(null);
   const [prevMuted, setPrevMuted] = useState(muted);
+  const [prevChannelId, setPrevChannelId] = useState(channel.id);
   const [prevSourceId, setPrevSourceId] = useState(activeSource.id);
-  const failedSourceIdsRef = useRef<Set<string>>(new Set());
+  const cooledDownUntilRef = useRef<Map<string, number>>(new Map());
+
+  if (channel.id !== prevChannelId) {
+    setPrevChannelId(channel.id);
+    setFailoverNotice(null);
+  }
 
   if (activeSource.id !== prevSourceId) {
     setPrevSourceId(activeSource.id);
@@ -78,6 +89,10 @@ export function LiveVideoPlayer({
     setIsBuffering(true);
     setHasError(false);
   }
+
+  useEffect(() => {
+    cooledDownUntilRef.current.clear();
+  }, [channel.id]);
 
   if (muted !== prevMuted) {
     setPrevMuted(muted);
@@ -90,20 +105,28 @@ export function LiveVideoPlayer({
   const showAutoplayUnmutePill = autoplayMuted && muted && !hasError;
 
   const handleError = useCallback(() => {
-    failedSourceIdsRef.current.add(activeSource.id);
+    const nowMs = Date.now();
+    cooledDownUntilRef.current.set(
+      activeSource.id,
+      nowMs + DEFAULT_SOURCE_COOLDOWN_MS,
+    );
 
-    if (sources.length > 1) {
-      for (let offset = 1; offset < sources.length; offset += 1) {
-        const candidateIdx = (safeSourceIndex + offset) % sources.length;
-        if (!failedSourceIdsRef.current.has(sources[candidateIdx].id)) {
-          setIsBuffering(true);
-          setHasError(false);
-          onSelectSourceIndex(candidateIdx);
-          return;
-        }
-      }
+    const nextIdx = pickNextHealthySourceIndex(
+      sources,
+      safeSourceIndex,
+      cooledDownUntilRef.current,
+      nowMs,
+    );
+
+    if (nextIdx !== null) {
+      setFailoverNotice(null);
+      setIsBuffering(true);
+      setHasError(false);
+      onSelectSourceIndex(nextIdx);
+      return;
     }
 
+    setFailoverNotice(null);
     setIsBuffering(false);
     setHasError(true);
     onErrorStateChange(true);
@@ -116,6 +139,29 @@ export function LiveVideoPlayer({
     safeSourceIndex,
     sources,
   ]);
+
+  const handleStallFailover = useCallback(() => {
+    const nowMs = Date.now();
+    const nextIdx = pickNextHealthySourceIndex(
+      sources,
+      safeSourceIndex,
+      cooledDownUntilRef.current,
+      nowMs,
+    );
+
+    if (nextIdx === null) {
+      return;
+    }
+
+    cooledDownUntilRef.current.set(
+      activeSource.id,
+      nowMs + DEFAULT_SOURCE_COOLDOWN_MS,
+    );
+    setFailoverNotice(`Señal lenta, cambiando a Señal ${nextIdx + 1}...`);
+    setIsBuffering(true);
+    setHasError(false);
+    onSelectSourceIndex(nextIdx);
+  }, [activeSource.id, onSelectSourceIndex, safeSourceIndex, sources]);
 
   // Probe unknown/extensionless channels once to route cleanly to HLS vs MPEG-TS
   useEffect(() => {
@@ -171,13 +217,14 @@ export function LiveVideoPlayer({
   const handlePlayingChange = useCallback(
     (playing: boolean) => {
       if (playing) {
-        failedSourceIdsRef.current.clear();
+        cooledDownUntilRef.current.delete(activeSource.id);
+        setFailoverNotice(null);
         setHasError(false);
         onErrorStateChange(false);
       }
       onPlayingStateChange(playing);
     },
-    [onErrorStateChange, onPlayingStateChange],
+    [activeSource.id, onErrorStateChange, onPlayingStateChange],
   );
 
   return (
@@ -192,6 +239,7 @@ export function LiveVideoPlayer({
           onPlayingChange={handlePlayingChange}
           onAutoplayMuted={handleAutoplayMuted}
           onError={handleError}
+          onStallFailover={handleStallFailover}
         />
       )}
 
@@ -205,6 +253,7 @@ export function LiveVideoPlayer({
           onPlayingChange={handlePlayingChange}
           onAutoplayMuted={handleAutoplayMuted}
           onError={handleError}
+          onStallFailover={handleStallFailover}
         />
       )}
 
@@ -260,8 +309,12 @@ export function LiveVideoPlayer({
           <div className="flex items-center gap-2.5 px-4 py-2 md:px-5 md:py-3 rounded-full bg-[#1c1c20]/75 backdrop-blur-2xl border border-white/15 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.22),0_16px_40px_rgba(0,0,0,0.6)]">
             <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-white animate-spin shrink-0" />
             <span className="text-[11px] md:text-xs font-medium tracking-wide text-white/90 truncate max-w-[200px] md:max-w-none">
-              Sintonizando {channel.name}
-              {sources.length > 1 ? ` · Señal ${safeSourceIndex + 1}` : ""}
+              {failoverNotice ?? (
+                <>
+                  Sintonizando {channel.name}
+                  {sources.length > 1 ? ` · Señal ${safeSourceIndex + 1}` : ""}
+                </>
+              )}
             </span>
           </div>
         </div>

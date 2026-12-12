@@ -2,8 +2,10 @@
 
 import { useEffect, useRef } from "react";
 import type HlsType from "hls.js";
+import { PlaybackStallTracker } from "@/components/live-tv/stall-monitor";
 
 const MAX_RECOVERY_ATTEMPTS = 4;
+const STALL_CHECK_INTERVAL_MS = 1_000;
 
 interface LiveHlsPlayerProps {
   src: string;
@@ -13,6 +15,7 @@ interface LiveHlsPlayerProps {
   onPlayingChange: (playing: boolean) => void;
   onAutoplayMuted: () => void;
   onError: () => void;
+  onStallFailover?: () => void;
 }
 
 export function LiveHlsPlayer({
@@ -23,6 +26,7 @@ export function LiveHlsPlayer({
   onPlayingChange,
   onAutoplayMuted,
   onError,
+  onStallFailover,
 }: LiveHlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mutedRef = useRef(muted);
@@ -31,6 +35,7 @@ export function LiveHlsPlayer({
     onPlayingChange,
     onAutoplayMuted,
     onError,
+    onStallFailover,
   });
 
   useEffect(() => {
@@ -39,8 +44,15 @@ export function LiveHlsPlayer({
       onPlayingChange,
       onAutoplayMuted,
       onError,
+      onStallFailover,
     };
-  }, [onAutoplayMuted, onBufferingChange, onError, onPlayingChange]);
+  }, [
+    onAutoplayMuted,
+    onBufferingChange,
+    onError,
+    onPlayingChange,
+    onStallFailover,
+  ]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -56,11 +68,49 @@ export function LiveHlsPlayer({
     let mediaRecoveryAttempts = 0;
     let networkRecoveryAttempts = 0;
     let swappedAudioCodec = false;
+    const stallTracker = new PlaybackStallTracker();
+    let stallTimer: ReturnType<typeof setInterval> | null = null;
 
     const video = videoRef.current;
     if (!video) return;
 
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearInterval(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const triggerStallFailover = () => {
+      clearStallTimer();
+      stallTracker.reset();
+      if (!disposed) {
+        callbacksRef.current.onStallFailover?.();
+      }
+    };
+
+    const startBufferingTracking = () => {
+      if (disposed) return;
+      const result = stallTracker.recordBufferingStart(Date.now());
+      if (result.shouldFailover) {
+        triggerStallFailover();
+        return;
+      }
+      if (stallTimer === null) {
+        stallTimer = setInterval(() => {
+          if (disposed) {
+            clearStallTimer();
+            return;
+          }
+          if (stallTracker.checkProlongedStall(Date.now())) {
+            triggerStallFailover();
+          }
+        }, STALL_CHECK_INTERVAL_MS);
+      }
+    };
+
     const destroyHls = () => {
+      clearStallTimer();
       if (!hls) return;
       try {
         hls.destroy();
@@ -85,20 +135,29 @@ export function LiveHlsPlayer({
       });
     };
 
-    const handleWaiting = () => callbacksRef.current.onBufferingChange(true);
+    const handleWaiting = () => {
+      callbacksRef.current.onBufferingChange(true);
+      startBufferingTracking();
+    };
     const handlePlaying = () => {
       mediaRecoveryAttempts = 0;
       networkRecoveryAttempts = 0;
+      clearStallTimer();
+      stallTracker.recordPlaying(Date.now());
       callbacksRef.current.onBufferingChange(false);
       callbacksRef.current.onPlayingChange(true);
     };
-    const handlePause = () => callbacksRef.current.onPlayingChange(false);
+    const handlePause = () => {
+      clearStallTimer();
+      callbacksRef.current.onPlayingChange(false);
+    };
     const handleCanPlay = () => {
       callbacksRef.current.onBufferingChange(false);
       tryAutoplay();
     };
     const handleNativeError = () => {
       if (disposed || hls) return;
+      clearStallTimer();
       callbacksRef.current.onBufferingChange(false);
       callbacksRef.current.onPlayingChange(false);
       callbacksRef.current.onError();
@@ -199,10 +258,13 @@ export function LiveHlsPlayer({
       }
     };
 
+    startBufferingTracking();
     void start();
 
     return () => {
       disposed = true;
+      clearStallTimer();
+      stallTracker.reset();
       video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("pause", handlePause);

@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import type Mpegts from "mpegts.js";
+import { PlaybackStallTracker } from "@/components/live-tv/stall-monitor";
+
+const STALL_CHECK_INTERVAL_MS = 1_000;
 
 interface LiveMpegTsPlayerProps {
   src: string;
@@ -11,6 +14,7 @@ interface LiveMpegTsPlayerProps {
   onPlayingChange: (playing: boolean) => void;
   onAutoplayMuted: () => void;
   onError: () => void;
+  onStallFailover?: () => void;
 }
 
 export function LiveMpegTsPlayer({
@@ -21,6 +25,7 @@ export function LiveMpegTsPlayer({
   onPlayingChange,
   onAutoplayMuted,
   onError,
+  onStallFailover,
 }: LiveMpegTsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mutedRef = useRef(muted);
@@ -29,6 +34,7 @@ export function LiveMpegTsPlayer({
     onPlayingChange,
     onAutoplayMuted,
     onError,
+    onStallFailover,
   });
 
   useEffect(() => {
@@ -37,8 +43,15 @@ export function LiveMpegTsPlayer({
       onPlayingChange,
       onAutoplayMuted,
       onError,
+      onStallFailover,
     };
-  }, [onAutoplayMuted, onBufferingChange, onError, onPlayingChange]);
+  }, [
+    onAutoplayMuted,
+    onBufferingChange,
+    onError,
+    onPlayingChange,
+    onStallFailover,
+  ]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -51,10 +64,48 @@ export function LiveMpegTsPlayer({
   useEffect(() => {
     let disposed = false;
     let player: Mpegts.Player | null = null;
+    const stallTracker = new PlaybackStallTracker();
+    let stallTimer: ReturnType<typeof setInterval> | null = null;
     const video = videoRef.current;
     if (!video) return;
 
+    const clearStallTimer = () => {
+      if (stallTimer !== null) {
+        clearInterval(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const triggerStallFailover = () => {
+      clearStallTimer();
+      stallTracker.reset();
+      if (!disposed) {
+        callbacksRef.current.onStallFailover?.();
+      }
+    };
+
+    const startBufferingTracking = () => {
+      if (disposed) return;
+      const result = stallTracker.recordBufferingStart(Date.now());
+      if (result.shouldFailover) {
+        triggerStallFailover();
+        return;
+      }
+      if (stallTimer === null) {
+        stallTimer = setInterval(() => {
+          if (disposed) {
+            clearStallTimer();
+            return;
+          }
+          if (stallTracker.checkProlongedStall(Date.now())) {
+            triggerStallFailover();
+          }
+        }, STALL_CHECK_INTERVAL_MS);
+      }
+    };
+
     const destroyPlayer = () => {
+      clearStallTimer();
       if (!player) return;
       try {
         player.pause();
@@ -67,12 +118,20 @@ export function LiveMpegTsPlayer({
       player = null;
     };
 
-    const handleWaiting = () => callbacksRef.current.onBufferingChange(true);
+    const handleWaiting = () => {
+      callbacksRef.current.onBufferingChange(true);
+      startBufferingTracking();
+    };
     const handlePlaying = () => {
+      clearStallTimer();
+      stallTracker.recordPlaying(Date.now());
       callbacksRef.current.onBufferingChange(false);
       callbacksRef.current.onPlayingChange(true);
     };
-    const handlePause = () => callbacksRef.current.onPlayingChange(false);
+    const handlePause = () => {
+      clearStallTimer();
+      callbacksRef.current.onPlayingChange(false);
+    };
     const handleVideoError = () => {
       if (disposed) return;
       destroyPlayer();
@@ -148,10 +207,13 @@ export function LiveMpegTsPlayer({
       }
     };
 
+    startBufferingTracking();
     void start();
 
     return () => {
       disposed = true;
+      clearStallTimer();
+      stallTracker.reset();
       video.removeEventListener("waiting", handleWaiting);
       video.removeEventListener("playing", handlePlaying);
       video.removeEventListener("pause", handlePause);
