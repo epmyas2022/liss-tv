@@ -15,6 +15,8 @@ import { get, getAny, findProviderBySlugOrLink } from "@/services/movie.store";
 
 const PROVIDER_COOKIE_NAME = "liss_provider";
 const DEFAULT_PROVIDER = "megadede";
+const STREAM_RESOLVE_TIMEOUT_MS = 25_000;
+const STREAM_RESOLVE_ATTEMPTS = 1;
 
 export async function getActiveProviderId(): Promise<string> {
   try {
@@ -104,11 +106,11 @@ export async function getMovieUrl(
         execute: () =>
           withTimeout(
             driver.getUrl(link, mergedOptions),
-            60000,
+            STREAM_RESOLVE_TIMEOUT_MS,
             new Error("Error al obtener la URL del video"),
           ),
-        attempts: 3,
-        delay: 1000,
+        attempts: STREAM_RESOLVE_ATTEMPTS,
+        delay: 0,
       },
     ]);
   } catch (err) {
@@ -139,7 +141,7 @@ export async function resolveAlternateStreamAction(
   try {
     return await withTimeout(
       resolveAlternateStream(input),
-      60000,
+      STREAM_RESOLVE_TIMEOUT_MS,
       new Error(`Tiempo agotado al obtener el video desde ${input.provider}`),
     );
   } catch (err) {

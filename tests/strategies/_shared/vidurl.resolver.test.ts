@@ -211,23 +211,20 @@ test("resolveVidurlStreams skips streams failing validateStream and falls back t
   assert.equal(result.headers?.Referer, "https://hanerix.com/");
 });
 
-test("checkHlsManifestHealth retries once on transient 502/network error and classifies persistent transient errors", async () => {
+test("checkHlsManifestHealth classifies 502 and timeout as transient_failure in a single fast attempt", async () => {
   let calls = 0;
-  const flakyFetch = (async () => {
+  const badGatewayFetch = (async () => {
     calls++;
-    if (calls === 1) return new Response("Bad Gateway", { status: 502 });
-    return new Response("#EXTM3U\n#EXT-X-VERSION:3\nseg.ts", { status: 200 });
+    return new Response("Bad Gateway", { status: 502 });
   }) as typeof fetch;
 
-  const recovered = await checkHlsManifestHealth(
+  const transient502 = await checkHlsManifestHealth(
     "https://cdn.example/master.m3u8",
     "https://host.example/",
-    flakyFetch,
-    { retryDelayMs: 0 },
+    badGatewayFetch,
   );
-  assert.equal(recovered.status, "healthy");
-  assert.equal(recovered.effectiveReferer, "https://host.example/");
-  assert.equal(calls, 2);
+  assert.equal(transient502.status, "transient_failure");
+  assert.equal(calls, 1);
 
   const alwaysTimeoutFetch = (async () => {
     throw new DOMException("Timed out", "TimeoutError");
@@ -236,7 +233,6 @@ test("checkHlsManifestHealth retries once on transient 502/network error and cla
     "https://cdn.example/master.m3u8",
     "https://host.example/",
     alwaysTimeoutFetch,
-    { retryDelayMs: 0 },
   );
   assert.equal(transient.status, "transient_failure");
 });
@@ -377,28 +373,7 @@ test("resolveVidurlStreams prefers later healthy stream over earlier transient_f
   assert.equal(result.headers?.Referer, "https://cdn.good-origin.example/");
 });
 
-test("checkHlsManifestHealth runs 403 referer fallback after transient retry and does not mark no-referer-only streams healthy", async () => {
-  let calls = 0;
-  const transientThen403ThenOk = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    calls++;
-    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
-    if (calls === 1) return new Response("Bad Gateway", { status: 502 });
-    if (ref === "https://old-embed.example/") return new Response("Forbidden", { status: 403 });
-    if (ref === "https://cdn.retry-origin.example/") {
-      return new Response("#EXTM3U\n#EXT-X-VERSION:3\nseg.ts", { status: 200 });
-    }
-    return new Response("Forbidden", { status: 403 });
-  }) as typeof fetch;
-
-  const recovered = await checkHlsManifestHealth(
-    "https://cdn.retry-origin.example/hls/master.m3u8",
-    "https://old-embed.example/",
-    transientThen403ThenOk,
-    { retryDelayMs: 0 },
-  );
-  assert.equal(recovered.status, "healthy");
-  assert.equal(recovered.effectiveReferer, "https://cdn.retry-origin.example/");
-
+test("checkHlsManifestHealth does not mark no-referer-only streams healthy and verifyHlsManifestHealth stays strict on 403", async () => {
   const onlyNoRefererFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
     if (!ref) return new Response("#EXTM3U\nseg.ts", { status: 200 });
@@ -409,7 +384,6 @@ test("checkHlsManifestHealth runs 403 referer fallback after transient retry and
     "https://cdn.strict.example/hls/master.m3u8",
     "https://old-embed.example/",
     onlyNoRefererFetch,
-    { retryDelayMs: 0 },
   );
   assert.equal(deadBecauseProxySendsOrigin.status, "dead");
 
@@ -429,4 +403,46 @@ test("checkHlsManifestHealth runs 403 referer fallback after transient retry and
     ),
     false,
   );
+});
+
+test("resolveVidurlStreams stops probing when maxDurationMs budget is exceeded and returns unverifiedFallback immediately", async () => {
+  const challenge = "c4";
+  const salt = "s4";
+  const linkA = encryptPayload("https://streamwish.to/e/a", challenge, salt);
+  const linkB = encryptPayload("https://voe.sx/e/b", challenge, salt);
+  const html = `const LINK_CHALLENGE='${challenge}'; const LINK_SALT='${salt}'; const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"streamwish",link:"${linkA}"},{servername:"voe",link:"${linkB}"}]}];`;
+
+  let voeCalled = false;
+  const extractors: HosterExtractor[] = [
+    {
+      name: "streamwish",
+      priority: 1,
+      canHandle: (s) => s.includes("streamwish"),
+      async extract() {
+        await new Promise((r) => setTimeout(r, 25));
+        return "https://cdn.fast-fallback.example/master.m3u8";
+      },
+    },
+    {
+      name: "voe",
+      priority: 2,
+      canHandle: (s) => s.includes("voe"),
+      async extract() {
+        voeCalled = true;
+        return "https://cdn.voe.example/master.m3u8";
+      },
+    },
+  ];
+
+  const result = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors,
+    maxDurationMs: 15,
+    checkStreamHealth: async () => ({ status: "transient_failure", reason: "TimeoutError" }),
+    logPrefix: "[Megadede]",
+    sourceLabel: "/vidurl/tt-budget/",
+  });
+
+  assert.equal(voeCalled, false);
+  assert.ok(result.url?.includes(encodeURIComponent("https://cdn.fast-fallback.example/master.m3u8")));
 });

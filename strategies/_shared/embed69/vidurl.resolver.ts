@@ -22,6 +22,7 @@ export { formatM3u8ProxyUrl, verifyHlsManifestHealth };
 const AES_ALGORITHM = "aes-256-cbc";
 const AES_IV_LENGTH = 16;
 const MAX_RESOLVED_STREAMS = 2;
+const DEFAULT_MAX_RESOLUTION_DURATION_MS = 18_000;
 
 export class VidurlResolverError extends Error {
   readonly code: VidurlResolverErrorCode;
@@ -141,6 +142,7 @@ export async function resolveVidurlStreams(
   const extractors = options.extractors ?? DEFAULT_HOSTER_EXTRACTORS;
   const preferredLang = (options.preferredLanguage ?? "LAT").toUpperCase();
   const healthChecker = resolveHealthChecker(options);
+  const deadline = Date.now() + (options.maxDurationMs ?? DEFAULT_MAX_RESOLUTION_DURATION_MS);
 
   const { challenge, salt, groups } = parseVidurlPayload(html, sourceLabel, logPrefix);
 
@@ -153,9 +155,10 @@ export async function resolveVidurlStreams(
   const resolvedStreams: ResolvedStream[] = [];
   let unverifiedFallback: ResolvedStream | null = null;
   const diagnostics: string[] = [];
+  let budgetExceeded = false;
 
   for (const group of sortedGroups) {
-    if (!group?.sortedEmbeds?.length) continue;
+    if (budgetExceeded || !group?.sortedEmbeds?.length) continue;
 
     const prioritizedEmbeds = [...group.sortedEmbeds].sort(
       (a, b) =>
@@ -164,6 +167,11 @@ export async function resolveVidurlStreams(
     );
 
     for (const embed of prioritizedEmbeds) {
+      if (Date.now() >= deadline) {
+        budgetExceeded = true;
+        diagnostics.push("budget-exceeded");
+        break;
+      }
       const serverLabel = embed.servername || "unknown";
       try {
         const decryptedUrl = decryptAesLink(embed.link, challenge, salt);

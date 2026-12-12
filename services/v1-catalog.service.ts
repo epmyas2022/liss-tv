@@ -21,8 +21,8 @@ import {
 
 export const DEFAULT_PROVIDER_ID = "megadede";
 export const PROVIDER_COOKIE_NAME = "liss_provider";
-const DEFAULT_STREAM_TIMEOUT_MS = 60_000;
-const DEFAULT_STREAM_ATTEMPTS = 3;
+const DEFAULT_STREAM_TIMEOUT_MS = 25_000;
+const DEFAULT_STREAM_ATTEMPTS = 1;
 const DEFAULT_STREAM_RETRY_DELAY_MS = 1_000;
 
 export { buildProviderInfoList };

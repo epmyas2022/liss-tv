@@ -32,6 +32,7 @@ export interface ResolveVidurlOptions {
   fetchFn?: typeof fetch;
   validateStream?: StreamHealthChecker;
   checkStreamHealth?: DetailedStreamHealthChecker;
+  maxDurationMs?: number;
   logPrefix?: string;
   sourceLabel?: string;
 }

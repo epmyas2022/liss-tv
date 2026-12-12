@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, usePathname } from "next/navigation";
-import { ArrowLeft, Server } from "lucide-react";
+import { ArrowLeft, RefreshCw, Server } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -66,6 +66,7 @@ export function PlayerView() {
   const [movieUrl, setMovieUrl] = useState<Url | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [altState, setAltState] = useState<{
     linkKey: string;
     alternatives: AlternateProviderMatch[];
@@ -349,6 +350,13 @@ export function PlayerView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isProvidersPanelOpen]);
 
+  const handleRetryCurrentProvider = useCallback(() => {
+    setErrorMessage(null);
+    setMovieUrl(null);
+    setLoading(true);
+    setRetryCount((prev) => prev + 1);
+  }, []);
+
   useEffect(() => {
     return syncInitEventListener();
   }, [syncInitEventListener]);
@@ -464,7 +472,7 @@ export function PlayerView() {
     return () => {
       isCancelled = true;
     };
-  }, [moviePreview, pathname]);
+  }, [moviePreview, pathname, retryCount]);
 
   if (loading)
     return (
@@ -495,17 +503,32 @@ export function PlayerView() {
               }
             />
           )}
-          <FocusElementProvider
-            className="rounded-lg"
-            onEnterPress={() => router.back()}
-          >
-            <button
-              onClick={() => router.back()}
-              className="px-6 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium transition cursor-pointer"
+          <div className="flex items-center justify-center gap-3">
+            <FocusElementProvider
+              className="rounded-lg"
+              onEnterPress={handleRetryCurrentProvider}
             >
-              Volver
-            </button>
-          </FocusElementProvider>
+              <button
+                type="button"
+                onClick={handleRetryCurrentProvider}
+                className="px-6 py-2.5 rounded-lg bg-[#e50914] hover:bg-[#b80710] text-white font-semibold transition cursor-pointer flex items-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Reintentar</span>
+              </button>
+            </FocusElementProvider>
+            <FocusElementProvider
+              className="rounded-lg"
+              onEnterPress={() => router.back()}
+            >
+              <button
+                onClick={() => router.back()}
+                className="px-6 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium transition cursor-pointer"
+              >
+                Volver
+              </button>
+            </FocusElementProvider>
+          </div>
         </FocusContextProvider>
       </div>
     );
@@ -549,17 +572,32 @@ export function PlayerView() {
               }
             />
           )}
-          <FocusElementProvider
-            className="rounded-xl"
-            onEnterPress={() => router.back()}
-          >
-            <button
-              onClick={() => router.back()}
-              className="px-5 py-2.5 rounded-xl bg-[#e50914] text-white font-bold hover:bg-[#b80710] transition-colors cursor-pointer"
+          <div className="flex items-center justify-center gap-3">
+            <FocusElementProvider
+              className="rounded-xl"
+              onEnterPress={handleRetryCurrentProvider}
             >
-              Volver
-            </button>
-          </FocusElementProvider>
+              <button
+                type="button"
+                onClick={handleRetryCurrentProvider}
+                className="px-5 py-2.5 rounded-xl bg-[#e50914] text-white font-bold hover:bg-[#b80710] transition-colors cursor-pointer flex items-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Reintentar</span>
+              </button>
+            </FocusElementProvider>
+            <FocusElementProvider
+              className="rounded-xl"
+              onEnterPress={() => router.back()}
+            >
+              <button
+                onClick={() => router.back()}
+                className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium transition-colors cursor-pointer"
+              >
+                Volver
+              </button>
+            </FocusElementProvider>
+          </div>
         </FocusContextProvider>
       </div>
     );

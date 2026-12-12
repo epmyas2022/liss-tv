@@ -8,9 +8,9 @@ import type { HosterExtractOptions, HosterExtractor } from "./types";
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-const FETCH_TIMEOUT_MS = 6_000;
+const FETCH_TIMEOUT_MS = 4_000;
 const MAX_NESTED_DEPTH = 2;
-const MAX_MIRROR_ATTEMPTS = 4;
+const MAX_MIRROR_ATTEMPTS = 2;
 const STREAMWISH_KEYWORDS: readonly string[] = ["wish", "swish", "hglink", "hanerix"];
 
 const STREAMWISH_MIRRORS: readonly string[] = [

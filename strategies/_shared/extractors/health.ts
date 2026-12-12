@@ -1,5 +1,4 @@
-const MANIFEST_HEALTH_TIMEOUT_MS = 8_000;
-const DEFAULT_RETRY_DELAY_MS = 300;
+const MANIFEST_HEALTH_TIMEOUT_MS = 3_500;
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -45,11 +44,6 @@ function buildRefererFallbacks(m3u8Url: string, primaryReferer: string): string[
 
 function isTransientHttpStatus(status: number): boolean {
   return status === 429 || status >= 500;
-}
-
-async function sleep(ms: number): Promise<void> {
-  if (ms <= 0) return;
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function probeManifestOnce(
@@ -109,32 +103,19 @@ export async function checkHlsManifestHealth(
   options: StreamHealthCheckOptions = {},
 ): Promise<StreamHealthResult> {
   const timeoutMs = options.timeoutMs ?? MANIFEST_HEALTH_TIMEOUT_MS;
-  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const allowRefererFallback = options.allowRefererFallback ?? true;
   const primaryReferer = referer || undefined;
 
-  let result = await probeManifestOnce(m3u8Url, primaryReferer, fetchFn, timeoutMs);
+  const result = await probeManifestOnce(m3u8Url, primaryReferer, fetchFn, timeoutMs);
   if (result.status === "healthy") {
     return { status: "healthy", effectiveReferer: result.effectiveReferer };
-  }
-
-  if (result.status === "transient_failure") {
-    await sleep(retryDelayMs);
-    result = await probeManifestOnce(m3u8Url, primaryReferer, fetchFn, timeoutMs);
-    if (result.status === "healthy") {
-      return { status: "healthy", effectiveReferer: result.effectiveReferer };
-    }
   }
 
   if (result.httpStatus === 403 && allowRefererFallback) {
     let sawTransient = false;
     let lastTransientReason: string | undefined;
     for (const fallbackReferer of buildRefererFallbacks(m3u8Url, referer)) {
-      let alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
-      if (alt.status === "transient_failure") {
-        await sleep(retryDelayMs);
-        alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
-      }
+      const alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
       if (alt.status === "healthy") {
         return { status: "healthy", effectiveReferer: alt.effectiveReferer };
       }
