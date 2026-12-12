@@ -151,7 +151,7 @@ export function AlternateProvidersPanel({
                           {item.title}
                         </p>
                         {itemError && (
-                          <p className="text-[11px] text-red-400 mt-1 line-clamp-2">
+                          <p className="text-[11px] text-amber-400/90 truncate mt-0.5">
                             {itemError}
                           </p>
                         )}
@@ -318,7 +318,7 @@ export function AlternateProvidersPanel({
                           {item.title}
                         </p>
                         {itemError && (
-                          <p className="text-[11px] text-red-400 mt-1 line-clamp-2">
+                          <p className="text-[11px] text-amber-400/90 truncate mt-0.5">
                             {itemError}
                           </p>
                         )}

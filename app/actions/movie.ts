@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { withTimeout, attempts, inferProviderFromLink } from "@/utils/utils";
 import { DriverRegistry } from "@/drivers/registry";
 import {
+  AlternateEpisodeNotFoundError,
   findAlternateProviders,
   resolveAlternateStream,
   type FindAlternateProvidersInput,
@@ -145,11 +146,17 @@ export async function resolveAlternateStreamAction(
       new Error(`Tiempo agotado al obtener el video desde ${input.provider}`),
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     console.error(
       `[resolveAlternateStreamAction] Error resolving '${input.link}' on '${input.provider}':`,
       err,
     );
-    return { error: message };
+    if (err instanceof AlternateEpisodeNotFoundError) {
+      return { error: err.message };
+    }
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    if (rawMessage.toLowerCase().includes("tiempo agotado") || rawMessage.toLowerCase().includes("timeout")) {
+      return { error: "El servidor no respondió a tiempo" };
+    }
+    return { error: "No disponible en este servidor" };
   }
 }
