@@ -245,4 +245,45 @@ describe("/api/live/stream GET handler", () => {
       assert.deepEqual([...bytes], [0x47, 0x01, 0x02, 0x03]);
     }
   });
+
+  it("does not cache mpegurl sub-manifests under the 12s segment TTL in proxySegment", async () => {
+    let fetchCalls = 0;
+    const fakeFetch: typeof fetch = async () => {
+      fetchCalls += 1;
+      return new Response(
+        `#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${fetchCalls}\n#EXTINF:4,\nhttps://secret.edge.iptv/chunk${fetchCalls}.ts\n`,
+        {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        },
+      );
+    };
+
+    const streamCache = new LiveStreamCache({ segmentTtlMs: 12_000 });
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: fakeFetch,
+      tokenSecret: "s",
+      streamCache,
+    });
+
+    const token = sealLiveToken(
+      { url: "https://secret.edge.iptv/live-sub-playlist" },
+      { secret: "s" },
+    );
+    const reqUrl = `http://localhost/api/live/stream?t=${encodeURIComponent(token)}&kind=segment`;
+
+    const firstRes = await handler(new NextRequest(reqUrl));
+    assert.equal(firstRes.status, 200);
+    const firstBody = await firstRes.text();
+    assert.ok(firstBody.includes("#EXT-X-MEDIA-SEQUENCE:1"));
+
+    const secondRes = await handler(new NextRequest(reqUrl));
+    assert.equal(secondRes.status, 200);
+    const secondBody = await secondRes.text();
+    assert.equal(fetchCalls, 2);
+    assert.equal(streamCache.getStats().entries, 0);
+    assert.ok(secondBody.includes("#EXT-X-MEDIA-SEQUENCE:2"));
+  });
 });

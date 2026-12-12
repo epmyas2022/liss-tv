@@ -217,21 +217,7 @@ function buildSegmentHeaders(
   return headers;
 }
 
-function buildCachedSegmentResponse(
-  entry: CachedStreamEntry,
-  streamHeaders: LiveStreamHeaders | undefined,
-  tokenSecret: string | undefined,
-): NextResponse {
-  if (isMpegUrlContentType(entry.contentType)) {
-    const manifestBody = new TextDecoder().decode(entry.body);
-    return buildRewrittenManifestResponse(
-      manifestBody,
-      entry.effectiveUrl,
-      streamHeaders,
-      tokenSecret,
-    );
-  }
-
+function buildCachedSegmentResponse(entry: CachedStreamEntry): NextResponse {
   const headers = buildSegmentHeaders(
     entry.contentType,
     entry.contentRange,
@@ -677,6 +663,25 @@ async function proxySegment(
       const effectiveUrl = upstreamRes.url || targetUrl;
       const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
 
+      if (isMpegUrlContentType(upstreamContentType)) {
+        const manifestBody = await upstreamRes.text();
+        if (!isHlsManifestText(manifestBody)) {
+          directResponse = NextResponse.json(
+            { error: "Upstream did not return a valid HLS manifest" },
+            { status: 502 },
+          );
+          return null;
+        }
+        directResponse = buildRewrittenManifestResponse(
+          manifestBody,
+          effectiveUrl,
+          streamHeaders,
+          tokenSecret,
+        );
+        // Never cache live HLS sub-manifests under the 12 s segment TTL
+        return null;
+      }
+
       const declaredLength = Number(upstreamRes.headers.get("content-length"));
       if (Number.isFinite(declaredLength) && declaredLength > MAX_CACHEABLE_SEGMENT_BYTES) {
         const headers = buildSegmentHeaders(upstreamContentType, contentRange, acceptRanges);
@@ -720,17 +725,6 @@ async function proxySegment(
         body = concatBytes(chunks, totalBytes);
       }
 
-      if (isMpegUrlContentType(upstreamContentType)) {
-        const manifestBody = new TextDecoder().decode(body);
-        if (!isHlsManifestText(manifestBody)) {
-          directResponse = NextResponse.json(
-            { error: "Upstream did not return a valid HLS manifest" },
-            { status: 502 },
-          );
-          return null;
-        }
-      }
-
       return {
         body,
         contentType: upstreamContentType,
@@ -756,7 +750,7 @@ async function proxySegment(
     if (req.signal?.aborted) {
       return new NextResponse(null, { status: 499 });
     }
-    return buildCachedSegmentResponse(cached, streamHeaders, tokenSecret);
+    return buildCachedSegmentResponse(cached);
   }
 
   if (directResponse) {
