@@ -261,3 +261,63 @@ test("resets body stall timeout on each chunk so slow active transfers complete"
     assert.deepEqual(result.body, new Uint8Array([1, 2, 3]));
   }
 });
+
+test("rejects hollow 70-byte disguised PNG segment as 404 without retrying", async () => {
+  let calls = 0;
+  const hollowPng = new Uint8Array(70);
+  hollowPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    return new Response(hollowPng, {
+      status: 200,
+      headers: { "content-type": "image/png", "content-length": "70" },
+    });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/hollow.image",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+    onWarn: () => {},
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.kind, "upstream-error");
+  if (result.kind === "upstream-error") {
+    assert.equal(result.status, 404);
+  }
+});
+
+test("strips fake PNG header from valid disguised MPEG-TS segment and normalizes Content-Type", async () => {
+  const pngPrefix = new Uint8Array(70);
+  pngPrefix.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const tsPayload = new Uint8Array(188 * 4);
+  for (let p = 0; p < 4; p++) {
+    tsPayload[p * 188] = 0x47;
+    tsPayload[p * 188 + 1] = p + 1;
+  }
+  const combined = new Uint8Array(pngPrefix.length + tsPayload.length);
+  combined.set(pngPrefix, 0);
+  combined.set(tsPayload, pngPrefix.length);
+
+  const mockFetch: typeof fetch = async () =>
+    new Response(combined, {
+      status: 200,
+      headers: { "content-type": "image/png", "content-length": String(combined.length) },
+    });
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/valid.image",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1],
+  });
+
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.equal(result.body.byteLength, tsPayload.length);
+    assert.equal(result.body[0], 0x47);
+  }
+});

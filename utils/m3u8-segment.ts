@@ -50,6 +50,60 @@ export function parseContentLength(value: string | null): number | null {
   return parsed;
 }
 
+const TS_PACKET_SIZE = 188;
+const MAX_TS_SYNC_SCAN_BYTES = 4096;
+
+function hasImageHeader(bytes: Uint8Array): boolean {
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return true;
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function findMpegTsSyncOffset(bytes: Uint8Array): number {
+  if (bytes.byteLength < TS_PACKET_SIZE * 3) return -1;
+  const limit = Math.min(bytes.byteLength - TS_PACKET_SIZE * 2, MAX_TS_SYNC_SCAN_BYTES);
+  for (let i = 0; i < limit; i++) {
+    if (
+      bytes[i] === 0x47 &&
+      bytes[i + TS_PACKET_SIZE] === 0x47 &&
+      bytes[i + TS_PACKET_SIZE * 2] === 0x47
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function normalizeDisguisedSegment(bytes: Uint8Array): Uint8Array | null {
+  if (!hasImageHeader(bytes)) return bytes;
+  const tsOffset = findMpegTsSyncOffset(bytes);
+  if (tsOffset < 0) return null;
+  return tsOffset === 0 ? bytes : bytes.subarray(tsOffset);
+}
+
 function waitForDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -257,7 +311,7 @@ export async function fetchValidatedSegment(
       };
       resetBodyTimeout();
 
-      const body = await readBufferedBody(
+      const rawBody = await readBufferedBody(
         res,
         expectedLength,
         maxBufferedBytes,
@@ -265,10 +319,18 @@ export async function fetchValidatedSegment(
         resetBodyTimeout,
       );
 
+      const normalizedBody = normalizeDisguisedSegment(rawBody);
+      if (normalizedBody === null) {
+        onWarn(
+          `[m3u8 proxy] Hollow disguised image segment (${rawBody.byteLength} bytes, no MPEG-TS payload) for ${url}`,
+        );
+        return { kind: "upstream-error", status: 404 };
+      }
+
       return {
         kind: "buffered",
         status: res.status,
-        body,
+        body: normalizedBody,
         headers: res.headers,
       };
     } catch (err: unknown) {
@@ -312,10 +374,12 @@ export function buildSegmentResponseInit(result: SegmentFetchResult): {
   }
 
   const headers = new Headers();
-  headers.set(
-    "Content-Type",
-    result.headers.get("content-type") || "video/mp2t",
-  );
+  const upstreamType = result.headers.get("content-type")?.trim() || "";
+  const normalizedType =
+    !upstreamType || upstreamType.toLowerCase().startsWith("image/")
+      ? "video/mp2t"
+      : upstreamType;
+  headers.set("Content-Type", normalizedType);
   headers.set("Access-Control-Allow-Origin", "*");
   headers.set("Access-Control-Allow-Headers", "Range");
   headers.set(
