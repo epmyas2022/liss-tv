@@ -145,20 +145,20 @@ describe("LiveCatalogService", () => {
     };
 
     const sourceA: SportsSourceRef = {
-      id: "lacancha:src-1",
-      providerId: "lacancha",
+      id: "demo-sports:src-1",
+      providerId: "demo-sports",
       label: "Opción 1 (HD)",
-      targetUrl: "https://lacancha.tv/embed/1",
+      targetUrl: "https://demo-sports.tv/embed/1",
     };
     const sourceB: SportsSourceRef = {
-      id: "lacancha:src-2",
-      providerId: "lacancha",
+      id: "demo-sports:src-2",
+      providerId: "demo-sports",
       label: "Opción 2",
-      targetUrl: "https://lacancha.tv/embed/2",
+      targetUrl: "https://demo-sports.tv/embed/2",
     };
     const activeEvent: LiveSportsEvent = {
-      id: "lacancha:evt-1",
-      providerId: "lacancha",
+      id: "demo-sports:evt-1",
+      providerId: "demo-sports",
       title: "Real Madrid vs Barcelona",
       league: "LaLiga",
       startsAt: "2026-12-12T20:00:00Z",
@@ -227,16 +227,16 @@ describe("LiveCatalogService", () => {
     };
 
     const espnDynamicSource: SportsSourceRef = {
-      id: "lacancha:espn-live-1",
-      providerId: "lacancha",
+      id: "demo-sports:espn-live-1",
+      providerId: "demo-sports",
       label: "ESPN Latino",
       channelHint: "ESPN",
-      targetUrl: "https://lacancha.tv/embed/espn",
+      targetUrl: "https://demo-sports.tv/embed/espn",
     };
 
     const activeEvent: LiveSportsEvent = {
-      id: "lacancha:evt-espn",
-      providerId: "lacancha",
+      id: "demo-sports:evt-espn",
+      providerId: "demo-sports",
       title: "Boca vs River",
       startsAt: "2026-12-12T21:00:00Z",
       isLive: true,
@@ -296,23 +296,23 @@ describe("LiveCatalogService", () => {
     };
 
     const daznSource1: SportsSourceRef = {
-      id: "lacancha:dazn-1",
-      providerId: "lacancha",
+      id: "demo-sports:dazn-1",
+      providerId: "demo-sports",
       label: "DAZN LaLiga HD",
       channelHint: "DAZN LaLiga",
-      targetUrl: "https://lacancha.tv/embed/dazn-1",
+      targetUrl: "https://demo-sports.tv/embed/dazn-1",
     };
     const daznSource2: SportsSourceRef = {
-      id: "lacancha:dazn-2",
-      providerId: "lacancha",
+      id: "demo-sports:dazn-2",
+      providerId: "demo-sports",
       label: "DAZN LaLiga Alt",
       channelHint: "DAZN LaLiga",
-      targetUrl: "https://lacancha.tv/embed/dazn-2",
+      targetUrl: "https://demo-sports.tv/embed/dazn-2",
     };
 
     const activeEvent: LiveSportsEvent = {
-      id: "lacancha:evt-laliga",
-      providerId: "lacancha",
+      id: "demo-sports:evt-laliga",
+      providerId: "demo-sports",
       title: "Atletico vs Sevilla",
       startsAt: "2026-12-12T19:00:00Z",
       isLive: true,
@@ -372,7 +372,7 @@ describe("LiveCatalogService", () => {
       getConfig: () => [{ id: "main", name: "Principal", source: "mem://main" }],
       sportsService: {
         getActiveEvents: async () => {
-          throw new Error("lacancha timeout");
+          throw new Error("demo-sports timeout");
         },
         getSourceRefById: async () => null,
       },
@@ -383,20 +383,20 @@ describe("LiveCatalogService", () => {
     assert.equal(result.channels[0].name, "ESPN");
     assert.equal(result.channels[0].number, 1);
     assert.equal(result.partialErrors.length, 1);
-    assert.match(result.partialErrors[0], /lacancha timeout/i);
+    assert.match(result.partialErrors[0], /demo-sports timeout/i);
   });
 
   it("getChannelById resolves dynamic sports source IDs and active event IDs when not in M3U catalog", async () => {
     const dynamicSource: SportsSourceRef = {
-      id: "lacancha:dyn-42",
-      providerId: "lacancha",
+      id: "demo-sports:dyn-42",
+      providerId: "demo-sports",
       label: "DAZN LaLiga",
       channelHint: "DAZN LaLiga",
-      targetUrl: "https://lacancha.tv/embed/42",
+      targetUrl: "https://demo-sports.tv/embed/42",
     };
     const activeEvent: LiveSportsEvent = {
-      id: "lacancha:evt-42",
-      providerId: "lacancha",
+      id: "demo-sports:evt-42",
+      providerId: "demo-sports",
       title: "Real Betis vs Valencia",
       isLive: true,
       sources: [dynamicSource],
@@ -427,15 +427,15 @@ describe("LiveCatalogService", () => {
 
   it('getChannelById resolves "resurrected:<catalogId>" channels and fails open to null when sportsService throws', async () => {
     const daznSource: SportsSourceRef = {
-      id: "lacancha:dazn-live-1",
-      providerId: "lacancha",
+      id: "demo-sports:dazn-live-1",
+      providerId: "demo-sports",
       label: "DAZN LaLiga HD",
       channelHint: "DAZN LaLiga",
-      targetUrl: "https://lacancha.tv/embed/dazn-live-1",
+      targetUrl: "https://demo-sports.tv/embed/dazn-live-1",
     };
     const activeEvent: LiveSportsEvent = {
-      id: "lacancha:evt-dazn",
-      providerId: "lacancha",
+      id: "demo-sports:evt-dazn",
+      providerId: "demo-sports",
       title: "Real Madrid vs Sevilla",
       isLive: true,
       sources: [daznSource],

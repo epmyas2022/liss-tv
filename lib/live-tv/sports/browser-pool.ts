@@ -20,7 +20,7 @@ const CHROMIUM_LAUNCH_ARGS = [
   "--autoplay-policy=no-user-gesture-required",
 ];
 
-const DEFAULT_EMBED_HOST_ORIGIN = "https://lacancha.tv";
+const DEFAULT_EMBED_HOST_ORIGIN = "https://embed.local";
 const JW_POLL_INTERVAL_MS = 600;
 
 const BLOCKED_RESOURCE_TYPES = new Set(["image", "font", "stylesheet"]);

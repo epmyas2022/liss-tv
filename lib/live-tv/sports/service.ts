@@ -1,4 +1,3 @@
-import { createLacanchaProvider } from "@/lib/live-tv/sports/providers/lacancha/index";
 import { SportsProviderRegistry } from "@/lib/live-tv/sports/registry";
 import type {
   LiveSportsEvent,
@@ -30,7 +29,7 @@ interface CachedEventsEntry extends ActiveSportsEventsResult {
 }
 
 function createDefaultSportsRegistry(): SportsProviderRegistry {
-  return new SportsProviderRegistry([createLacanchaProvider()]);
+  return new SportsProviderRegistry([]);
 }
 
 function cloneEventsResult(entry: ActiveSportsEventsResult): ActiveSportsEventsResult {

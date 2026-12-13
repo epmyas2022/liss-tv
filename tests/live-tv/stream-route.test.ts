@@ -320,7 +320,7 @@ describe("/api/live/stream GET handler", () => {
     });
 
     const entryToken = sealLiveToken(
-      { dynamicSourceId: "sports:lacancha:m1:op1" },
+      { dynamicSourceId: "sports:demo-sports:m1:op1" },
       { secret: "s" },
     );
 
@@ -332,7 +332,7 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(res.status, 200);
     assert.equal(seenReferer, "https://embed.sports.example/");
     assert.equal(resolveCalls.length, 1);
-    assert.equal(resolveCalls[0].sourceId, "sports:lacancha:m1:op1");
+    assert.equal(resolveCalls[0].sourceId, "sports:demo-sports:m1:op1");
     assert.equal(resolveCalls[0].forceRefresh, undefined);
 
     const body = await res.text();
@@ -342,7 +342,7 @@ describe("/api/live/stream GET handler", () => {
     const segToken = new URL(segLine, "http://localhost").searchParams.get("t");
     assert.ok(segToken);
     const decodedSeg = openLiveToken(segToken, { secret: "s" });
-    assert.equal(decodedSeg?.dynamicSourceId, "sports:lacancha:m1:op1");
+    assert.equal(decodedSeg?.dynamicSourceId, "sports:demo-sports:m1:op1");
     assert.equal(decodedSeg?.url, "https://fresh.sports.cdn/live/seg1.ts");
   });
 
@@ -384,7 +384,7 @@ describe("/api/live/stream GET handler", () => {
     const manifestToken = sealLiveToken(
       {
         url: "https://expired.sports.cdn/live/index.m3u8",
-        dynamicSourceId: "sports:lacancha:m2:op1",
+        dynamicSourceId: "sports:demo-sports:m2:op1",
       },
       { secret: "s" },
     );
@@ -396,7 +396,7 @@ describe("/api/live/stream GET handler", () => {
     );
     assert.equal(res.status, 200);
     assert.deepEqual(resolveCalls, [
-      { sourceId: "sports:lacancha:m2:op1", forceRefresh: true },
+      { sourceId: "sports:demo-sports:m2:op1", forceRefresh: true },
     ]);
     assert.deepEqual(fetchedUrls, [
       "https://expired.sports.cdn/live/index.m3u8",
@@ -435,7 +435,7 @@ describe("/api/live/stream GET handler", () => {
     const manifestToken = sealLiveToken(
       {
         url: "https://expired.sports.cdn/live/index.m3u8",
-        dynamicSourceId: "sports:lacancha:m3:op1",
+        dynamicSourceId: "sports:demo-sports:m3:op1",
       },
       { secret: "s" },
     );
@@ -448,7 +448,7 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(res.status, 502);
     assert.equal(fetchCalls, 2);
     assert.deepEqual(resolveCalls, [
-      { sourceId: "sports:lacancha:m3:op1", forceRefresh: true },
+      { sourceId: "sports:demo-sports:m3:op1", forceRefresh: true },
     ]);
   });
 
@@ -493,7 +493,7 @@ describe("/api/live/stream GET handler", () => {
     const manifestToken = sealLiveToken(
       {
         url: "https://expired.sports.cdn/live/concurrent.m3u8",
-        dynamicSourceId: "sports:lacancha:m-concurrent:op1",
+        dynamicSourceId: "sports:demo-sports:m-concurrent:op1",
       },
       { secret: "s" },
     );
@@ -507,7 +507,7 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(res1.status, 200);
     assert.equal(res2.status, 200);
     assert.deepEqual(resolveCalls, [
-      { sourceId: "sports:lacancha:m-concurrent:op1", forceRefresh: true },
+      { sourceId: "sports:demo-sports:m-concurrent:op1", forceRefresh: true },
     ]);
     assert.deepEqual(fetchedUrls, [
       "https://expired.sports.cdn/live/concurrent.m3u8",
@@ -595,7 +595,7 @@ describe("/api/live/stream GET handler", () => {
     const segToken = sealLiveToken(
       {
         url: "https://cdn.example.com/m/opaque-segment-id",
-        dynamicSourceId: "sports:lacancha:match-1",
+        dynamicSourceId: "sports:demo-sports:match-1",
       },
       { secret: "s" },
     );

@@ -179,7 +179,7 @@ describe("SportsLiveService", () => {
         await gate;
         return {
           streamUrl: `https://cdn.example.com/live/stream-${resolveCalls}.m3u8`,
-          headers: { referer: "https://lacancha.tv/" },
+          headers: { referer: "https://demo-sports.tv/" },
           format: "hls",
           expiresAt: currentNow + 10 * MINUTE_MS,
         };

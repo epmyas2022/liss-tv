@@ -178,7 +178,7 @@ describe("v1-live.service", () => {
   it("POST /api/v1/live/stream returns deferred dynamicSourceId entry token without blocking on upstream probe for dynamic channels", async () => {
     let fetchCalls = 0;
     const dynamicChannel: LiveChannel = {
-      id: "sports:lacancha:match-99:op1",
+      id: "sports:demo-sports:match-99:op1",
       number: 99,
       name: "Real Madrid vs Barcelona",
       group: "Eventos en Vivo",
@@ -216,7 +216,7 @@ describe("v1-live.service", () => {
 
   it("POST /api/v1/live/stream pre-resolves dynamic sports source for mode=native so ExoPlayer avoids 8s timeout", async () => {
     const dynamicChannel: LiveChannel = {
-      id: "sports:lacancha:match-100:op1",
+      id: "sports:demo-sports:match-100:op1",
       number: 100,
       name: "Napoli vs AC Milan",
       group: "Eventos en Vivo",
@@ -255,17 +255,17 @@ describe("v1-live.service", () => {
     const withSports: PublicLiveChannel[] = [
       ...SAMPLE_PUBLIC_CHANNELS,
       {
-        id: "sports:lacancha:m1:op1",
+        id: "sports:demo-sports:m1:op1",
         number: 4,
         name: "Boca vs River",
         group: "Eventos en Vivo",
         logo: null,
-        playbackUrl: "/api/live/stream?channelId=sports%3Alacancha%3Am1%3Aop1",
+        playbackUrl: "/api/live/stream?channelId=sports%3Ademo-sports%3Am1%3Aop1",
         streamHint: "hls",
         sources: [
           {
-            id: "sports:lacancha:m1:op1",
-            playbackUrl: "/api/live/stream?channelId=sports%3Alacancha%3Am1%3Aop1",
+            id: "sports:demo-sports:m1:op1",
+            playbackUrl: "/api/live/stream?channelId=sports%3Ademo-sports%3Am1%3Aop1",
             streamHint: "hls",
           },
         ],

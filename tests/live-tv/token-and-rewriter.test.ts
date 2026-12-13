@@ -53,14 +53,14 @@ describe("sealLiveToken & openLiveToken", () => {
 
   it("seals and opens deferred token with dynamicSourceId and no raw url", () => {
     const token = sealLiveToken(
-      { dynamicSourceId: "sports:lacancha:match-1:op1" },
+      { dynamicSourceId: "sports:demo-sports:match-1:op1" },
       { secret: "test-secret", ttlMs: 1000, nowMs: 10_000 },
     );
-    assert.equal(token.includes("lacancha"), false);
+    assert.equal(token.includes("demo-sports"), false);
 
     const decoded = openLiveToken(token, { secret: "test-secret", nowMs: 10_500 });
     assert.ok(decoded);
-    assert.equal(decoded.dynamicSourceId, "sports:lacancha:match-1:op1");
+    assert.equal(decoded.dynamicSourceId, "sports:demo-sports:match-1:op1");
     assert.equal(decoded.url, undefined);
   });
 });
@@ -139,7 +139,7 @@ describe("rewriteLiveManifest", () => {
       "https://cdn.secret.iptv/live/master.m3u8",
       {
         secret: "test-secret",
-        dynamicSourceId: "sports:lacancha:match-42:op2",
+        dynamicSourceId: "sports:demo-sports:match-42:op2",
       },
     );
 
@@ -157,9 +157,9 @@ describe("rewriteLiveManifest", () => {
     const decodedManifest = openLiveToken(manifestToken, { secret: "test-secret" });
     const decodedSegment = openLiveToken(segmentToken, { secret: "test-secret" });
 
-    assert.equal(decodedManifest?.dynamicSourceId, "sports:lacancha:match-42:op2");
+    assert.equal(decodedManifest?.dynamicSourceId, "sports:demo-sports:match-42:op2");
     assert.equal(decodedManifest?.url, "https://cdn.secret.iptv/live/video/720p.m3u8");
-    assert.equal(decodedSegment?.dynamicSourceId, "sports:lacancha:match-42:op2");
+    assert.equal(decodedSegment?.dynamicSourceId, "sports:demo-sports:match-42:op2");
     assert.equal(decodedSegment?.url, "https://cdn.secret.iptv/live/seg_01.ts");
   });
 });
