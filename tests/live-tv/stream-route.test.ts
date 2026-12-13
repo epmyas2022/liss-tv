@@ -567,4 +567,49 @@ describe("/api/live/stream GET handler", () => {
     assert.equal(res1.status, 499);
     assert.equal(res2.status, 200);
   });
+
+  it("strips fake PNG header and normalizes image/png Content-Type to video/mp2t on live sports segments", async () => {
+    const pngHeader = new Uint8Array(75);
+    pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const tsPayload = new Uint8Array(188 * 4);
+    for (let p = 0; p < 4; p++) {
+      tsPayload[p * 188] = 0x47;
+      tsPayload[p * 188 + 1] = p + 1;
+    }
+    const disguised = new Uint8Array(pngHeader.length + tsPayload.length);
+    disguised.set(pngHeader, 0);
+    disguised.set(tsPayload, pngHeader.length);
+
+    const handler = createLiveStreamGetHandler({
+      verifySession: async () => true,
+      getChannelById: async () => null,
+      fetchFn: async () =>
+        new Response(disguised, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+      tokenSecret: "s",
+      streamCache: new LiveStreamCache(),
+    });
+
+    const segToken = sealLiveToken(
+      {
+        url: "https://cdn.example.com/m/opaque-segment-id",
+        dynamicSourceId: "sports:lacancha:match-1",
+      },
+      { secret: "s" },
+    );
+
+    const res = await handler(
+      new NextRequest(
+        `http://localhost/api/live/stream?t=${encodeURIComponent(segToken)}&kind=segment`,
+      ),
+    );
+
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "video/mp2t");
+    const out = new Uint8Array(await res.arrayBuffer());
+    assert.equal(out.byteLength, tsPayload.length);
+    assert.equal(out[0], 0x47);
+  });
 });

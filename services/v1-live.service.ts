@@ -3,7 +3,11 @@ import {
   liveCatalogService,
 } from "@/lib/live-tv/catalog.service";
 import { probeChannel } from "@/lib/live-tv/prober";
-import { SPORTS_EVENTS_GROUP } from "@/lib/live-tv/sports/service";
+import {
+  SPORTS_EVENTS_GROUP,
+  sportsLiveService,
+} from "@/lib/live-tv/sports/service";
+import type { ResolvedSportsStream } from "@/lib/live-tv/sports/types";
 import { sealLiveToken } from "@/lib/live-tv/token";
 import type {
   LiveCatalogResult,
@@ -71,6 +75,7 @@ export interface ResolveV1LiveStreamInput {
 
 export interface ResolveV1LiveStreamDeps {
   getChannelById?: (channelId: string) => Promise<LiveChannel | null>;
+  resolveDynamicSource?: (sourceId: string) => Promise<ResolvedSportsStream | null>;
   fetchFn?: typeof fetch;
   tokenSecret?: string;
   nowMs?: number;
@@ -192,9 +197,31 @@ export async function resolveV1LiveStreamPayload(
   const isDynamicChannel =
     channel.isDynamic === true || channel.id.startsWith(DYNAMIC_SOURCE_PREFIX);
   let format: LiveStreamFormat | null;
+  let resolvedDynamic: ResolvedSportsStream | null = null;
 
   if (isDynamicChannel) {
-    format = "hls";
+    if (input.mode === "native") {
+      const resolveDynamicSource =
+        deps.resolveDynamicSource ??
+        ((id: string) => sportsLiveService.resolveSourceById(id));
+      try {
+        resolvedDynamic = await resolveDynamicSource(channel.id);
+      } catch (err: unknown) {
+        const details = err instanceof Error ? err.message : String(err);
+        console.warn("[v1-live] Failed to pre-resolve dynamic live source:", details);
+        resolvedDynamic = null;
+      }
+      if (!resolvedDynamic) {
+        throw new V1ApiError(
+          502,
+          "STREAM_UNAVAILABLE",
+          `La señal de '${channel.name}' no está disponible en este momento`,
+        );
+      }
+      format = resolvedDynamic.format;
+    } else {
+      format = "hls";
+    }
   } else {
     format = inferFormatFromUrl(channel.streamUrl);
     if (!format) {
@@ -228,7 +255,13 @@ export async function resolveV1LiveStreamPayload(
   const nowMs = deps.nowMs ?? Date.now();
   const token = sealLiveToken(
     isDynamicChannel
-      ? { dynamicSourceId: channel.id }
+      ? resolvedDynamic
+        ? {
+            url: resolvedDynamic.streamUrl,
+            headers: resolvedDynamic.headers,
+            dynamicSourceId: channel.id,
+          }
+        : { dynamicSourceId: channel.id }
       : { url: channel.streamUrl, headers: channel.headers },
     { secret: deps.tokenSecret, ttlMs: STREAM_TOKEN_TTL_MS, nowMs },
   );

@@ -214,6 +214,43 @@ describe("v1-live.service", () => {
     assert.equal(decoded?.url, undefined);
   });
 
+  it("POST /api/v1/live/stream pre-resolves dynamic sports source for mode=native so ExoPlayer avoids 8s timeout", async () => {
+    const dynamicChannel: LiveChannel = {
+      id: "sports:lacancha:match-100:op1",
+      number: 100,
+      name: "Napoli vs AC Milan",
+      group: "Eventos en Vivo",
+      logo: null,
+      playlistId: "sports",
+      playlistName: "Eventos en Vivo",
+      streamUrl: "",
+      headers: {},
+      isDynamic: true,
+    };
+
+    const payload = await resolveV1LiveStreamPayload(
+      { channelId: dynamicChannel.id, mode: "native", origin: "https://tv.example" },
+      {
+        getChannelById: async (id) => (id === dynamicChannel.id ? dynamicChannel : null),
+        resolveDynamicSource: async () => ({
+          streamUrl: "https://upstream.example/live/index.m3u8",
+          headers: { referer: "https://embed.example/", origin: "https://embed.example" },
+          format: "hls",
+          expiresAt: Date.now() + 60_000,
+        }),
+        tokenSecret: "unit-secret",
+      },
+    );
+
+    assert.equal(payload.format, "hls");
+    const token = new URL(payload.url).searchParams.get("t");
+    assert.ok(token);
+    const decoded = openLiveToken(token, { secret: "unit-secret" });
+    assert.equal(decoded?.dynamicSourceId, dynamicChannel.id);
+    assert.equal(decoded?.url, "https://upstream.example/live/index.m3u8");
+    assert.equal(decoded?.headers?.referer, "https://embed.example/");
+  });
+
   it('GET /api/v1/live/channels pins "Eventos en Vivo" first in categories', async () => {
     const withSports: PublicLiveChannel[] = [
       ...SAMPLE_PUBLIC_CHANNELS,

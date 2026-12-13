@@ -20,6 +20,7 @@ import type { ResolvedSportsStream } from "@/lib/live-tv/sports/types";
 import { openLiveToken } from "@/lib/live-tv/token";
 import type { LiveChannel, LiveStreamHeaders } from "@/lib/live-tv/types";
 import { BROWSER_UA } from "@/utils/browser";
+import { normalizeDisguisedSegment } from "@/utils/m3u8-segment";
 
 const MANIFEST_TIMEOUT_MS = 10_000;
 const SEGMENT_TIMEOUT_MS = 12_000;
@@ -887,8 +888,12 @@ async function fetchSegmentDirect(
 
   const contentRange = upstreamRes.headers.get("content-range");
   const acceptRanges = upstreamRes.headers.get("accept-ranges");
+  const normalizedDirectType =
+    !upstreamContentType || upstreamContentType.toLowerCase().startsWith("image/")
+      ? "video/mp2t"
+      : upstreamContentType;
   const headers = buildSegmentHeaders(
-    upstreamContentType || "video/mp2t",
+    normalizedDirectType,
     contentRange,
     acceptRanges,
   );
@@ -1096,9 +1101,28 @@ async function proxySegment(
           body = concatBytes(chunks, totalBytes);
         }
 
+        const normalizedBody = normalizeDisguisedSegment(body);
+        if (normalizedBody === null) {
+          console.warn(
+            `[live-tv] Hollow disguised image segment (${body.byteLength} bytes) for ${targetUrl}`,
+          );
+          errorBox.error = {
+            responseStatus: 502,
+            jsonError: "Upstream returned hollow disguised image segment",
+          };
+          directResponse = buildSharedErrorResponse(errorBox.error);
+          return null;
+        }
+
+        const normalizedContentType = upstreamContentType
+          .toLowerCase()
+          .startsWith("image/")
+          ? "video/mp2t"
+          : upstreamContentType;
+
         return {
-          body,
-          contentType: upstreamContentType,
+          body: normalizedBody,
+          contentType: normalizedContentType,
           status,
           effectiveUrl,
           streamHeaders: effectiveHeaders,
