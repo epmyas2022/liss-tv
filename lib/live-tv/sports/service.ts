@@ -1,3 +1,4 @@
+import { VipboxSportsProvider } from "@/lib/live-tv/sports/providers/vipbox/index";
 import { SportsProviderRegistry } from "@/lib/live-tv/sports/registry";
 import type {
   LiveSportsEvent,
@@ -29,7 +30,7 @@ interface CachedEventsEntry extends ActiveSportsEventsResult {
 }
 
 function createDefaultSportsRegistry(): SportsProviderRegistry {
-  return new SportsProviderRegistry([]);
+  return new SportsProviderRegistry([new VipboxSportsProvider()]);
 }
 
 function cloneEventsResult(entry: ActiveSportsEventsResult): ActiveSportsEventsResult {
