@@ -2,6 +2,10 @@ import { BROWSER_UA, createStickySession } from "@/utils/browser";
 import { isProxyEnabled } from "@/utils/proxy";
 import { rewriteManifest } from "@/utils/m3u8";
 import {
+  buildSegmentResponseInit,
+  fetchValidatedSegment,
+} from "@/utils/m3u8-segment";
+import {
   getManifest,
   saveManifest,
   getManifestAppUrl,
@@ -208,164 +212,54 @@ export async function GET(req: NextRequest) {
       segmentHeaders["range"] = rangeHeader;
     }
 
-    const RETRY_DELAYS_MS = [350, 800, 1500, 2400];
-    const MAX_RETRIES = RETRY_DELAYS_MS.length;
-    let upstreamRes: Response | null = null;
-    let lastError: unknown = null;
-
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      if (req.signal?.aborted) {
-        return new NextResponse(null, { status: 499 });
-      }
-
-      if (attempt > 0) {
-        const delayMs = RETRY_DELAYS_MS[attempt - 1] ?? 2000;
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
-
-      // Timeout only applies to initial connection & receiving HTTP headers (15s)
-      // so slow large segment downloads are not aborted midway.
-      const controller = new AbortController();
-      const connectTimeoutId = setTimeout(() => {
-        controller.abort(new Error("Upstream connection timeout"));
-      }, 15000);
-
-      const onReqAbort = () => controller.abort();
-      req.signal?.addEventListener("abort", onReqAbort);
-
-      try {
-        // On retry attempts, avoid reusing potentially poisoned keep-alive sockets in segmentAgent
-        const attemptHeaders =
-          attempt > 0
-            ? { ...segmentHeaders, connection: "close" }
-            : segmentHeaders;
-
-        const res = await fetch(url, {
-          headers: attemptHeaders,
-          signal: controller.signal,
-          ...(attempt === 0 ? { dispatcher: segmentAgent } : {}),
-        } as RequestInit & { dispatcher?: Agent });
-
-        if (res.ok || res.status === 206) {
-          upstreamRes = res;
-          break;
-        }
-
-        // Retry on transient upstream server errors (5xx, 530 edge origin miss, 429, 408)
-        if (res.status >= 500 || res.status === 429 || res.status === 408) {
-          await res.body?.cancel().catch(() => {});
-          console.warn(
-            `[m3u8 proxy] Transient upstream error ${res.status} on attempt ${attempt + 1}/${MAX_RETRIES + 1} for ${url}`,
-          );
-          lastError = new Error(`Upstream returned ${res.status}`);
-          continue;
-        }
-
-        // For non-transient errors (e.g. 404, 403), return directly without retry
-        upstreamRes = res;
-        break;
-      } catch (err: unknown) {
-        if (req.signal?.aborted) {
-          return new NextResponse(null, { status: 499 });
-        }
-        lastError = err;
-        console.warn(
-          `[m3u8 proxy] Network error on attempt ${attempt + 1} for ${url}:`,
-          err instanceof Error ? err.message : String(err),
-        );
-      } finally {
-        clearTimeout(connectTimeoutId);
-        req.signal?.removeEventListener("abort", onReqAbort);
-      }
-    }
-
-    if (!upstreamRes) {
-      const message = lastError instanceof Error ? lastError.message : String(lastError);
-      return NextResponse.json(
-        { error: "Failed to fetch upstream segment after retries", details: message },
-        { status: 502 },
-      );
-    }
-
-    if (!upstreamRes.ok && upstreamRes.status !== 206) {
-      console.warn(
-        `[m3u8 proxy] Upstream segment returned ${upstreamRes.status} for ${url}`,
-      );
-      return new NextResponse(null, { status: upstreamRes.status });
-    }
-
-    // Force video MIME — some upstreams disguise segments
-    const headers = new Headers();
-    headers.set(
-      "Content-Type",
-      upstreamRes.headers.get("content-type") || "video/mp2t",
-    );
-    headers.set("Access-Control-Allow-Origin", "*");
-    headers.set("Access-Control-Allow-Headers", "Range");
-    headers.set("Cache-Control", "public, max-age=86400, immutable");
-    headers.set(
-      "Access-Control-Expose-Headers",
-      "Content-Range, Accept-Ranges",
-    );
-
-    // IMPORTANT: Do NOT set Content-Length on chunked ReadableStreams in HTTP/2.
-    // If a client cancels/seeks or closes before every byte is transferred,
-    // sending a Content-Length that doesn't match the transmitted DATA frames
-    // triggers an RFC 7540 PROTOCOL_ERROR (net::ERR_HTTP2_PROTOCOL_ERROR).
-    const contentRange = upstreamRes.headers.get("content-range");
-    const acceptRanges = upstreamRes.headers.get("accept-ranges");
-    if (contentRange) headers.set("Content-Range", contentRange);
-    if (acceptRanges) headers.set("Accept-Ranges", acceptRanges);
-
-    const status = upstreamRes.status === 206 && !contentRange ? 200 : upstreamRes.status;
-
-    // Wrap body stream with on-demand pull backpressure so chunk transmission
-    // matches HTTP/2 client read rate without premature socket closures.
-    const upstreamBody = upstreamRes.body;
-    let safeStream: ReadableStream | null = null;
-
-    if (upstreamBody) {
-      const reader = upstreamBody.getReader();
-      safeStream = new ReadableStream({
-        async pull(ctrl) {
-          try {
-            const { done, value } = await reader.read();
-            if (done) {
-              try {
-                ctrl.close();
-              } catch {}
-            } else {
-              ctrl.enqueue(value);
-            }
-          } catch {
-            try {
-              ctrl.close();
-            } catch {}
-          }
-        },
-        cancel(reason) {
-          reader.cancel(reason).catch(() => {});
-        },
-      });
-    }
-
-    return new NextResponse(safeStream, {
-      status,
-      headers,
+    const result = await fetchValidatedSegment({
+      url,
+      headers: segmentHeaders,
+      signal: req.signal,
+      dispatcher: segmentAgent,
     });
+
+    const responseInit = buildSegmentResponseInit(result);
+
+    if (result.kind === "aborted") {
+      return new NextResponse(null, responseInit);
+    }
+
+    if (result.kind === "upstream-error") {
+      console.warn(
+        `[m3u8 proxy] Upstream segment returned ${result.status} for ${url}`,
+      );
+      return new NextResponse(null, responseInit);
+    }
+
+    if (result.kind === "failed") {
+      return NextResponse.json(
+        { error: "Failed to fetch upstream segment after retries", details: result.errorMessage },
+        responseInit,
+      );
+    }
+
+    if (result.kind === "buffered") {
+      return new NextResponse(Buffer.from(result.body), responseInit);
+    }
+
+    return new NextResponse(result.stream, responseInit);
   } catch (err: unknown) {
     if (
       req.signal?.aborted ||
       (err instanceof Error &&
         (err.name === "AbortError" || err.name === "TimeoutError"))
     ) {
-      return new NextResponse(null, { status: 499 });
+      return new NextResponse(null, {
+        status: 499,
+        headers: { "Cache-Control": "no-store" },
+      });
     }
     const message = err instanceof Error ? err.message : String(err);
     console.error("[m3u8 proxy] Error proxying:", message, url);
     return NextResponse.json(
       { error: "Failed to fetch upstream", details: message },
-      { status: 502 },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

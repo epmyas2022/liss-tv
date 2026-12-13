@@ -281,3 +281,51 @@ export async function fetchValidatedSegment(
     lastError instanceof Error ? lastError.message : String(lastError ?? "Unknown upstream error");
   return { kind: "failed", errorMessage };
 }
+
+export function buildSegmentResponseInit(result: SegmentFetchResult): {
+  status: number;
+  headers: Headers;
+} {
+  if (result.kind === "aborted") {
+    return { status: 499, headers: new Headers({ "Cache-Control": "no-store" }) };
+  }
+
+  if (result.kind === "upstream-error") {
+    return {
+      status: result.status,
+      headers: new Headers({ "Cache-Control": "no-store" }),
+    };
+  }
+
+  if (result.kind === "failed") {
+    return { status: 502, headers: new Headers({ "Cache-Control": "no-store" }) };
+  }
+
+  const headers = new Headers();
+  headers.set(
+    "Content-Type",
+    result.headers.get("content-type") || "video/mp2t",
+  );
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Allow-Headers", "Range");
+  headers.set(
+    "Access-Control-Expose-Headers",
+    "Content-Range, Content-Length, Accept-Ranges",
+  );
+
+  const contentRange = result.headers.get("content-range");
+  const acceptRanges = result.headers.get("accept-ranges");
+  if (contentRange) headers.set("Content-Range", contentRange);
+  if (acceptRanges) headers.set("Accept-Ranges", acceptRanges);
+
+  const status = result.status === 206 && !contentRange ? 200 : result.status;
+
+  if (result.kind === "buffered") {
+    headers.set("Content-Length", String(result.body.byteLength));
+    headers.set("Cache-Control", "public, max-age=86400, immutable");
+  } else {
+    headers.set("Cache-Control", "no-store");
+  }
+
+  return { status, headers };
+}
