@@ -255,4 +255,83 @@ describe("maintainLiveCatalog", () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("retains up to 5 distinct-host backup sources for Deportes channels and 3 for other groups by default", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "liss-sports-backups-"));
+    try {
+      const catalogPath = join(tempDir, "catalog.json");
+      const outputPath = join(tempDir, "canales.m3u");
+      const catalog: LiveCatalogConfig = {
+        version: 1,
+        sources: {
+          curatedUrls: [{ name: "SportsAndMovies", url: "https://src.example/all.m3u" }],
+          githubQueries: [],
+        },
+        globalExcludePatterns: [],
+        channels: [
+          { id: "espn", name: "ESPN", group: "Deportes", aliases: ["espn", "espn latino"] },
+          { id: "hbo", name: "HBO", group: "Cine y Series", aliases: ["hbo", "hbo latino"] },
+        ],
+      };
+      await writeFile(catalogPath, JSON.stringify(catalog), "utf8");
+
+      const hostIds = [1, 2, 3, 4, 5, 6];
+      const playlistLines = ["#EXTM3U"];
+      for (const n of hostIds) {
+        playlistLines.push(
+          `#EXTINF:-1 group-title="Deportes",ESPN Latino HD`,
+          `https://sports-host-${n}.example/espn.m3u8`,
+          `#EXTINF:-1 group-title="Cine",HBO Latino HD`,
+          `https://movie-host-${n}.example/hbo.m3u8`,
+        );
+      }
+
+      const fakeFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url === "https://src.example/all.m3u") {
+          return new Response(playlistLines.join("\n"), { status: 200 });
+        }
+        if (url.endsWith("/espn.m3u8") || url.endsWith("/hbo.m3u8")) {
+          return new Response(
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nvar.m3u8\n",
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/var.m3u8")) {
+          return new Response("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n", {
+            status: 200,
+          });
+        }
+        if (url.endsWith("/seg.ts")) {
+          return new Response(new Uint8Array([0x47, 0x40, 0x00]), { status: 200 });
+        }
+        return new Response("dead", { status: 404 });
+      };
+
+      const summary = await maintainLiveCatalog(
+        {
+          catalogPath,
+          output: outputPath,
+          cleanOnly: false,
+          force: true,
+          minSurvivalRatio: 0.3,
+          concurrency: 4,
+          timeoutMs: 2000,
+          maxCandidatesPerChannel: 10,
+          verifySegment: true,
+        },
+        { fetchFn: fakeFetch },
+      );
+
+      assert.equal(summary.foundTotal, 2);
+      assert.equal(summary.totalSources, 8);
+      const written = await readFile(outputPath, "utf8");
+      const espnMatches = written.match(/https:\/\/sports-host-\d\.example\/espn\.m3u8/g) ?? [];
+      const hboMatches = written.match(/https:\/\/movie-host-\d\.example\/hbo\.m3u8/g) ?? [];
+      assert.equal(espnMatches.length, 5);
+      assert.equal(hboMatches.length, 3);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

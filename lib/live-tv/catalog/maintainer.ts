@@ -11,6 +11,7 @@ import {
 import {
   buildCanonicalOutputEntry,
   DEFAULT_MAX_SOURCES_PER_CHANNEL,
+  resolveMaxSourcesForChannel,
   selectTopCandidates,
   type ProbedCatalogCandidate,
 } from "@/lib/live-tv/catalog/ranker";
@@ -483,10 +484,13 @@ export async function maintainLiveCatalog(
   }
 
   const matchedCandidates = probeQueue.length;
-  const maxSources = Math.max(
-    1,
-    options.maxSourcesPerChannel ?? DEFAULT_MAX_SOURCES_PER_CHANNEL,
-  );
+  const maxSourcesByChannel = new Map<string, number>();
+  for (const channel of catalog.channels) {
+    maxSourcesByChannel.set(
+      channel.id,
+      resolveMaxSourcesForChannel(channel.group, options.maxSourcesPerChannel),
+    );
+  }
   const probedByChannel = new Map<string, ProbedCatalogCandidate[]>();
   const fastHdHostsByChannel = new Map<string, Set<string>>();
   const earlyStoppedChannels = new Set<string>();
@@ -546,7 +550,9 @@ export async function maintainLiveCatalog(
             fastHdHostsByChannel.set(item.channelId, hosts);
           }
           hosts.add(extractHostnameKey(probe.entry.url));
-          if (hosts.size >= maxSources) {
+          const channelMaxSources =
+            maxSourcesByChannel.get(item.channelId) ?? DEFAULT_MAX_SOURCES_PER_CHANNEL;
+          if (hosts.size >= channelMaxSources) {
             earlyStoppedChannels.add(item.channelId);
           }
         }
@@ -571,7 +577,9 @@ export async function maintainLiveCatalog(
 
   for (const channel of catalog.channels) {
     const probed = probedByChannel.get(channel.id) ?? [];
-    const winners = selectTopCandidates(probed, maxSources);
+    const channelMaxSources =
+      maxSourcesByChannel.get(channel.id) ?? DEFAULT_MAX_SOURCES_PER_CHANNEL;
+    const winners = selectTopCandidates(probed, channelMaxSources);
     if (winners.length === 0) {
       missingChannels.push({ id: channel.id, name: channel.name, group: channel.group });
       continue;

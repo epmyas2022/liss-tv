@@ -8,9 +8,13 @@ import {
 import {
   buildCanonicalOutputEntry,
   computeFluidityScore,
+  computeHostStabilityPoints,
+  DEFAULT_MAX_SOURCES_PER_CHANNEL,
   rankCandidates,
+  resolveMaxSourcesForChannel,
   selectBestCandidate,
   selectTopCandidates,
+  SPORTS_MAX_SOURCES_PER_CHANNEL,
   type ProbedCatalogCandidate,
 } from "@/lib/live-tv/catalog/ranker";
 import type { CatalogChannelDef } from "@/lib/live-tv/catalog/schema";
@@ -241,5 +245,46 @@ describe("quality & HD-first candidate ranker", () => {
     assert.equal(selected.length, 3);
     const hosts = selected.map((winner) => new URL(winner.candidate.probe.entry.url).hostname);
     assert.deepEqual(hosts, ["alpha.example", "beta.example", "gamma.example"]);
+  });
+
+  it("rewards HTTPS domain CDNs and penalizes raw IPv4 and Xtream credential URLs to avoid match-time saturation", () => {
+    const cdnScore = computeHostStabilityPoints("https://cdn.example/espn/index.m3u8");
+    const httpDomainScore = computeHostStabilityPoints("http://stream.example/espn/index.m3u8");
+    const rawIpScore = computeHostStabilityPoints("http://181.78.79.131:8000/play/a0pm");
+    const xtreamIpScore = computeHostStabilityPoints(
+      "http://181.78.79.131:8080/live/user123/pass456/9988.m3u8",
+    );
+
+    assert.ok(cdnScore > httpDomainScore);
+    assert.ok(httpDomainScore > rawIpScore);
+    assert.ok(rawIpScore > xtreamIpScore);
+
+    const cdn720p = makeCandidate("ESPN", "https://cdn.example/espn.m3u8", {
+      format: "hls",
+      resolutionHeight: 720,
+      durationMs: 450,
+      throughputKbps: 4500,
+    });
+    const xtream1080p = makeCandidate(
+      "ESPN",
+      "http://181.78.79.131:8080/live/freeuser/freepass/1234.m3u8",
+      {
+        format: "hls",
+        resolutionHeight: 1080,
+        durationMs: 400,
+        throughputKbps: 4500,
+      },
+    );
+
+    const ranked = rankCandidates([xtream1080p, cdn720p]);
+    assert.equal(ranked[0]?.candidate.probe.entry.url, "https://cdn.example/espn.m3u8");
+  });
+
+  it("allocates up to 5 backup sources for Deportes channels by default while honoring explicit overrides", () => {
+    assert.equal(SPORTS_MAX_SOURCES_PER_CHANNEL, 5);
+    assert.equal(resolveMaxSourcesForChannel("Deportes"), 5);
+    assert.equal(resolveMaxSourcesForChannel(" deportes "), 5);
+    assert.equal(resolveMaxSourcesForChannel("Cine y Series"), DEFAULT_MAX_SOURCES_PER_CHANNEL);
+    assert.equal(resolveMaxSourcesForChannel("Deportes", 2), 2);
   });
 });

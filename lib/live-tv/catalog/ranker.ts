@@ -20,7 +20,9 @@ export interface RankedWinner {
 }
 
 export const DEFAULT_MAX_SOURCES_PER_CHANNEL = 3;
+export const SPORTS_MAX_SOURCES_PER_CHANNEL = 5;
 
+const SPORTS_GROUP_KEY = "deportes";
 const HEALTHY_LATENCY_THRESHOLD_MS = 2_500;
 const MAX_LATENCY_BONUS = 30;
 const BASE_SLOW_LATENCY_PENALTY = 15;
@@ -34,7 +36,63 @@ const MAX_EXTRA_LOW_THROUGHPUT_PENALTY = 20;
 const HLS_FORMAT_BONUS = 15;
 const AFFINITY_SCORE_WEIGHT = 5;
 const QUALITY_TIER_BONUS_WEIGHT = 8;
+const HTTPS_DOMAIN_CDN_BONUS = 18;
+const RAW_IP_HOST_PENALTY = 18;
+const XTREAM_CREDENTIALS_PENALTY = 15;
 const DEAD_CANDIDATE_SCORE = -10_000;
+
+const IPV4_HOST_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const XTREAM_PATH_PATTERN = /^\/(?:live|movie|series)\/[^/]+\/[^/]+\/\d+/i;
+
+export function resolveMaxSourcesForChannel(
+  channelGroup: string,
+  override?: number,
+): number {
+  if (override !== undefined) {
+    return Math.max(1, override);
+  }
+  if (channelGroup.trim().toLowerCase() === SPORTS_GROUP_KEY) {
+    return SPORTS_MAX_SOURCES_PER_CHANNEL;
+  }
+  return DEFAULT_MAX_SOURCES_PER_CHANNEL;
+}
+
+function isRawIpHostname(hostname: string): boolean {
+  if (IPV4_HOST_PATTERN.test(hostname)) {
+    return true;
+  }
+  return hostname.includes(":");
+}
+
+/**
+ * Scores upstream host stability to prefer HTTPS domain CDNs over raw-IP servers
+ * and shared public Xtream credential URLs that saturate quickly during live sports.
+ */
+export function computeHostStabilityPoints(url: string): number {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 0;
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  const isRawIp = isRawIpHostname(hostname);
+  const isXtream = XTREAM_PATH_PATTERN.test(parsed.pathname);
+
+  let points = 0;
+  if (isRawIp) {
+    points -= RAW_IP_HOST_PENALTY;
+  }
+  if (isXtream) {
+    points -= XTREAM_CREDENTIALS_PENALTY;
+  }
+  if (parsed.protocol === "https:" && !isRawIp && !isXtream) {
+    points += HTTPS_DOMAIN_CDN_BONUS;
+  }
+
+  return points;
+}
 
 function extractHostname(url: string): string | null {
   try {
@@ -91,8 +149,16 @@ export function computeFluidityScore(candidate: ProbedCatalogCandidate): number 
   const formatBonus = candidate.probe.format === "hls" ? HLS_FORMAT_BONUS : 0;
   const affinityBonus = candidate.affinityScore * AFFINITY_SCORE_WEIGHT;
   const qualityBonus = qualityTierRank(tier) * QUALITY_TIER_BONUS_WEIGHT;
+  const hostStabilityPoints = computeHostStabilityPoints(candidate.probe.entry.url);
 
-  return latencyPoints + throughputPoints + formatBonus + affinityBonus + qualityBonus;
+  return (
+    latencyPoints +
+    throughputPoints +
+    formatBonus +
+    affinityBonus +
+    qualityBonus +
+    hostStabilityPoints
+  );
 }
 
 interface ScoredWinner extends RankedWinner {
