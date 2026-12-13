@@ -1,3 +1,5 @@
+import { parseContentLength } from "@/utils/m3u8-segment";
+
 interface CachedSegment {
   data: ArrayBuffer;
   timestamp: number;
@@ -41,6 +43,36 @@ const blockedDirectHosts = new Set<string>();
 const MAX_CACHE_ITEMS = 24;
 const PREFETCH_AHEAD_COUNT = 3;
 const CACHE_TTL_MS = 120_000;
+const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
+
+export function isCompleteSegmentResponse(
+  res: Pick<Response, "headers">,
+  byteLength: number,
+): boolean {
+  if (byteLength <= 0) return false;
+  const expectedLength = parseContentLength(res.headers.get("content-length"));
+  if (expectedLength !== null && byteLength !== expectedLength) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveLoaderTimeoutMs(config: unknown): number {
+  if (config && typeof config === "object") {
+    const cfg = config as {
+      timeout?: unknown;
+      loadPolicy?: { default?: { maxLoadTimeMs?: unknown } };
+    };
+    const policyTimeout = cfg.loadPolicy?.default?.maxLoadTimeMs;
+    if (typeof policyTimeout === "number" && Number.isFinite(policyTimeout) && policyTimeout > 0) {
+      return policyTimeout;
+    }
+    if (typeof cfg.timeout === "number" && Number.isFinite(cfg.timeout) && cfg.timeout > 0) {
+      return cfg.timeout;
+    }
+  }
+  return DEFAULT_LOADER_TIMEOUT_MS;
+}
 
 function hasValidByteRange(rangeStart?: number, rangeEnd?: number): boolean {
   return (
@@ -207,6 +239,9 @@ export function prefetchSegment(
     .then(async (res) => {
       if (!res.ok && res.status !== 206) return null;
       const data = await res.arrayBuffer();
+      if (!isCompleteSegmentResponse(res, data.byteLength)) {
+        return null;
+      }
       const durationMs = Math.max(1, performance.now() - t0);
       return { data, durationMs };
     })
@@ -331,12 +366,13 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
     public stats: HlsLoadStats = createFreshStats();
     public context: any = null;
     private abortController: AbortController | null = null;
+    private timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     constructor(_config?: unknown) {
       this.stats = createFreshStats();
     }
 
-    load(context: any, _config: any, callbacks: any) {
+    load(context: any, config: unknown, callbacks: any) {
       this.context = context;
       this.stats = createFreshStats();
 
@@ -396,14 +432,14 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
               null,
             );
           } else {
-            this.executeNormalFetch(url, rangeStart, rangeEnd, context, callbacks);
+            this.executeNormalFetch(url, rangeStart, rangeEnd, context, config, callbacks);
           }
         });
         return;
       }
 
       // 3. Direct fetch with concurrent prefetching already triggered
-      this.executeNormalFetch(url, rangeStart, rangeEnd, context, callbacks);
+      this.executeNormalFetch(url, rangeStart, rangeEnd, context, config, callbacks);
     }
 
     private prefetchUpcomingFragments(context: any) {
@@ -417,11 +453,19 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
       } catch {}
     }
 
+    private clearLoadTimeout() {
+      if (this.timeoutId !== null) {
+        clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+      }
+    }
+
     private executeNormalFetch(
       url: string,
       rangeStart: number | undefined,
       rangeEnd: number | undefined,
       context: any,
+      config: unknown,
       callbacks: any,
     ) {
       const trequest = performance.now();
@@ -429,10 +473,34 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
       this.stats.trequest = trequest;
       this.abortController = new AbortController();
       const headers = buildRangeHeader(rangeStart, rangeEnd);
+      const timeoutMs = resolveLoaderTimeoutMs(config);
+      let timedOut = false;
+
+      this.clearLoadTimeout();
+      this.timeoutId = setTimeout(() => {
+        timedOut = true;
+        this.timeoutId = null;
+        if (this.abortController) {
+          this.abortController.abort();
+          this.abortController = null;
+        }
+        if (typeof callbacks.onTimeout === "function") {
+          callbacks.onTimeout(this.stats, context, null);
+        } else {
+          callbacks.onError(
+            { code: 0, text: "Segment load timeout" },
+            context,
+            null,
+            this.stats,
+          );
+        }
+      }, timeoutMs);
 
       fetchSegmentWithFallback(url, headers, this.abortController.signal)
         .then(async (res) => {
+          if (timedOut || this.stats.aborted) return;
           if (!res.ok && res.status !== 206) {
+            this.clearLoadTimeout();
             callbacks.onError(
               { code: res.status, text: res.statusText },
               context,
@@ -443,6 +511,19 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
           }
           const tfirst = performance.now();
           const data = await res.arrayBuffer();
+          this.clearLoadTimeout();
+          if (timedOut || this.stats.aborted) return;
+
+          if (!isCompleteSegmentResponse(res, data.byteLength)) {
+            callbacks.onError(
+              { code: res.status || 0, text: "Incomplete segment response" },
+              context,
+              res,
+              this.stats,
+            );
+            return;
+          }
+
           const tload = performance.now();
 
           populateStats(this.stats, data.byteLength, trequest, tfirst, tload);
@@ -455,7 +536,8 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
           );
         })
         .catch((err) => {
-          if (err?.name !== "AbortError" && !this.stats.aborted) {
+          this.clearLoadTimeout();
+          if (!timedOut && err?.name !== "AbortError" && !this.stats.aborted) {
             callbacks.onError(
               { code: 0, text: err?.message || "Network error" },
               context,
@@ -468,6 +550,7 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
 
     abort() {
       this.stats.aborted = true;
+      this.clearLoadTimeout();
       if (this.abortController) {
         this.abortController.abort();
         this.abortController = null;
