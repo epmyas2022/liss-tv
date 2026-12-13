@@ -1,0 +1,207 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fetchValidatedSegment, parseContentLength } from "@/utils/m3u8-segment";
+
+test("parseContentLength parses valid positive integers and rejects invalid values", () => {
+  assert.equal(parseContentLength("1024"), 1024);
+  assert.equal(parseContentLength("0"), null);
+  assert.equal(parseContentLength("-5"), null);
+  assert.equal(parseContentLength("abc"), null);
+  assert.equal(parseContentLength(null), null);
+});
+
+test("retries when upstream closes early with fewer bytes than Content-Length and succeeds on retry", async () => {
+  let calls = 0;
+  const warnings: string[] = [];
+  const fullPayload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-length": "8", "content-type": "video/mp2t" },
+      });
+    }
+    return new Response(fullPayload, {
+      status: 200,
+      headers: { "content-length": "8", "content-type": "video/mp2t" },
+    });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/seg1.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+    onWarn: (msg) => warnings.push(msg),
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.deepEqual(result.body, fullPayload);
+    assert.equal(result.status, 200);
+  }
+  assert.ok(warnings.some((w) => w.includes("Incomplete segment")));
+});
+
+test("retries when upstream stream throws mid-transfer and succeeds on retry", async () => {
+  let calls = 0;
+  const fullPayload = new Uint8Array([10, 20, 30, 40]);
+
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    if (calls === 1) {
+      const brokenStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([10]));
+          controller.error(new Error("ECONNRESET"));
+        },
+      });
+      return new Response(brokenStream, { status: 200 });
+    }
+    return new Response(fullPayload, { status: 200 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/seg2.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+    onWarn: () => {},
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.deepEqual(result.body, fullPayload);
+  }
+});
+
+test("returns failed when upstream persistently returns 0-byte body", async () => {
+  let calls = 0;
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    return new Response(new Uint8Array(0), { status: 200 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/empty.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+    onWarn: () => {},
+  });
+
+  assert.equal(calls, 3);
+  assert.equal(result.kind, "failed");
+});
+
+test("aborts stalled body read via bodyTimeoutMs and retries", async () => {
+  let calls = 0;
+  const mockFetch: typeof fetch = async (_input, init) => {
+    calls++;
+    if (calls === 1) {
+      const hangingStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          init?.signal?.addEventListener("abort", () => {
+            controller.error(new Error("Body read timeout"));
+          });
+        },
+      });
+      return new Response(hangingStream, { status: 200 });
+    }
+    return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/stall.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1],
+    bodyTimeoutMs: 30,
+    onWarn: () => {},
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.kind, "buffered");
+});
+
+test("returns aborted immediately when caller signal is aborted", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let calls = 0;
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    return new Response(new Uint8Array([1]), { status: 200 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/abort.ts",
+    headers: {},
+    signal: controller.signal,
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+  });
+
+  assert.equal(calls, 0);
+  assert.equal(result.kind, "aborted");
+});
+
+test("does not retry non-transient 404 upstream errors", async () => {
+  let calls = 0;
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    return new Response(null, { status: 404 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/missing.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1, 1],
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.kind, "upstream-error");
+  if (result.kind === "upstream-error") {
+    assert.equal(result.status, 404);
+  }
+});
+
+test("streams directly with error propagation when Content-Length exceeds maxBufferedBytes", async () => {
+  const mockFetch: typeof fetch = async () => {
+    let pulled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!pulled) {
+          pulled = true;
+          controller.enqueue(new Uint8Array([1, 2]));
+          return;
+        }
+        controller.error(new Error("upstream reset"));
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-length": "100" },
+    });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/large.mp4",
+    headers: {},
+    fetchFn: mockFetch,
+    maxBufferedBytes: 50,
+    retryDelaysMs: [1],
+  });
+
+  assert.equal(result.kind, "stream");
+  if (result.kind === "stream") {
+    const reader = result.stream.getReader();
+    const first = await reader.read();
+    assert.deepEqual(first.value, new Uint8Array([1, 2]));
+    await assert.rejects(() => reader.read(), /upstream reset/);
+  }
+});
