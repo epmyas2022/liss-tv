@@ -205,3 +205,59 @@ test("streams directly with error propagation when Content-Length exceeds maxBuf
     await assert.rejects(() => reader.read(), /upstream reset/);
   }
 });
+
+test("skips Content-Length byte check when response has non-identity Content-Encoding", async () => {
+  const decompressedPayload = new Uint8Array(400).fill(65);
+  const mockFetch: typeof fetch = async () =>
+    new Response(decompressedPayload, {
+      status: 200,
+      headers: {
+        "content-encoding": "gzip",
+        "content-length": "45",
+        "content-type": "text/vtt",
+      },
+    });
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/subs.vtt",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1],
+  });
+
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.equal(result.body.byteLength, 400);
+  }
+});
+
+test("resets body stall timeout on each chunk so slow active transfers complete", async () => {
+  const mockFetch: typeof fetch = async () => {
+    let chunkIndex = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (chunkIndex < 3) {
+          await new Promise((r) => setTimeout(r, 25));
+          controller.enqueue(new Uint8Array([chunkIndex + 1]));
+          chunkIndex++;
+        } else {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://cdn.example/slow-steady.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    retryDelaysMs: [1],
+    bodyTimeoutMs: 50,
+  });
+
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.deepEqual(result.body, new Uint8Array([1, 2, 3]));
+  }
+});

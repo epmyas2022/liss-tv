@@ -7,7 +7,7 @@ import {
   resolveLoaderTimeoutMs,
 } from "@/utils/hls-concurrent-loader";
 
-test("isCompleteSegmentResponse rejects 0-byte bodies and Content-Length mismatches", () => {
+test("isCompleteSegmentResponse rejects 0-byte bodies and Content-Length mismatches, but allows compressed responses", () => {
   assert.equal(isCompleteSegmentResponse({ headers: new Headers() }, 0), false);
   assert.equal(isCompleteSegmentResponse({ headers: new Headers() }, 10), true);
   assert.equal(
@@ -18,9 +18,20 @@ test("isCompleteSegmentResponse rejects 0-byte bodies and Content-Length mismatc
     isCompleteSegmentResponse({ headers: new Headers({ "content-length": "100" }) }, 100),
     true,
   );
+  assert.equal(
+    isCompleteSegmentResponse(
+      { headers: new Headers({ "content-length": "45", "content-encoding": "gzip" }) },
+      400,
+    ),
+    true,
+  );
 });
 
-test("resolveLoaderTimeoutMs reads loadPolicy or timeout and falls back to 20000", () => {
+test("resolveLoaderTimeoutMs reads hls.js loadPolicy.maxLoadTimeMs, legacy nested default, or timeout", () => {
+  assert.equal(
+    resolveLoaderTimeoutMs({ loadPolicy: { maxLoadTimeMs: 9000 } }),
+    9000,
+  );
   assert.equal(
     resolveLoaderTimeoutMs({ loadPolicy: { default: { maxLoadTimeMs: 12000 } } }),
     12000,
@@ -130,6 +141,42 @@ test("prefetchSegment does not cache truncated responses", async () => {
 
     assert.equal(calls, 2);
     assert.equal(loadedBytes, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("ConcurrentFragmentLoader calls onTimeout when joining a stalled pending prefetch", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      });
+    });
+
+  try {
+    const url = "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2Fstalled-prefetch.ts";
+    prefetchSegment(url);
+
+    const LoaderClass = createConcurrentFragmentLoader();
+    const loader = new LoaderClass();
+
+    const timedOut = await new Promise<boolean>((resolve) => {
+      loader.load(
+        { url },
+        { loadPolicy: { maxLoadTimeMs: 35 } },
+        {
+          onSuccess: () => resolve(false),
+          onError: () => resolve(false),
+          onTimeout: () => resolve(true),
+        },
+      );
+    });
+
+    assert.equal(timedOut, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

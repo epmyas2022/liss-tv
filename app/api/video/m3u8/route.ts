@@ -202,6 +202,7 @@ export async function GET(req: NextRequest) {
 
     const segmentHeaders: Record<string, string> = {
       "user-agent": BROWSER_UA,
+      "accept-encoding": "identity",
       ...(effectiveReferer && !isThirdPartyPublicCdn
         ? { referer: effectiveReferer }
         : {}),

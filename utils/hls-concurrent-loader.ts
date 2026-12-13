@@ -50,6 +50,10 @@ export function isCompleteSegmentResponse(
   byteLength: number,
 ): boolean {
   if (byteLength <= 0) return false;
+  const contentEncoding = res.headers.get("content-encoding")?.trim().toLowerCase();
+  if (contentEncoding && contentEncoding !== "identity") {
+    return true;
+  }
   const expectedLength = parseContentLength(res.headers.get("content-length"));
   if (expectedLength !== null && byteLength !== expectedLength) {
     return false;
@@ -61,11 +65,26 @@ export function resolveLoaderTimeoutMs(config: unknown): number {
   if (config && typeof config === "object") {
     const cfg = config as {
       timeout?: unknown;
-      loadPolicy?: { default?: { maxLoadTimeMs?: unknown } };
+      loadPolicy?: {
+        maxLoadTimeMs?: unknown;
+        default?: { maxLoadTimeMs?: unknown };
+      };
     };
-    const policyTimeout = cfg.loadPolicy?.default?.maxLoadTimeMs;
-    if (typeof policyTimeout === "number" && Number.isFinite(policyTimeout) && policyTimeout > 0) {
-      return policyTimeout;
+    const directPolicyTimeout = cfg.loadPolicy?.maxLoadTimeMs;
+    if (
+      typeof directPolicyTimeout === "number" &&
+      Number.isFinite(directPolicyTimeout) &&
+      directPolicyTimeout > 0
+    ) {
+      return directPolicyTimeout;
+    }
+    const legacyPolicyTimeout = cfg.loadPolicy?.default?.maxLoadTimeMs;
+    if (
+      typeof legacyPolicyTimeout === "number" &&
+      Number.isFinite(legacyPolicyTimeout) &&
+      legacyPolicyTimeout > 0
+    ) {
+      return legacyPolicyTimeout;
     }
     if (typeof cfg.timeout === "number" && Number.isFinite(cfg.timeout) && cfg.timeout > 0) {
       return cfg.timeout;
@@ -234,8 +253,15 @@ export function prefetchSegment(
 
   const t0 = performance.now();
   const headers = buildRangeHeader(rangeStart, rangeEnd);
+  const prefetchController = new AbortController();
+  const prefetchTimer = setTimeout(() => {
+    prefetchController.abort();
+  }, DEFAULT_LOADER_TIMEOUT_MS);
+  if (typeof prefetchTimer === "object" && prefetchTimer !== null && "unref" in prefetchTimer) {
+    (prefetchTimer as { unref: () => void }).unref();
+  }
 
-  const promise = fetchSegmentWithFallback(url, headers)
+  const promise = fetchSegmentWithFallback(url, headers, prefetchController.signal)
     .then(async (res) => {
       if (!res.ok && res.status !== 206) return null;
       const data = await res.arrayBuffer();
@@ -246,6 +272,7 @@ export function prefetchSegment(
       return { data, durationMs };
     })
     .then((result) => {
+      clearTimeout(prefetchTimer);
       if (result && result.data.byteLength > 0) {
         segmentCache.set(key, {
           data: result.data,
@@ -258,6 +285,7 @@ export function prefetchSegment(
       return result;
     })
     .catch(() => {
+      clearTimeout(prefetchTimer);
       pendingPrefetches.delete(key);
       return null;
     });
@@ -410,9 +438,28 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
       // 2. Join in-flight background prefetch
       if (pendingPrefetches.has(cacheKey)) {
         const pending = pendingPrefetches.get(cacheKey)!;
+        const timeoutMs = resolveLoaderTimeoutMs(config);
+        let timedOut = false;
+
+        this.clearLoadTimeout();
+        this.timeoutId = setTimeout(() => {
+          timedOut = true;
+          this.timeoutId = null;
+          if (typeof callbacks.onTimeout === "function") {
+            callbacks.onTimeout(this.stats, context, null);
+          } else {
+            callbacks.onError(
+              { code: 0, text: "Segment load timeout" },
+              context,
+              null,
+              this.stats,
+            );
+          }
+        }, timeoutMs);
 
         pending.then((result) => {
-          if (this.stats.aborted) return;
+          this.clearLoadTimeout();
+          if (timedOut || this.stats.aborted) return;
           if (result && result.data) {
             segmentCache.delete(cacheKey);
             const now = performance.now();

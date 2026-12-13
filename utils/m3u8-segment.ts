@@ -1,6 +1,6 @@
 export const MAX_BUFFERED_SEGMENT_BYTES = 25 * 1024 * 1024;
-export const SEGMENT_CONNECT_TIMEOUT_MS = 15_000;
-export const SEGMENT_BODY_TIMEOUT_MS = 25_000;
+export const SEGMENT_CONNECT_TIMEOUT_MS = 8_000;
+export const SEGMENT_BODY_TIMEOUT_MS = 9_000;
 export const SEGMENT_RETRY_DELAYS_MS = [350, 800, 1500, 2400] as const;
 
 export type SegmentFetchResult =
@@ -93,6 +93,7 @@ async function readBufferedBody(
   expectedLength: number | null,
   maxBytes: number,
   bodySignal: AbortSignal,
+  onChunkActivity?: () => void,
 ): Promise<Uint8Array> {
   if (!res.body) {
     throw new Error("Upstream response has no readable body");
@@ -121,6 +122,7 @@ async function readBufferedBody(
       if (done) break;
       if (!value || value.byteLength === 0) continue;
 
+      onChunkActivity?.();
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel(new Error("Segment exceeds max buffer limit")).catch(() => undefined);
@@ -234,8 +236,11 @@ export async function fetchValidatedSegment(
         return { kind: "upstream-error", status: res.status };
       }
 
-      const expectedLength = parseContentLength(res.headers.get("content-length"));
-      if (expectedLength !== null && expectedLength > maxBufferedBytes && res.body) {
+      const contentEncoding = res.headers.get("content-encoding")?.trim().toLowerCase();
+      const isCompressed = Boolean(contentEncoding && contentEncoding !== "identity");
+      const rawContentLength = parseContentLength(res.headers.get("content-length"));
+      const expectedLength = isCompressed ? null : rawContentLength;
+      if (rawContentLength !== null && rawContentLength > maxBufferedBytes && res.body) {
         return {
           kind: "stream",
           status: res.status,
@@ -244,15 +249,20 @@ export async function fetchValidatedSegment(
         };
       }
 
-      bodyTimeoutId = setTimeout(() => {
-        controller.abort(new Error("Upstream body read timeout"));
-      }, bodyTimeoutMs);
+      const resetBodyTimeout = () => {
+        if (bodyTimeoutId !== null) clearTimeout(bodyTimeoutId);
+        bodyTimeoutId = setTimeout(() => {
+          controller.abort(new Error("Upstream body stall timeout"));
+        }, bodyTimeoutMs);
+      };
+      resetBodyTimeout();
 
       const body = await readBufferedBody(
         res,
         expectedLength,
         maxBufferedBytes,
         controller.signal,
+        resetBodyTimeout,
       );
 
       return {
