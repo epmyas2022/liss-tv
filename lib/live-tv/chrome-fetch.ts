@@ -11,7 +11,13 @@ async function getChromeImpitClient(): Promise<ImpitClient | null> {
   if (!g[GLOBAL_IMPIT_SYMBOL]) {
     g[GLOBAL_IMPIT_SYMBOL] = import("impit")
       .then(({ Impit }) => new Impit({ browser: "chrome", ignoreTlsErrors: true }))
-      .catch(() => null);
+      .catch((err: unknown) => {
+        console.warn(
+          "[live-tv] Failed to initialize impit Chrome TLS client, falling back to native fetch:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return null;
+      });
   }
   return g[GLOBAL_IMPIT_SYMBOL];
 }

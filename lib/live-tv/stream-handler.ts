@@ -335,7 +335,7 @@ async function fetchChannelOrManifestDirect(
       onUpstreamErrorStatus?.(upstreamRes.status);
       if (options.dynamicSourceId) {
         console.warn(
-          `[live-tv:sports] Upstream returned HTTP ${upstreamRes.status} for ${options.dynamicSourceId}`,
+          `[live-tv:sports] Upstream returned HTTP ${upstreamRes.status} for ${options.dynamicSourceId} (url=${targetUrl})`,
         );
       }
       await upstreamRes.body?.cancel().catch(() => undefined);
