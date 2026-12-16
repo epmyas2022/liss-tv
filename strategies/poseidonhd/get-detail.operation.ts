@@ -1,0 +1,162 @@
+import type {
+  Episode,
+  Season,
+  StoredMovie,
+  StrategyGetMovieDetails,
+} from "@/types/movie";
+import { extractNextDataProps, poseidonHdFetch } from "@/strategies/poseidonhd/client";
+import {
+  POSEIDONHD_BASE_URL,
+  POSEIDONHD_PROVIDER_ID,
+  type PoseidonDetailPageProps,
+  type PoseidonMovieDetail,
+  type PoseidonSerieDetail,
+} from "@/strategies/poseidonhd/types";
+
+export interface PoseidonHdGetDetailDeps {
+  fetchFn?: typeof fetch;
+}
+
+export function toPoseidonUpstreamUrl(rawLink: string): string {
+  const trimmed = rawLink.trim();
+  const withoutHash = trimmed.split("#")[0];
+  if (/^https?:\/\//i.test(withoutHash)) {
+    return withoutHash;
+  }
+  const clean = withoutHash.replace(/^\/+/, "");
+  if (clean.startsWith("series/")) {
+    return `${POSEIDONHD_BASE_URL}/serie/${clean.slice("series/".length)}`;
+  }
+  if (clean.startsWith("movies/")) {
+    return `${POSEIDONHD_BASE_URL}/pelicula/${clean.slice("movies/".length)}`;
+  }
+  return `${POSEIDONHD_BASE_URL}/${clean}`;
+}
+
+function extractYear(releaseDate?: string): string {
+  if (!releaseDate) return "";
+  const match = releaseDate.match(/\b(19|20)\d{2}\b/);
+  return match ? match[0] : "";
+}
+
+function formatDuration(runtime?: number | string): string {
+  if (runtime === undefined || runtime === null || runtime === "") return "";
+  const mins = Number(runtime);
+  if (!Number.isFinite(mins) || mins <= 0) return String(runtime);
+  return `${Math.round(mins)} min`;
+}
+
+function formatRating(average?: number | string): string {
+  if (average === undefined || average === null || average === "") return "";
+  const num = Number(average);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  return num.toFixed(1);
+}
+
+function mapMovieDetail(
+  movie: PoseidonMovieDetail,
+): Omit<StoredMovie, "link" | "updatedAt"> {
+  const title = movie.titles?.name?.trim() || movie.titles?.original?.name?.trim() || "";
+  const tags = (movie.genres ?? [])
+    .map((g) => g.name?.trim())
+    .filter((name): name is string => Boolean(name));
+
+  return {
+    title,
+    image: movie.images?.poster?.trim() ?? "",
+    backgroundImage: movie.images?.backdrop?.trim() ?? "",
+    caption: movie.overview?.trim() ?? "",
+    year: extractYear(movie.releaseDate),
+    duration: formatDuration(movie.runtime),
+    rating: formatRating(movie.rate?.average),
+    tags,
+    type: "movie",
+    provider: POSEIDONHD_PROVIDER_ID,
+  };
+}
+
+function mapSerieDetail(
+  serie: PoseidonSerieDetail,
+  canonicalSerieUrl: string,
+): Omit<StoredMovie, "link" | "updatedAt"> {
+  const title = serie.titles?.name?.trim() || serie.titles?.original?.name?.trim() || "";
+  const poster = serie.images?.poster?.trim() ?? "";
+  const tags = (serie.genres ?? [])
+    .map((g) => g.name?.trim())
+    .filter((name): name is string => Boolean(name));
+
+  const seasons: Season[] = [];
+  const baseUrlClean = canonicalSerieUrl.replace(/\/+$/, "");
+
+  for (const rawSeason of serie.seasons ?? []) {
+    const seasonNum = Number(rawSeason.number);
+    if (!Number.isFinite(seasonNum) || seasonNum <= 0) continue;
+
+    const episodes: Episode[] = [];
+    for (const rawEp of rawSeason.episodes ?? []) {
+      const epNum = Number(rawEp.number);
+      if (!Number.isFinite(epNum) || epNum <= 0) continue;
+      const epUrl = `${baseUrlClean}/temporada/${seasonNum}/episodio/${epNum}#s${seasonNum}-e${epNum}`;
+      episodes.push({
+        link: epUrl,
+        title: rawEp.title?.trim() || `Episodio ${epNum}`,
+        image: rawEp.image?.trim() || poster,
+        numberEpisode: String(epNum),
+        caption: rawEp.overview?.trim() ?? "",
+        context: {
+          provider: POSEIDONHD_PROVIDER_ID,
+          season: seasonNum,
+          episode: epNum,
+        },
+      });
+    }
+
+    if (episodes.length > 0) {
+      seasons.push({
+        season: String(seasonNum),
+        episodes,
+      });
+    }
+  }
+
+  return {
+    title,
+    image: poster,
+    backgroundImage: serie.images?.backdrop?.trim() ?? "",
+    caption: serie.overview?.trim() ?? "",
+    year: extractYear(serie.releaseDate),
+    duration: formatDuration(serie.runtime),
+    rating: formatRating(serie.rate?.average),
+    tags,
+    type: "serie",
+    provider: POSEIDONHD_PROVIDER_ID,
+    episodes: seasons,
+  };
+}
+
+export class GetDetail implements StrategyGetMovieDetails {
+  private readonly fetchFn?: typeof fetch;
+
+  constructor(deps?: PoseidonHdGetDetailDeps) {
+    this.fetchFn = deps?.fetchFn;
+  }
+
+  async operation(
+    link: string,
+  ): Promise<Omit<StoredMovie, "link" | "updatedAt"> | undefined> {
+    const upstreamUrl = toPoseidonUpstreamUrl(link);
+    const html = await poseidonHdFetch(upstreamUrl, { fetchFn: this.fetchFn });
+    const props = extractNextDataProps<PoseidonDetailPageProps>(html);
+    if (!props) return undefined;
+
+    if (props.thisMovie) {
+      return mapMovieDetail(props.thisMovie);
+    }
+
+    if (props.thisSerie) {
+      return mapSerieDetail(props.thisSerie, upstreamUrl);
+    }
+
+    return undefined;
+  }
+}

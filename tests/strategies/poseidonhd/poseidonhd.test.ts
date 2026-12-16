@@ -1,0 +1,286 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { MovieContextFactory } from "@/builder/factory";
+import { DriverRegistry } from "@/drivers/registry";
+import type { HosterExtractor } from "@/strategies/_shared/extractors/index";
+import {
+  extractEmbedUrlFromPlayerHtml,
+  PoseidonHdError,
+} from "@/strategies/poseidonhd/client";
+import {
+  buildPoseidonCanonicalLink,
+  GetAll,
+  resolvePoseidonListPath,
+} from "@/strategies/poseidonhd/get-all.operation";
+import { GetDetail } from "@/strategies/poseidonhd/get-detail.operation";
+import {
+  collectPrioritizedVideoCandidates,
+  GetUrl,
+} from "@/strategies/poseidonhd/get-url.operation";
+import { inferProviderFromLink } from "@/utils/navigation";
+
+function wrapNextData(pageProps: Record<string, unknown>): string {
+  return `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: { pageProps },
+  })}</script></body></html>`;
+}
+
+describe("PoseidonHD provider strategies", () => {
+  it("resolves catalog, series, genre, and search paths and builds canonical links", () => {
+    assert.deepEqual(resolvePoseidonListPath({ slug: "", page: 1 }), {
+      path: "/peliculas",
+      isSeriesRoute: false,
+    });
+    assert.deepEqual(resolvePoseidonListPath({ slug: "peliculas", page: 3 }), {
+      path: "/peliculas/page/3",
+      isSeriesRoute: false,
+    });
+    assert.deepEqual(resolvePoseidonListPath({ slug: "series", page: 2 }), {
+      path: "/series/page/2",
+      isSeriesRoute: true,
+    });
+    assert.deepEqual(resolvePoseidonListPath({ search: "matrix", page: 1 }), {
+      path: "/search?q=matrix",
+      isSeriesRoute: false,
+    });
+    assert.deepEqual(
+      buildPoseidonCanonicalLink("movies/1286656/yo-soy-rocky", false),
+      {
+        link: "https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky",
+        type: "movie",
+      },
+    );
+    assert.deepEqual(
+      buildPoseidonCanonicalLink("series/312359/dragon-ball", false),
+      {
+        link: "https://www.poseidonhd2.co/serie/312359/dragon-ball",
+        type: "serie",
+      },
+    );
+  });
+
+  it("GetAll maps __NEXT_DATA__ items, pagination, and deduplicates links", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        wrapNextData({
+          pages: 808,
+          movies: [
+            {
+              TMDbId: 1286656,
+              titles: { name: "Yo soy Rocky" },
+              images: { poster: "https://image.tmdb.org/t/p/w342/rocky.jpg" },
+              releaseDate: "2026-01-10",
+              rate: { average: 7.8 },
+              url: { slug: "movies/1286656/yo-soy-rocky" },
+            },
+            {
+              TMDbId: 1286656,
+              titles: { name: "Yo soy Rocky" },
+              images: { poster: "https://image.tmdb.org/t/p/w342/rocky.jpg" },
+              url: { slug: "movies/1286656/yo-soy-rocky" },
+            },
+            {
+              TMDbId: 99,
+              titles: { name: "Sheriff Country" },
+              images: { poster: "https://image.tmdb.org/t/p/w342/sheriff.jpg" },
+              releaseDate: "2025-10-01",
+              rate: { average: 8.1 },
+              url: { slug: "series/99/sheriff-country" },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const strategy = new GetAll({ fetchFn: fakeFetch });
+    const result = await strategy.operation(undefined, "peliculas", 1);
+
+    assert.ok(result);
+    assert.equal(result.movies.length, 2);
+    assert.equal(result.lastPageNumber, 808);
+    assert.equal(result.hasMore, true);
+    assert.equal(result.movies[0]?.title, "Yo soy Rocky");
+    assert.equal(result.movies[0]?.type, "movie");
+    assert.equal(result.movies[0]?.year, "2026");
+    assert.equal(result.movies[0]?.rating, "7.8");
+    assert.equal(result.movies[0]?.provider, "poseidonhd");
+    assert.equal(result.movies[1]?.type, "serie");
+  });
+
+  it("GetDetail maps both movie detail and series seasons/episodes", async () => {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/pelicula/")) {
+        return new Response(
+          wrapNextData({
+            thisMovie: {
+              titles: { name: "Mary Poppins" },
+              images: {
+                poster: "https://image.tmdb.org/p.jpg",
+                backdrop: "https://image.tmdb.org/b.jpg",
+              },
+              overview: "Classic film",
+              releaseDate: "1964-08-27",
+              runtime: 139,
+              rate: { average: 7.6 },
+              genres: [{ name: "Fantasía" }, { name: "Familia" }],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        wrapNextData({
+          thisSerie: {
+            titles: { name: "Sheriff Country" },
+            images: { poster: "https://image.tmdb.org/s.jpg" },
+            overview: "Drama",
+            releaseDate: "2025-10-01",
+            seasons: [
+              {
+                number: 1,
+                episodes: [
+                  {
+                    number: 1,
+                    title: "Pilot",
+                    overview: "First episode",
+                    image: "https://image.tmdb.org/ep1.jpg",
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const detail = new GetDetail({ fetchFn: fakeFetch });
+    const movie = await detail.operation(
+      "https://www.poseidonhd2.co/pelicula/433/mary-poppins",
+    );
+    assert.equal(movie?.title, "Mary Poppins");
+    assert.equal(movie?.duration, "139 min");
+    assert.deepEqual(movie?.tags, ["Fantasía", "Familia"]);
+    assert.equal(movie?.type, "movie");
+
+    const serie = await detail.operation(
+      "https://www.poseidonhd2.co/serie/99/sheriff-country",
+    );
+    assert.equal(serie?.title, "Sheriff Country");
+    assert.equal(serie?.type, "serie");
+    assert.equal(serie?.episodes?.length, 1);
+    assert.equal(serie?.episodes?.[0]?.season, "1");
+    assert.equal(
+      serie?.episodes?.[0]?.episodes[0]?.link,
+      "https://www.poseidonhd2.co/serie/99/sheriff-country/temporada/1/episodio/1#s1-e1",
+    );
+  });
+
+  it("GetUrl prioritizes latino supported hosters, resolves player redirects, checks health, and returns primary + fallback", async () => {
+    assert.equal(
+      extractEmbedUrlFromPlayerHtml(`<script>var url = 'https://streamwish.to/e/abc';</script>`),
+      "https://streamwish.to/e/abc",
+    );
+
+    const mockExtractors: HosterExtractor[] = [
+      {
+        name: "streamwish",
+        priority: 1,
+        canHandle: (server, url = "") =>
+          server.toLowerCase().includes("streamwish") || url.includes("streamwish"),
+        extract: async (url) =>
+          url.includes("good1")
+            ? "https://hanerix.com/stream/1/master.m3u8"
+            : url.includes("good2")
+              ? "https://hanerix.com/stream/2/master.m3u8"
+              : null,
+      },
+    ];
+
+    const prioritized = collectPrioritizedVideoCandidates(
+      {
+        latino: [
+          { cyberlocker: "doodstream", result: "https://player.poseidonhd2.co/p?h=dood" },
+          { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=good1" },
+        ],
+        english: [
+          { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=good2" },
+        ],
+      },
+      mockExtractors,
+    );
+    assert.equal(prioritized.length, 2);
+    assert.equal(prioritized[0]?.playerUrl, "https://player.poseidonhd2.co/p?h=good1");
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/pelicula/")) {
+        return new Response(
+          wrapNextData({
+            thisMovie: {
+              videos: {
+                latino: [
+                  { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=good1" },
+                ],
+                english: [
+                  { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=good2" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("h=good1")) {
+        return new Response(`<script>var url = 'https://streamwish.to/e/good1';</script>`, {
+          status: 200,
+        });
+      }
+      if (url.includes("h=good2")) {
+        return new Response(`<script>var url = 'https://streamwish.to/e/good2';</script>`, {
+          status: 200,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const getUrl = new GetUrl({
+      fetchFn: fakeFetch,
+      extractors: mockExtractors,
+      healthChecker: async () => true,
+    });
+
+    const stream = await getUrl.operation(
+      "https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky",
+    );
+    assert.ok(stream.url?.includes(encodeURIComponent("https://hanerix.com/stream/1/master.m3u8")));
+    assert.ok(stream.url?.includes("directSegments=true"));
+    assert.ok(
+      stream.fallbackUrl?.includes(encodeURIComponent("https://hanerix.com/stream/2/master.m3u8")),
+    );
+    assert.equal(stream.directSegments, true);
+  });
+
+  it("throws PoseidonHdError when no playable sources exist and wires cleanly into registry & navigation", async () => {
+    const emptyFetch: typeof fetch = async () =>
+      new Response(wrapNextData({ thisMovie: { videos: {} } }), { status: 200 });
+    const getUrl = new GetUrl({ fetchFn: emptyFetch });
+
+    await assert.rejects(
+      () => getUrl.operation("https://www.poseidonhd2.co/pelicula/1/empty"),
+      (err: unknown) => err instanceof PoseidonHdError && err.statusCode === 404,
+    );
+
+    const ctx = MovieContextFactory.driver("poseidonhd");
+    assert.equal(ctx.id, "poseidonhd");
+    assert.equal(ctx.name, "PoseidonHD");
+
+    const providers = DriverRegistry.getAvailableProviders();
+    assert.ok(providers.some((p) => p.id === "poseidonhd" && p.name === "PoseidonHD"));
+    assert.equal(
+      inferProviderFromLink("https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky"),
+      "poseidonhd",
+    );
+  });
+});

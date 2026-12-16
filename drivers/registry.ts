@@ -35,6 +35,9 @@ export class DriverRegistry {
 
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
+
+      const poseidonhdContext = MovieContextFactory.driver("poseidonhd");
+      this.register(new CachedDriverDecorator(poseidonhdContext));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }
