@@ -4,7 +4,11 @@ import type {
   StoredMovie,
   StrategyGetMovieDetails,
 } from "@/types/movie";
-import { extractNextDataProps, poseidonHdFetch } from "@/strategies/poseidonhd/client";
+import {
+  extractNextDataProps,
+  PoseidonHdError,
+  poseidonHdFetch,
+} from "@/strategies/poseidonhd/client";
 import {
   POSEIDONHD_BASE_URL,
   POSEIDONHD_PROVIDER_ID,
@@ -175,7 +179,15 @@ export class GetDetail implements StrategyGetMovieDetails {
     link: string,
   ): Promise<Omit<StoredMovie, "link" | "updatedAt"> | undefined> {
     const upstreamUrl = toPoseidonUpstreamUrl(link);
-    const html = await poseidonHdFetch(upstreamUrl, { fetchFn: this.fetchFn });
+    let html: string;
+    try {
+      html = await poseidonHdFetch(upstreamUrl, { fetchFn: this.fetchFn });
+    } catch (error: unknown) {
+      if (error instanceof PoseidonHdError && error.statusCode === 404) {
+        return undefined;
+      }
+      throw error;
+    }
     const props = extractNextDataProps<PoseidonDetailPageProps>(html);
     if (!props) return undefined;
 

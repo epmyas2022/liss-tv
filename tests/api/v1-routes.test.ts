@@ -92,7 +92,7 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     const resDefault = await getProvidersRoute(reqDefault);
     assert.equal(resDefault.status, 200);
     const jsonDefault = await resDefault.json();
-    assert.equal(jsonDefault.activeProvider, "megadede");
+    assert.equal(jsonDefault.activeProvider, "poseidonhd");
 
     const soloLatino = jsonDefault.providers.find((p: { id: string }) => p.id === "solo-latino");
     assert.deepEqual(soloLatino, {
@@ -134,11 +134,11 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     const jsonCookieGnula = await resCookieGnula.json();
     assert.equal(jsonCookieGnula.activeProvider, "gnula");
 
-    // Disabled cookies fall back to megadede
+    // Disabled cookies fall back to poseidonhd
     const disabledPayload = getProvidersPayload("solo-latino");
-    assert.equal(disabledPayload.activeProvider, "megadede");
+    assert.equal(disabledPayload.activeProvider, "poseidonhd");
     const disabledCinecalidadPayload = getProvidersPayload("cinecalidad");
-    assert.equal(disabledCinecalidadPayload.activeProvider, "megadede");
+    assert.equal(disabledCinecalidadPayload.activeProvider, "poseidonhd");
   });
 });
 

@@ -38,7 +38,7 @@ export function ProviderSelector({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeProvider, setActiveProviderState] = useState<string>("megadede");
+  const [activeProvider, setActiveProviderState] = useState<string>("poseidonhd");
 
   const {
     ref: focusContainerRef,
@@ -130,7 +130,7 @@ export function ProviderSelector({
           // If the currently active provider is disabled or no longer registered, auto-switch to first available enabled provider
           const activeExists = Boolean(active && mapped.some((p) => p.id === active));
           if (active && (isProviderDisabled(active) || !activeExists)) {
-            const fallback = mapped.find((p) => !p.disabled)?.id || "megadede";
+            const fallback = mapped.find((p) => !p.disabled)?.id || "poseidonhd";
             setActiveProviderState(fallback);
             await setActiveProvider(fallback);
             router.refresh();

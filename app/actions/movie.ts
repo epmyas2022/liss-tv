@@ -15,7 +15,7 @@ import type { GetUrlOptions, MovieDriver, Url } from "@/types/movie";
 import { get, getAny, findProviderBySlugOrLink } from "@/services/movie.store";
 
 const PROVIDER_COOKIE_NAME = "liss_provider";
-const DEFAULT_PROVIDER = "megadede";
+const DEFAULT_PROVIDER = "poseidonhd";
 const STREAM_RESOLVE_TIMEOUT_MS = 25_000;
 const STREAM_RESOLVE_ATTEMPTS = 1;
 

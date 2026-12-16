@@ -19,7 +19,7 @@ import {
   type V1StreamResponse,
 } from "@/utils/api-v1";
 
-export const DEFAULT_PROVIDER_ID = "megadede";
+export const DEFAULT_PROVIDER_ID = "poseidonhd";
 export const PROVIDER_COOKIE_NAME = "liss_provider";
 const DEFAULT_STREAM_TIMEOUT_MS = 25_000;
 const DEFAULT_STREAM_ATTEMPTS = 1;
