@@ -45,6 +45,151 @@ const PREFETCH_AHEAD_COUNT = 3;
 const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
 
+export const MAX_CONSECUTIVE_SEGMENT_SKIPS = 3;
+export const SEGMENT_SKIP_OFFSET_SEC = 0.15;
+const EOF_SKIP_GUARD_SEC = 0.25;
+const RECOVERABLE_FRAG_ERROR_DETAILS = new Set([
+  "fragLoadError",
+  "fragLoadTimeOut",
+]);
+
+export interface DeadSegmentRecoveryFrag {
+  sn?: number | "initSegment";
+  level?: number;
+  start?: number;
+  duration?: number;
+}
+
+export interface DeadSegmentRecoveryErrorData {
+  fatal?: boolean;
+  details?: string;
+  frag?: DeadSegmentRecoveryFrag;
+}
+
+export interface DeadSegmentRecoveryInstance {
+  media?: {
+    currentTime: number;
+    duration?: number;
+  } | null;
+  startLoad?: (startPosition?: number) => void;
+}
+
+export interface DeadSegmentRecoveryController {
+  handleFragError: (
+    instance: DeadSegmentRecoveryInstance,
+    data: DeadSegmentRecoveryErrorData,
+  ) => boolean;
+  recordFragLoaded: (sn?: number | "initSegment") => void;
+  getConsecutiveSkips: () => number;
+}
+
+export function clearSegmentCache(): void {
+  segmentCache.clear();
+  pendingPrefetches.clear();
+  levelFragmentsMap.clear();
+}
+
+export function registerLevelFragments(
+  levelIndex: number,
+  fragments: HlsFragmentLike[],
+): void {
+  levelFragmentsMap.set(levelIndex, fragments);
+}
+
+export function findAlternateVariantFragmentUrls(
+  failedLevel: number,
+  sn: number,
+): string[] {
+  const levels = Array.from(levelFragmentsMap.keys())
+    .filter((lvl) => lvl !== failedLevel)
+    .sort((a, b) => b - a);
+
+  const urls: string[] = [];
+  for (const lvl of levels) {
+    const fragments = levelFragmentsMap.get(lvl);
+    if (!fragments) continue;
+    const match = fragments.find((frag) => frag.sn === sn && typeof frag.url === "string" && frag.url.length > 0);
+    if (match?.url && !urls.includes(match.url)) {
+      urls.push(match.url);
+    }
+  }
+  return urls;
+}
+
+export function createDeadSegmentRecoveryController(options?: {
+  maxConsecutiveSkips?: number;
+  skipOffsetSec?: number;
+}): DeadSegmentRecoveryController {
+  const maxConsecutiveSkips =
+    options?.maxConsecutiveSkips ?? MAX_CONSECUTIVE_SEGMENT_SKIPS;
+  const skipOffsetSec = options?.skipOffsetSec ?? SEGMENT_SKIP_OFFSET_SEC;
+
+  let consecutiveSkips = 0;
+  let lastSkippedSn: number | null = null;
+
+  return {
+    handleFragError(instance, data) {
+      if (!data?.fatal || !data.details || !RECOVERABLE_FRAG_ERROR_DETAILS.has(data.details)) {
+        return false;
+      }
+      const frag = data.frag;
+      if (!frag || typeof frag.sn !== "number") {
+        return false;
+      }
+      if (
+        typeof frag.start !== "number" ||
+        !Number.isFinite(frag.start) ||
+        typeof frag.duration !== "number" ||
+        !Number.isFinite(frag.duration) ||
+        frag.duration <= 0
+      ) {
+        return false;
+      }
+      const media = instance?.media;
+      if (!media) {
+        return false;
+      }
+
+      // Deduplicate repeated error callbacks for the same segment before seek settles
+      if (lastSkippedSn === frag.sn) {
+        return true;
+      }
+
+      if (consecutiveSkips >= maxConsecutiveSkips) {
+        return false;
+      }
+
+      const nextStart = frag.start + frag.duration + skipOffsetSec;
+      const totalDuration = media.duration;
+      if (
+        typeof totalDuration === "number" &&
+        Number.isFinite(totalDuration) &&
+        totalDuration > 0 &&
+        nextStart >= totalDuration - EOF_SKIP_GUARD_SEC
+      ) {
+        return false;
+      }
+
+      lastSkippedSn = frag.sn;
+      consecutiveSkips += 1;
+      media.currentTime = nextStart;
+      if (typeof instance.startLoad === "function") {
+        instance.startLoad(nextStart);
+      }
+      return true;
+    },
+    recordFragLoaded(sn) {
+      if (typeof sn === "number" && sn !== lastSkippedSn) {
+        consecutiveSkips = 0;
+        lastSkippedSn = null;
+      }
+    },
+    getConsecutiveSkips() {
+      return consecutiveSkips;
+    },
+  };
+}
+
 export function isCompleteSegmentResponse(
   res: Pick<Response, "headers">,
   byteLength: number,
@@ -323,6 +468,7 @@ export function configureHlsInstance(hlsProvider: {
   const bindInstance = (instance: any) => {
     if (!instance || instance.__lissConfigured) return;
     instance.__lissConfigured = true;
+    const deadSegmentRecovery = createDeadSegmentRecoveryController();
 
     instance.on("hlsManifestParsed", () => {
       try {
@@ -370,6 +516,18 @@ export function configureHlsInstance(hlsProvider: {
           levelFragmentsMap.get(levelIdx) ||
           frag.levelDetails?.fragments;
         prefetchNextFromList(fragments, frag.sn);
+      } catch {}
+    });
+
+    instance.on("hlsFragLoaded", (_event: unknown, data: any) => {
+      try {
+        deadSegmentRecovery.recordFragLoaded(data?.frag?.sn);
+      } catch {}
+    });
+
+    instance.on("hlsError", (_event: unknown, data: any) => {
+      try {
+        deadSegmentRecovery.handleFragError(instance, data);
       } catch {}
     });
   };
@@ -543,56 +701,66 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
         }
       }, timeoutMs);
 
-      fetchSegmentWithFallback(url, headers, this.abortController.signal)
-        .then(async (res) => {
+      const attemptFetchWithVariantFallback = async () => {
+        const signal = this.abortController?.signal;
+        const primaryUrl = url;
+        const frag: HlsFragmentLike | undefined = context?.frag;
+        const alternateUrls =
+          frag && typeof frag.level === "number" && typeof frag.sn === "number"
+            ? findAlternateVariantFragmentUrls(frag.level, frag.sn).filter(
+                (alt) => alt !== primaryUrl,
+              )
+            : [];
+        const candidateUrls = [primaryUrl, ...alternateUrls];
+
+        let lastError: { code: number; text: string } = {
+          code: 0,
+          text: "Network error",
+        };
+        let lastResponse: Response | null = null;
+
+        for (const candidateUrl of candidateUrls) {
           if (timedOut || this.stats.aborted) return;
-          if (!res.ok && res.status !== 206) {
+          try {
+            const res = await fetchSegmentWithFallback(candidateUrl, headers, signal);
+            if (timedOut || this.stats.aborted) return;
+            if (!res.ok && res.status !== 206) {
+              lastError = { code: res.status, text: res.statusText };
+              lastResponse = res;
+              continue;
+            }
+
+            const tfirst = performance.now();
+            const data = await res.arrayBuffer();
+            if (timedOut || this.stats.aborted) return;
+
+            if (!isCompleteSegmentResponse(res, data.byteLength)) {
+              lastError = { code: res.status || 0, text: "Incomplete segment response" };
+              lastResponse = res;
+              continue;
+            }
+
             this.clearLoadTimeout();
-            callbacks.onError(
-              { code: res.status, text: res.statusText },
-              context,
-              res,
-              this.stats,
-            );
+            const tload = performance.now();
+            populateStats(this.stats, data.byteLength, trequest, tfirst, tload);
+            callbacks.onSuccess({ url: candidateUrl, data }, this.stats, context, res);
             return;
+          } catch (err: any) {
+            if (timedOut || err?.name === "AbortError" || this.stats.aborted) {
+              return;
+            }
+            lastError = { code: 0, text: err?.message || "Network error" };
+            lastResponse = null;
           }
-          const tfirst = performance.now();
-          const data = await res.arrayBuffer();
-          this.clearLoadTimeout();
-          if (timedOut || this.stats.aborted) return;
+        }
 
-          if (!isCompleteSegmentResponse(res, data.byteLength)) {
-            callbacks.onError(
-              { code: res.status || 0, text: "Incomplete segment response" },
-              context,
-              res,
-              this.stats,
-            );
-            return;
-          }
+        this.clearLoadTimeout();
+        if (!timedOut && !this.stats.aborted) {
+          callbacks.onError(lastError, context, lastResponse, this.stats);
+        }
+      };
 
-          const tload = performance.now();
-
-          populateStats(this.stats, data.byteLength, trequest, tfirst, tload);
-
-          callbacks.onSuccess(
-            { url, data },
-            this.stats,
-            context,
-            res,
-          );
-        })
-        .catch((err) => {
-          this.clearLoadTimeout();
-          if (!timedOut && err?.name !== "AbortError" && !this.stats.aborted) {
-            callbacks.onError(
-              { code: 0, text: err?.message || "Network error" },
-              context,
-              null,
-              this.stats,
-            );
-          }
-        });
+      void attemptFetchWithVariantFallback();
     }
 
     abort() {

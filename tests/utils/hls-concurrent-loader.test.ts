@@ -1,10 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  clearSegmentCache,
   createConcurrentFragmentLoader,
+  createDeadSegmentRecoveryController,
+  findAlternateVariantFragmentUrls,
   isCompleteSegmentResponse,
+  MAX_CONSECUTIVE_SEGMENT_SKIPS,
   prefetchSegment,
+  registerLevelFragments,
   resolveLoaderTimeoutMs,
+  SEGMENT_SKIP_OFFSET_SEC,
 } from "@/utils/hls-concurrent-loader";
 
 test("isCompleteSegmentResponse rejects 0-byte bodies and Content-Length mismatches, but allows compressed responses", () => {
@@ -180,4 +186,150 @@ test("ConcurrentFragmentLoader calls onTimeout when joining a stalled pending pr
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("ConcurrentFragmentLoader falls back to alternate level fragment URL for the same sn when primary fails", async () => {
+  const originalFetch = globalThis.fetch;
+  clearSegmentCache();
+  registerLevelFragments(0, [
+    { sn: 5, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F480p%2Fseg5.ts" },
+  ]);
+  registerLevelFragments(1, [
+    { sn: 5, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F720p%2Fseg5.ts" },
+  ]);
+  registerLevelFragments(2, [
+    { sn: 5, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F1080p%2Fseg5.ts" },
+  ]);
+
+  const requestedUrls: string[] = [];
+  globalThis.fetch = async (input) => {
+    const reqUrl = String(input);
+    requestedUrls.push(reqUrl);
+    if (reqUrl.includes("1080p")) {
+      return new Response("bad gateway", { status: 502 });
+    }
+    if (reqUrl.includes("720p")) {
+      return new Response(new Uint8Array([0x47, 0x40, 0x00, 0x10]), {
+        status: 200,
+        headers: { "content-length": "4" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    assert.deepEqual(findAlternateVariantFragmentUrls(2, 5), [
+      "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F720p%2Fseg5.ts",
+      "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F480p%2Fseg5.ts",
+    ]);
+    // Missing sn in alternate variants never throws
+    assert.deepEqual(findAlternateVariantFragmentUrls(2, 999), []);
+
+    const LoaderClass = createConcurrentFragmentLoader();
+    const loader = new LoaderClass();
+    const outcome = await new Promise<{ type: "success" | "error"; bytes?: number }>((resolve) => {
+      loader.load(
+        {
+          url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.example%2F1080p%2Fseg5.ts",
+          frag: { sn: 5, level: 2 },
+        },
+        {},
+        {
+          onSuccess: (res: { data: ArrayBuffer }) =>
+            resolve({ type: "success", bytes: res.data.byteLength }),
+          onError: () => resolve({ type: "error" }),
+        },
+      );
+    });
+
+    assert.equal(outcome.type, "success");
+    assert.equal(outcome.bytes, 4);
+    assert.equal(requestedUrls.length, 2);
+  } finally {
+    clearSegmentCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("createDeadSegmentRecoveryController skips isolated dead segment, deduplicates same sn, resets on load, and stops after 3 consecutive skips or near EOF", () => {
+  assert.equal(MAX_CONSECUTIVE_SEGMENT_SKIPS, 3);
+  assert.equal(SEGMENT_SKIP_OFFSET_SEC, 0.15);
+
+  const recovery = createDeadSegmentRecoveryController();
+  const startLoads: number[] = [];
+  const media = { currentTime: 20, duration: 600 };
+  const fakeInstance = {
+    media,
+    startLoad: (pos?: number) => {
+      if (typeof pos === "number") startLoads.push(pos);
+    },
+  };
+
+  // 1st dead segment (sn=5, start=20, duration=4) -> skip to 24.15
+  const skipped1 = recovery.handleFragError(fakeInstance, {
+    fatal: true,
+    details: "fragLoadTimeOut",
+    frag: { sn: 5, level: 0, start: 20, duration: 4 },
+  });
+  assert.equal(skipped1, true);
+  assert.ok(Math.abs(media.currentTime - 24.15) < 0.001);
+  assert.equal(startLoads.length, 1);
+  assert.equal(recovery.getConsecutiveSkips(), 1);
+
+  // Duplicate error for same sn=5 does NOT increment breaker or double-seek
+  const dup = recovery.handleFragError(fakeInstance, {
+    fatal: true,
+    details: "fragLoadError",
+    frag: { sn: 5, level: 0, start: 20, duration: 4 },
+  });
+  assert.equal(dup, true);
+  assert.equal(startLoads.length, 1);
+  assert.equal(recovery.getConsecutiveSkips(), 1);
+
+  // Successful fragment load resets consecutive counter
+  recovery.recordFragLoaded(6);
+  assert.equal(recovery.getConsecutiveSkips(), 0);
+
+  // 3 consecutive distinct dead segments allowed; 4th trips circuit breaker
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 10, level: 0, start: 40, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 11, level: 0, start: 44, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 12, level: 0, start: 48, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 13, level: 0, start: 52, duration: 4 },
+    }),
+    false,
+  );
+
+  // Near-EOF guard: never seek past duration - 0.25s
+  recovery.recordFragLoaded(14);
+  const eofSkipped = recovery.handleFragError(fakeInstance, {
+    fatal: true,
+    details: "fragLoadError",
+    frag: { sn: 149, level: 0, start: 596, duration: 4 },
+  });
+  assert.equal(eofSkipped, false);
 });
