@@ -195,7 +195,13 @@ export default function MobileAndDeskPlayer({
                 fLoader: fLoader as any,
               };
 
-              configureHlsInstance(hls as any);
+              configureHlsInstance(hls as any, {
+                onDegradedStream: canSwitchToFallback
+                  ? () => {
+                      void onSwitchToFallback?.();
+                    }
+                  : undefined,
+              });
             }
           }}
           onDurationChange={(dur) => performSeek(dur)}

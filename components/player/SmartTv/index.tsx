@@ -379,7 +379,13 @@ export default function SmartTvPlayer({
               fLoader: fLoader as any,
             };
 
-            configureHlsInstance(hls as any);
+            configureHlsInstance(hls as any, {
+              onDegradedStream: canSwitchToFallback
+                ? () => {
+                    void onSwitchToFallback?.();
+                  }
+                : undefined,
+            });
           }
         }}
         onCanPlay={handleCanPlay}

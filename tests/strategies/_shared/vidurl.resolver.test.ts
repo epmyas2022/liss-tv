@@ -446,3 +446,41 @@ test("resolveVidurlStreams stops probing when maxDurationMs budget is exceeded a
   assert.equal(voeCalled, false);
   assert.ok(result.url?.includes(encodeURIComponent("https://cdn.fast-fallback.example/master.m3u8")));
 });
+
+test("deprioritizes degraded acek-cdn.com streams behind reliable CDNs", async () => {
+  const challenge = "chal";
+  const salt = "salt";
+  const cipher1 = encryptPayload("https://streamwish.to/e/acek1", challenge, salt);
+  const cipher2 = encryptPayload("https://voe.sx/e/reliable1", challenge, salt);
+  const html = `const LINK_CHALLENGE='${challenge}'; const LINK_SALT='${salt}'; const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"streamwish",link:"${cipher1}"},{servername:"voe",link:"${cipher2}"}]}];`;
+
+  const extractors: HosterExtractor[] = [
+    {
+      name: "streamwish",
+      priority: 1,
+      canHandle: (server) => server === "streamwish",
+      async extract() {
+        return "https://hi3thh5oxxww.acek-cdn.com/hls2/01/08834/master.m3u8";
+      },
+    },
+    {
+      name: "voe",
+      priority: 2,
+      canHandle: (server) => server === "voe",
+      async extract() {
+        return "https://hanerix.com/stream/reliable/master.m3u8";
+      },
+    },
+  ];
+
+  const result = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors,
+    checkStreamHealth: async (_u, ref) => ({ status: "healthy", effectiveReferer: ref }),
+    logPrefix: "[Megadede]",
+    sourceLabel: "/vidurl/tt-acek/",
+  });
+
+  assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/reliable/master.m3u8")));
+  assert.ok(result.fallbackUrl?.includes(encodeURIComponent("https://hi3thh5oxxww.acek-cdn.com/hls2/01/08834/master.m3u8")));
+});

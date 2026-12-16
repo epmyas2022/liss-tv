@@ -46,6 +46,7 @@ const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
 
 export const MAX_CONSECUTIVE_SEGMENT_SKIPS = 3;
+export const MAX_TOTAL_SEGMENT_SKIPS_BEFORE_FALLBACK = 2;
 export const SEGMENT_SKIP_OFFSET_SEC = 0.15;
 const EOF_SKIP_GUARD_SEC = 0.25;
 const RECOVERABLE_FRAG_ERROR_DETAILS = new Set([
@@ -121,13 +122,20 @@ const NON_FATAL_ATTEMPTS_BEFORE_SKIP = 2;
 
 export function createDeadSegmentRecoveryController(options?: {
   maxConsecutiveSkips?: number;
+  maxTotalSkips?: number;
   skipOffsetSec?: number;
+  onDegradedStream?: () => void;
 }): DeadSegmentRecoveryController {
   const maxConsecutiveSkips =
     options?.maxConsecutiveSkips ?? MAX_CONSECUTIVE_SEGMENT_SKIPS;
+  const maxTotalSkips =
+    options?.maxTotalSkips ?? MAX_TOTAL_SEGMENT_SKIPS_BEFORE_FALLBACK;
   const skipOffsetSec = options?.skipOffsetSec ?? SEGMENT_SKIP_OFFSET_SEC;
+  const onDegradedStream = options?.onDegradedStream;
 
   let consecutiveSkips = 0;
+  let totalSkips = 0;
+  let degradedTriggered = false;
   let lastSkippedSn: number | null = null;
   let lastSkippedTargetSec: number | null = null;
   const attemptsBySn = new Map<number, number>();
@@ -180,6 +188,16 @@ export function createDeadSegmentRecoveryController(options?: {
         return false;
       }
 
+      // If this server already dropped multiple segments in the same playback session,
+      // prefer switching to fallbackUrl instead of repeatedly skipping scenes.
+      if (onDegradedStream && totalSkips + 1 >= maxTotalSkips) {
+        if (!degradedTriggered) {
+          degradedTriggered = true;
+          onDegradedStream();
+        }
+        return true;
+      }
+
       const nextStart = frag.start + frag.duration + skipOffsetSec;
       const totalDuration = media.duration;
       if (
@@ -194,6 +212,7 @@ export function createDeadSegmentRecoveryController(options?: {
       lastSkippedSn = frag.sn;
       lastSkippedTargetSec = nextStart;
       consecutiveSkips += 1;
+      totalSkips += 1;
       attemptsBySn.delete(frag.sn);
       media.currentTime = nextStart;
       if (typeof instance.startLoad === "function") {
@@ -492,15 +511,22 @@ function prefetchNextFromList(
  * to a Vidstack HLSProvider via `hls.onInstance(...)`, ensuring hooks run even when
  * `hls.js` is loaded asynchronously after `onProviderChange`.
  */
-export function configureHlsInstance(hlsProvider: {
-  instance?: any;
-  onInstance?: (cb: (instance: any) => void) => void;
-}) {
+export function configureHlsInstance(
+  hlsProvider: {
+    instance?: any;
+    onInstance?: (cb: (instance: any) => void) => void;
+  },
+  options?: {
+    onDegradedStream?: () => void;
+  },
+) {
   const bindInstance = (instance: any) => {
     if (!instance || instance.__lissConfigured) return;
     instance.__lissConfigured = true;
     clearSegmentCache();
-    const deadSegmentRecovery = createDeadSegmentRecoveryController();
+    const deadSegmentRecovery = createDeadSegmentRecoveryController({
+      onDegradedStream: options?.onDegradedStream,
+    });
 
     instance.on("hlsManifestLoading", () => {
       clearSegmentCache();

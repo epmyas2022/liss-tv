@@ -379,3 +379,39 @@ test("dead-segment recovery skips BEFORE fatal error (on 2nd non-fatal retry), i
   recovery.recordFragLoaded(6, "main");
   assert.equal(recovery.getConsecutiveSkips(), 0);
 });
+
+test("dead-segment recovery triggers onDegradedStream on 2nd dead segment even when non-consecutive", () => {
+  let degradedCalls = 0;
+  const recovery = createDeadSegmentRecoveryController({
+    onDegradedStream: () => {
+      degradedCalls += 1;
+    },
+  });
+  const media = { currentTime: 20, duration: 600 };
+  const fakeInstance = { media, startLoad: () => {} };
+
+  // 1st dead segment -> skip once
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 5, type: "main", level: 0, start: 20, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(degradedCalls, 0);
+
+  // Healthy segment plays in between
+  recovery.recordFragLoaded(6, "main");
+
+  // 2nd dead segment later in episode -> switch to fallback server instead of skipping again
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadTimeOut",
+      frag: { sn: 20, type: "main", level: 0, start: 80, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(degradedCalls, 1);
+});

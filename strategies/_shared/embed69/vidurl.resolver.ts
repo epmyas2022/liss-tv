@@ -110,6 +110,34 @@ interface ResolvedStream {
   hosterReferer: string;
 }
 
+export const DEGRADED_STREAM_HOSTS = ["acek-cdn.com"] as const;
+
+export function isDegradedStreamHost(url: string): boolean {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return DEGRADED_STREAM_HOSTS.some(
+      (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function orderResolvedStreamsByReliability<
+  T extends { m3u8Url: string },
+>(streams: readonly T[]): T[] {
+  const reliable: T[] = [];
+  const degraded: T[] = [];
+  for (const stream of streams) {
+    if (isDegradedStreamHost(stream.m3u8Url)) {
+      degraded.push(stream);
+    } else {
+      reliable.push(stream);
+    }
+  }
+  return [...reliable, ...degraded];
+}
+
 function resolveHealthChecker(options: ResolveVidurlOptions): DetailedStreamHealthChecker {
   if (options.checkStreamHealth) {
     return options.checkStreamHealth;
@@ -202,7 +230,10 @@ export async function resolveVidurlStreams(
             const effectiveReferer = health.effectiveReferer ?? hosterReferer;
             diagnostics.push(`${serverLabel}:healthy`);
             resolvedStreams.push({ m3u8Url, hosterReferer: effectiveReferer });
-            if (resolvedStreams.length >= MAX_RESOLVED_STREAMS) {
+            const hasReliableStream = resolvedStreams.some(
+              (stream) => !isDegradedStreamHost(stream.m3u8Url),
+            );
+            if (resolvedStreams.length >= MAX_RESOLVED_STREAMS && hasReliableStream) {
               break;
             }
           } else if (health.status === "transient_failure") {
@@ -255,8 +286,9 @@ export async function resolveVidurlStreams(
     );
   }
 
-  const primary = resolvedStreams[0];
-  const secondary = resolvedStreams[1];
+  const orderedStreams = orderResolvedStreamsByReliability(resolvedStreams);
+  const primary = orderedStreams[0];
+  const secondary = orderedStreams[1];
 
   return {
     url: formatM3u8ProxyUrl(primary.m3u8Url, primary.hosterReferer),
