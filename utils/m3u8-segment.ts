@@ -1,7 +1,7 @@
 export const MAX_BUFFERED_SEGMENT_BYTES = 25 * 1024 * 1024;
-export const SEGMENT_CONNECT_TIMEOUT_MS = 5_000;
-export const SEGMENT_BODY_TIMEOUT_MS = 6_000;
-export const SEGMENT_RETRY_DELAYS_MS = [300, 700] as const;
+export const SEGMENT_CONNECT_TIMEOUT_MS = 4_000;
+export const SEGMENT_BODY_TIMEOUT_MS = 4_500;
+export const SEGMENT_RETRY_DELAYS_MS = [250] as const;
 
 export type SegmentFetchResult =
   | {

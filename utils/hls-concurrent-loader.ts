@@ -55,6 +55,7 @@ const RECOVERABLE_FRAG_ERROR_DETAILS = new Set([
 
 export interface DeadSegmentRecoveryFrag {
   sn?: number | "initSegment";
+  type?: string;
   level?: number;
   start?: number;
   duration?: number;
@@ -79,7 +80,7 @@ export interface DeadSegmentRecoveryController {
     instance: DeadSegmentRecoveryInstance,
     data: DeadSegmentRecoveryErrorData,
   ) => boolean;
-  recordFragLoaded: (sn?: number | "initSegment") => void;
+  recordFragLoaded: (sn?: number | "initSegment", type?: string) => void;
   getConsecutiveSkips: () => number;
 }
 
@@ -116,6 +117,8 @@ export function findAlternateVariantFragmentUrls(
   return urls;
 }
 
+const NON_FATAL_ATTEMPTS_BEFORE_SKIP = 2;
+
 export function createDeadSegmentRecoveryController(options?: {
   maxConsecutiveSkips?: number;
   skipOffsetSec?: number;
@@ -126,14 +129,19 @@ export function createDeadSegmentRecoveryController(options?: {
 
   let consecutiveSkips = 0;
   let lastSkippedSn: number | null = null;
+  let lastSkippedTargetSec: number | null = null;
+  const attemptsBySn = new Map<number, number>();
 
   return {
     handleFragError(instance, data) {
-      if (!data?.fatal || !data.details || !RECOVERABLE_FRAG_ERROR_DETAILS.has(data.details)) {
+      if (!data?.details || !RECOVERABLE_FRAG_ERROR_DETAILS.has(data.details)) {
         return false;
       }
       const frag = data.frag;
       if (!frag || typeof frag.sn !== "number") {
+        return false;
+      }
+      if (frag.type && frag.type !== "main") {
         return false;
       }
       if (
@@ -150,8 +158,21 @@ export function createDeadSegmentRecoveryController(options?: {
         return false;
       }
 
+      // Skip proactively on the 2nd non-fatal error for the same sn so Vidstack
+      // does not tear down the player on a subsequent fatal error.
+      if (!data.fatal) {
+        const count = (attemptsBySn.get(frag.sn) ?? 0) + 1;
+        attemptsBySn.set(frag.sn, count);
+        if (count < NON_FATAL_ATTEMPTS_BEFORE_SKIP) {
+          return false;
+        }
+      }
+
       // Deduplicate repeated error callbacks for the same segment before seek settles
       if (lastSkippedSn === frag.sn) {
+        if (data.fatal && lastSkippedTargetSec !== null && typeof instance.startLoad === "function") {
+          instance.startLoad(lastSkippedTargetSec);
+        }
         return true;
       }
 
@@ -171,17 +192,27 @@ export function createDeadSegmentRecoveryController(options?: {
       }
 
       lastSkippedSn = frag.sn;
+      lastSkippedTargetSec = nextStart;
       consecutiveSkips += 1;
+      attemptsBySn.delete(frag.sn);
       media.currentTime = nextStart;
       if (typeof instance.startLoad === "function") {
         instance.startLoad(nextStart);
       }
       return true;
     },
-    recordFragLoaded(sn) {
-      if (typeof sn === "number" && sn !== lastSkippedSn) {
+    recordFragLoaded(sn, type) {
+      if (type && type !== "main") {
+        return;
+      }
+      if (typeof sn !== "number") {
+        return;
+      }
+      attemptsBySn.delete(sn);
+      if (lastSkippedSn === null || sn > lastSkippedSn) {
         consecutiveSkips = 0;
         lastSkippedSn = null;
+        lastSkippedTargetSec = null;
       }
     },
     getConsecutiveSkips() {
@@ -468,7 +499,12 @@ export function configureHlsInstance(hlsProvider: {
   const bindInstance = (instance: any) => {
     if (!instance || instance.__lissConfigured) return;
     instance.__lissConfigured = true;
+    clearSegmentCache();
     const deadSegmentRecovery = createDeadSegmentRecoveryController();
+
+    instance.on("hlsManifestLoading", () => {
+      clearSegmentCache();
+    });
 
     instance.on("hlsManifestParsed", () => {
       try {
@@ -501,7 +537,7 @@ export function configureHlsInstance(hlsProvider: {
         const levelIndex = typeof data?.level === "number" ? data.level : 0;
         const fragments: HlsFragmentLike[] | undefined = data?.details?.fragments;
         if (Array.isArray(fragments) && fragments.length > 0) {
-          levelFragmentsMap.set(levelIndex, fragments);
+          registerLevelFragments(levelIndex, fragments);
         }
       } catch {}
     });
@@ -519,15 +555,19 @@ export function configureHlsInstance(hlsProvider: {
       } catch {}
     });
 
-    instance.on("hlsFragLoaded", (_event: unknown, data: any) => {
+    instance.on("hlsFragLoaded", (_event: unknown, data: unknown) => {
       try {
-        deadSegmentRecovery.recordFragLoaded(data?.frag?.sn);
+        const frag = (data as { frag?: DeadSegmentRecoveryFrag } | null)?.frag;
+        deadSegmentRecovery.recordFragLoaded(frag?.sn, frag?.type);
       } catch {}
     });
 
-    instance.on("hlsError", (_event: unknown, data: any) => {
+    instance.on("hlsError", (_event: unknown, data: unknown) => {
       try {
-        deadSegmentRecovery.handleFragError(instance, data);
+        deadSegmentRecovery.handleFragError(
+          instance as DeadSegmentRecoveryInstance,
+          data as DeadSegmentRecoveryErrorData,
+        );
       } catch {}
     });
   };

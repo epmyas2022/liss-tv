@@ -8,10 +8,10 @@ import {
   SEGMENT_RETRY_DELAYS_MS,
 } from "@/utils/m3u8-segment";
 
-test("uses bounded connect/body timeouts and 2 retry delays so dead segments fail promptly", () => {
-  assert.equal(SEGMENT_CONNECT_TIMEOUT_MS, 5_000);
-  assert.equal(SEGMENT_BODY_TIMEOUT_MS, 6_000);
-  assert.deepEqual(SEGMENT_RETRY_DELAYS_MS, [300, 700]);
+test("uses bounded connect/body timeouts and 1 retry delay so dead segments fail within loader budget", () => {
+  assert.equal(SEGMENT_CONNECT_TIMEOUT_MS, 4_000);
+  assert.equal(SEGMENT_BODY_TIMEOUT_MS, 4_500);
+  assert.deepEqual(SEGMENT_RETRY_DELAYS_MS, [250]);
 });
 
 test("parseContentLength parses valid positive integers and rejects invalid values", () => {

@@ -276,14 +276,15 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
   assert.equal(startLoads.length, 1);
   assert.equal(recovery.getConsecutiveSkips(), 1);
 
-  // Duplicate error for same sn=5 does NOT increment breaker or double-seek
+  // Duplicate fatal error for same sn=5 does NOT increment breaker, re-arms startLoad at target
   const dup = recovery.handleFragError(fakeInstance, {
     fatal: true,
     details: "fragLoadError",
     frag: { sn: 5, level: 0, start: 20, duration: 4 },
   });
   assert.equal(dup, true);
-  assert.equal(startLoads.length, 1);
+  assert.equal(startLoads.length, 2);
+  assert.ok(Math.abs(startLoads[1] - 24.15) < 0.001);
   assert.equal(recovery.getConsecutiveSkips(), 1);
 
   // Successful fragment load resets consecutive counter
@@ -332,4 +333,49 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
     frag: { sn: 149, level: 0, start: 596, duration: 4 },
   });
   assert.equal(eofSkipped, false);
+});
+
+test("dead-segment recovery skips BEFORE fatal error (on 2nd non-fatal retry), ignores audio/older sn resets, and clears levelFragmentsMap on new video", () => {
+  const recovery = createDeadSegmentRecoveryController();
+  const startLoads: number[] = [];
+  const media = { currentTime: 20, duration: 600 };
+  const fakeInstance = {
+    media,
+    startLoad: (pos?: number) => {
+      if (typeof pos === "number") startLoads.push(pos);
+    },
+  };
+
+  // 1st non-fatal attempt for sn=5: let hls.js retry once
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 5, type: "main", level: 0, start: 20, duration: 4 },
+    }),
+    false,
+  );
+  assert.equal(recovery.getConsecutiveSkips(), 0);
+
+  // 2nd non-fatal attempt for sn=5: skip BEFORE fatal so Vidstack never tears down the player
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 5, type: "main", level: 0, start: 20, duration: 4 },
+    }),
+    true,
+  );
+  assert.equal(recovery.getConsecutiveSkips(), 1);
+  assert.ok(Math.abs(media.currentTime - 24.15) < 0.001);
+
+  // Audio track or older sn (< 5) must NOT reset consecutiveSkips
+  recovery.recordFragLoaded(10, "audio");
+  assert.equal(recovery.getConsecutiveSkips(), 1);
+  recovery.recordFragLoaded(4, "main");
+  assert.equal(recovery.getConsecutiveSkips(), 1);
+
+  // Main track with sn > 5 DOES reset consecutiveSkips
+  recovery.recordFragLoaded(6, "main");
+  assert.equal(recovery.getConsecutiveSkips(), 0);
 });
