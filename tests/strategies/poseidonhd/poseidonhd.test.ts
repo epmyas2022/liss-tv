@@ -12,12 +12,15 @@ import {
   GetAll,
   resolvePoseidonListPath,
 } from "@/strategies/poseidonhd/get-all.operation";
-import { GetDetail } from "@/strategies/poseidonhd/get-detail.operation";
+import {
+  GetDetail,
+  toPoseidonUpstreamUrl,
+} from "@/strategies/poseidonhd/get-detail.operation";
 import {
   collectPrioritizedVideoCandidates,
   GetUrl,
 } from "@/strategies/poseidonhd/get-url.operation";
-import { inferProviderFromLink } from "@/utils/navigation";
+import { getPlayerHref, inferProviderFromLink } from "@/utils/navigation";
 
 function wrapNextData(pageProps: Record<string, unknown>): string {
   return `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
@@ -46,16 +49,28 @@ describe("PoseidonHD provider strategies", () => {
     assert.deepEqual(
       buildPoseidonCanonicalLink("movies/1286656/yo-soy-rocky", false),
       {
-        link: "https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky",
+        link: "/pelicula/ph-1286656--yo-soy-rocky",
         type: "movie",
       },
     );
     assert.deepEqual(
       buildPoseidonCanonicalLink("series/312359/dragon-ball", false),
       {
-        link: "https://www.poseidonhd2.co/serie/312359/dragon-ball",
+        link: "/serie/ph-312359--dragon-ball",
         type: "serie",
       },
+    );
+    assert.equal(
+      toPoseidonUpstreamUrl("/pelicula/ph-1286656--yo-soy-rocky"),
+      "https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky",
+    );
+    assert.equal(
+      toPoseidonUpstreamUrl("/serie/ph-312359--dragon-ball#s1-e2"),
+      "https://www.poseidonhd2.co/serie/312359/dragon-ball",
+    );
+    assert.equal(
+      getPlayerHref("/pelicula/ph-1286656--yo-soy-rocky"),
+      "/pelicula/ph-1286656--yo-soy-rocky/player",
     );
   });
 
@@ -164,16 +179,14 @@ describe("PoseidonHD provider strategies", () => {
     assert.deepEqual(movie?.tags, ["Fantasía", "Familia"]);
     assert.equal(movie?.type, "movie");
 
-    const serie = await detail.operation(
-      "https://www.poseidonhd2.co/serie/99/sheriff-country",
-    );
+    const serie = await detail.operation("/serie/ph-99--sheriff-country");
     assert.equal(serie?.title, "Sheriff Country");
     assert.equal(serie?.type, "serie");
     assert.equal(serie?.episodes?.length, 1);
     assert.equal(serie?.episodes?.[0]?.season, "1");
     assert.equal(
       serie?.episodes?.[0]?.episodes[0]?.link,
-      "https://www.poseidonhd2.co/serie/99/sheriff-country/temporada/1/episodio/1#s1-e1",
+      "/serie/ph-99--sheriff-country#s1-e1",
     );
   });
 
@@ -279,7 +292,11 @@ describe("PoseidonHD provider strategies", () => {
     const providers = DriverRegistry.getAvailableProviders();
     assert.ok(providers.some((p) => p.id === "poseidonhd" && p.name === "PoseidonHD"));
     assert.equal(
-      inferProviderFromLink("https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky"),
+      inferProviderFromLink("/pelicula/ph-1286656--yo-soy-rocky"),
+      "poseidonhd",
+    );
+    assert.equal(
+      inferProviderFromLink("/serie/ph-99--sheriff-country#s1-e1"),
       "poseidonhd",
     );
   });

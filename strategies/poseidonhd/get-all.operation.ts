@@ -1,7 +1,6 @@
 import type { MediaItem, MediaType, Movies, StrategyGetAllMovies } from "@/types/movie";
 import { extractNextDataProps, poseidonHdFetch } from "@/strategies/poseidonhd/client";
 import {
-  POSEIDONHD_BASE_URL,
   POSEIDONHD_PROVIDER_ID,
   type PoseidonListItem,
   type PoseidonListPageProps,
@@ -94,24 +93,29 @@ export function buildPoseidonCanonicalLink(
   fallbackIsSerie: boolean,
 ): { link: string; type: MediaType } {
   const clean = rawSlug.trim().replace(/^\/+/, "");
-  if (clean.startsWith("series/") || clean.startsWith("serie/")) {
-    const stripped = clean.replace(/^series\//i, "").replace(/^serie\//i, "");
-    return {
-      link: `${POSEIDONHD_BASE_URL}/serie/${stripped}`,
-      type: "serie",
-    };
-  }
-  if (clean.startsWith("movies/") || clean.startsWith("pelicula/")) {
-    const stripped = clean.replace(/^movies\//i, "").replace(/^pelicula\//i, "");
-    return {
-      link: `${POSEIDONHD_BASE_URL}/pelicula/${stripped}`,
-      type: "movie",
-    };
-  }
-  const type: MediaType = fallbackIsSerie ? "serie" : "movie";
+  const isSerie =
+    clean.startsWith("series/") ||
+    clean.startsWith("serie/") ||
+    (!clean.startsWith("movies/") &&
+      !clean.startsWith("pelicula/") &&
+      fallbackIsSerie);
+
+  const stripped = clean
+    .replace(/^series\//i, "")
+    .replace(/^serie\//i, "")
+    .replace(/^movies\//i, "")
+    .replace(/^pelicula\//i, "");
+
+  const parts = stripped.split("/").filter(Boolean);
+  const encodedSlug =
+    parts.length >= 2
+      ? `ph-${parts[0]}--${parts.slice(1).join("-")}`
+      : `ph-${stripped}`;
+
+  const type: MediaType = isSerie ? "serie" : "movie";
   const prefix = type === "serie" ? "serie" : "pelicula";
   return {
-    link: `${POSEIDONHD_BASE_URL}/${prefix}/${clean}`,
+    link: `/${prefix}/${encodedSlug}`,
     type,
   };
 }

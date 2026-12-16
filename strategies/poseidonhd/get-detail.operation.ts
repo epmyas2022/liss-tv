@@ -17,13 +17,23 @@ export interface PoseidonHdGetDetailDeps {
   fetchFn?: typeof fetch;
 }
 
+const ENCODED_POSEIDON_SLUG_PATTERN =
+  /^(pelicula|serie)\/ph-(\d+)--([^/?#]+)(?:\/.*)?$/i;
+
 export function toPoseidonUpstreamUrl(rawLink: string): string {
   const trimmed = rawLink.trim();
-  const withoutHash = trimmed.split("#")[0];
+  const withoutHash = trimmed.split("#")[0].split("?")[0];
   if (/^https?:\/\//i.test(withoutHash)) {
     return withoutHash;
   }
-  const clean = withoutHash.replace(/^\/+/, "");
+  const clean = withoutHash.replace(/^\/+|\/+$/g, "");
+  const encodedMatch = clean.match(ENCODED_POSEIDON_SLUG_PATTERN);
+  if (encodedMatch) {
+    const kind = encodedMatch[1].toLowerCase();
+    const tmdbId = encodedMatch[2];
+    const slug = encodedMatch[3];
+    return `${POSEIDONHD_BASE_URL}/${kind}/${tmdbId}/${slug}`;
+  }
   if (clean.startsWith("series/")) {
     return `${POSEIDONHD_BASE_URL}/serie/${clean.slice("series/".length)}`;
   }
@@ -31,6 +41,26 @@ export function toPoseidonUpstreamUrl(rawLink: string): string {
     return `${POSEIDONHD_BASE_URL}/pelicula/${clean.slice("movies/".length)}`;
   }
   return `${POSEIDONHD_BASE_URL}/${clean}`;
+}
+
+function toInternalSerieLink(rawLink: string, serie: PoseidonSerieDetail): string {
+  const withoutHash = rawLink.trim().split("#")[0].split("?")[0];
+  const clean = withoutHash.replace(/^\/+|\/+$/g, "");
+  if (ENCODED_POSEIDON_SLUG_PATTERN.test(clean)) {
+    return `/${clean}`;
+  }
+  const rawSlug = serie.url?.slug?.trim().replace(/^series\//i, "").replace(/^serie\//i, "");
+  if (rawSlug) {
+    const parts = rawSlug.split("/").filter(Boolean);
+    if (parts.length >= 2) {
+      return `/serie/ph-${parts[0]}--${parts.slice(1).join("-")}`;
+    }
+  }
+  const urlMatch = clean.match(/serie\/(\d+)\/([^/]+)/i);
+  if (urlMatch) {
+    return `/serie/ph-${urlMatch[1]}--${urlMatch[2]}`;
+  }
+  return `/${clean}`;
 }
 
 function extractYear(releaseDate?: string): string {
@@ -77,7 +107,7 @@ function mapMovieDetail(
 
 function mapSerieDetail(
   serie: PoseidonSerieDetail,
-  canonicalSerieUrl: string,
+  internalSerieLink: string,
 ): Omit<StoredMovie, "link" | "updatedAt"> {
   const title = serie.titles?.name?.trim() || serie.titles?.original?.name?.trim() || "";
   const poster = serie.images?.poster?.trim() ?? "";
@@ -86,7 +116,7 @@ function mapSerieDetail(
     .filter((name): name is string => Boolean(name));
 
   const seasons: Season[] = [];
-  const baseUrlClean = canonicalSerieUrl.replace(/\/+$/, "");
+  const baseLinkClean = internalSerieLink.replace(/\/+$/, "");
 
   for (const rawSeason of serie.seasons ?? []) {
     const seasonNum = Number(rawSeason.number);
@@ -96,9 +126,9 @@ function mapSerieDetail(
     for (const rawEp of rawSeason.episodes ?? []) {
       const epNum = Number(rawEp.number);
       if (!Number.isFinite(epNum) || epNum <= 0) continue;
-      const epUrl = `${baseUrlClean}/temporada/${seasonNum}/episodio/${epNum}#s${seasonNum}-e${epNum}`;
+      const epLink = `${baseLinkClean}#s${seasonNum}-e${epNum}`;
       episodes.push({
-        link: epUrl,
+        link: epLink,
         title: rawEp.title?.trim() || `Episodio ${epNum}`,
         image: rawEp.image?.trim() || poster,
         numberEpisode: String(epNum),
@@ -154,7 +184,7 @@ export class GetDetail implements StrategyGetMovieDetails {
     }
 
     if (props.thisSerie) {
-      return mapSerieDetail(props.thisSerie, upstreamUrl);
+      return mapSerieDetail(props.thisSerie, toInternalSerieLink(link, props.thisSerie));
     }
 
     return undefined;

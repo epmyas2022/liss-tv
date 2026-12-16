@@ -44,7 +44,7 @@ export function inferProviderFromLink(
   if (clean.includes("pelis182")) {
     return "pelis182";
   }
-  if (clean.includes("poseidonhd")) {
+  if (clean.includes("poseidonhd") || /(?:^|\/)ph-\d+--/i.test(clean)) {
     return "poseidonhd";
   }
   if (
