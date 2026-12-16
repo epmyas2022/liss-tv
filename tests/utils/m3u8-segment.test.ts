@@ -1,6 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchValidatedSegment, parseContentLength } from "@/utils/m3u8-segment";
+import {
+  fetchValidatedSegment,
+  parseContentLength,
+  SEGMENT_BODY_TIMEOUT_MS,
+  SEGMENT_CONNECT_TIMEOUT_MS,
+  SEGMENT_RETRY_DELAYS_MS,
+} from "@/utils/m3u8-segment";
+
+test("uses bounded connect/body timeouts and 2 retry delays so dead segments fail promptly", () => {
+  assert.equal(SEGMENT_CONNECT_TIMEOUT_MS, 5_000);
+  assert.equal(SEGMENT_BODY_TIMEOUT_MS, 6_000);
+  assert.deepEqual(SEGMENT_RETRY_DELAYS_MS, [300, 700]);
+});
 
 test("parseContentLength parses valid positive integers and rejects invalid values", () => {
   assert.equal(parseContentLength("1024"), 1024);
