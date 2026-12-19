@@ -4,9 +4,9 @@ import { getDetails } from "../../app/actions/movie.ts";
 import { upsert, remove } from "../../services/movie.store.ts";
 
 test("getDetails forwards explicit providerId to driver resolution", async () => {
-  const detail = await getDetails("pelicula/scream-3-la-mascara-de-la-muerte", "seriesmetro");
+  const detail = await getDetails("pelicula/pf--mision-bolsa-magica-2026-1797228433", "pelisforte");
   assert(detail !== undefined);
-  assert.strictEqual(detail.provider, "seriesmetro");
+  assert.strictEqual(detail.provider, "pelisforte");
 });
 
 test("getDetails does not let another provider cache hijack active provider resolution", async () => {

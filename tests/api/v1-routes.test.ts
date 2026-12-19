@@ -94,22 +94,16 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     const jsonDefault = await resDefault.json();
     assert.equal(jsonDefault.activeProvider, "poseidonhd");
 
-    const soloLatino = jsonDefault.providers.find((p: { id: string }) => p.id === "solo-latino");
-    assert.deepEqual(soloLatino, {
-      id: "solo-latino",
-      name: "Solo Latino",
-      enabled: false,
-      disabledReason: "Deshabilitado",
-      supportsMovies: true,
-      supportsSeries: true,
-    });
+    assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "solo-latino"), false);
+    assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "cinecalidad"), false);
+    assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "seriesmetro"), false);
 
-    const cinecalidad = jsonDefault.providers.find((p: { id: string }) => p.id === "cinecalidad");
-    assert.deepEqual(cinecalidad, {
-      id: "cinecalidad",
-      name: "Cinecalidad",
-      enabled: false,
-      disabledReason: "Deshabilitado",
+    const pelisforte = jsonDefault.providers.find((p: { id: string }) => p.id === "pelisforte");
+    assert.deepEqual(pelisforte, {
+      id: "pelisforte",
+      name: "PelisForte",
+      enabled: true,
+      disabledReason: null,
       supportsMovies: true,
       supportsSeries: true,
     });
@@ -134,11 +128,13 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     const jsonCookieGnula = await resCookieGnula.json();
     assert.equal(jsonCookieGnula.activeProvider, "gnula");
 
-    // Disabled cookies fall back to poseidonhd
+    // Removed/unregistered cookies fall back to poseidonhd
     const disabledPayload = getProvidersPayload("solo-latino");
     assert.equal(disabledPayload.activeProvider, "poseidonhd");
     const disabledCinecalidadPayload = getProvidersPayload("cinecalidad");
     assert.equal(disabledCinecalidadPayload.activeProvider, "poseidonhd");
+    const removedSeriesmetroPayload = getProvidersPayload("seriesmetro");
+    assert.equal(removedSeriesmetroPayload.activeProvider, "poseidonhd");
   });
 });
 

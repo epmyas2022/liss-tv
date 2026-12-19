@@ -12,29 +12,20 @@ export class DriverRegistry {
 
     // Register built-in drivers wrapped in cache decorator
     try {
-      const gnulaContext = MovieContextFactory.driver("gnula");
-      this.register(new CachedDriverDecorator(gnulaContext));
-
-      const soloLatinoContext = MovieContextFactory.driver("solo-latino");
-      this.register(new CachedDriverDecorator(soloLatinoContext));
-
-      const serieslanContext = MovieContextFactory.driver("serieslan");
-      this.register(new CachedDriverDecorator(serieslanContext));
-
-      const seriesmetroContext = MovieContextFactory.driver("seriesmetro");
-      this.register(new CachedDriverDecorator(seriesmetroContext));
-
-      const cinecalidadContext = MovieContextFactory.driver("cinecalidad");
-      this.register(new CachedDriverDecorator(cinecalidadContext));
-
-      const pelis182Context = MovieContextFactory.driver("pelis182");
-      this.register(new CachedDriverDecorator(pelis182Context));
-
       const poseidonhdContext = MovieContextFactory.driver("poseidonhd");
       this.register(new CachedDriverDecorator(poseidonhdContext));
 
       const pelisforteContext = MovieContextFactory.driver("pelisforte");
       this.register(new CachedDriverDecorator(pelisforteContext));
+
+      const pelis182Context = MovieContextFactory.driver("pelis182");
+      this.register(new CachedDriverDecorator(pelis182Context));
+
+      const gnulaContext = MovieContextFactory.driver("gnula");
+      this.register(new CachedDriverDecorator(gnulaContext));
+
+      const serieslanContext = MovieContextFactory.driver("serieslan");
+      this.register(new CachedDriverDecorator(serieslanContext));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }

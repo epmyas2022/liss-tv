@@ -10,12 +10,12 @@ test("MovieContextFactory creates valid cinecalidad MovieContext", () => {
   assert.strictEqual(ctx.name, "Cinecalidad");
 });
 
-test("DriverRegistry registers cinecalidad driver wrapped in cache decorator", () => {
+test("DriverRegistry excludes removed cinecalidad driver and falls back to default provider", () => {
   const driver = DriverRegistry.getDriver("cinecalidad");
-  assert.strictEqual(driver.id, "cinecalidad");
-  assert.strictEqual(driver.name, "Cinecalidad");
+  assert.strictEqual(driver.id, "poseidonhd");
   const providers = DriverRegistry.getAvailableProviders();
-  assert.ok(providers.some((p) => p.id === "cinecalidad"));
+  assert.strictEqual(providers.some((p) => p.id === "cinecalidad"), false);
+  assert.strictEqual(providers.some((p) => p.id === "solo-latino"), false);
 });
 
 test("inferProviderFromLink and getPlayerHref recognize cinecalidad paths", () => {

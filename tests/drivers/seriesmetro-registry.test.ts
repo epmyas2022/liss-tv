@@ -12,13 +12,11 @@ test("MovieContextFactory creates valid seriesmetro MovieContext", () => {
   assert(typeof context.getUrl === "function");
 });
 
-test("DriverRegistry registers seriesmetro driver wrapped in cache decorator", () => {
+test("DriverRegistry excludes removed seriesmetro driver and falls back to default provider", () => {
   const driver = DriverRegistry.getDriver("seriesmetro");
-  assert.strictEqual(driver.id, "seriesmetro");
-  assert.strictEqual(driver.name, "SeriesMetro");
+  assert.strictEqual(driver.id, "poseidonhd");
 
   const available = DriverRegistry.getAvailableProviders();
   const found = available.find((p) => p.id === "seriesmetro");
-  assert(found !== undefined);
-  assert.strictEqual(found?.name, "SeriesMetro");
+  assert.strictEqual(found, undefined);
 });

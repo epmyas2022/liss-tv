@@ -27,10 +27,7 @@ export interface ProviderSelectorProps {
   disabledProviders?: Record<string, boolean | string>;
 }
 
-const DEFAULT_DISABLED_PROVIDERS: Record<string, boolean | string> = {
-  "solo-latino": "Deshabilitado",
-  cinecalidad: "Deshabilitado",
-};
+const DEFAULT_DISABLED_PROVIDERS: Record<string, boolean | string> = {};
 
 export function ProviderSelector({
   disabledProviders = DEFAULT_DISABLED_PROVIDERS,
@@ -94,11 +91,8 @@ export function ProviderSelector({
     buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
     buildProviderOption({ id: "pelisforte", name: "PelisForte" }),
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-    buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
     buildProviderOption({ id: "gnula", name: "Gnula HD" }),
     buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
-    buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
-    buildProviderOption({ id: "solo-latino", name: "Solo Latino" }),
   ]);
 
   useEffect(() => {
@@ -117,11 +111,8 @@ export function ProviderSelector({
                   buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
                   buildProviderOption({ id: "pelisforte", name: "PelisForte" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-                  buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
                   buildProviderOption({ id: "gnula", name: "Gnula HD" }),
                   buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
-                  buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
-                  buildProviderOption({ id: "solo-latino", name: "Solo Latino" }),
                 ];
           setProviders(mapped);
 
