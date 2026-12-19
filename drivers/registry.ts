@@ -21,17 +21,11 @@ export class DriverRegistry {
       const serieslanContext = MovieContextFactory.driver("serieslan");
       this.register(new CachedDriverDecorator(serieslanContext));
 
-      const megadedeContext = MovieContextFactory.driver("megadede");
-      this.register(new CachedDriverDecorator(megadedeContext));
-
       const seriesmetroContext = MovieContextFactory.driver("seriesmetro");
       this.register(new CachedDriverDecorator(seriesmetroContext));
 
       const cinecalidadContext = MovieContextFactory.driver("cinecalidad");
       this.register(new CachedDriverDecorator(cinecalidadContext));
-
-      const pelismartContext = MovieContextFactory.driver("pelismart");
-      this.register(new CachedDriverDecorator(pelismartContext));
 
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));

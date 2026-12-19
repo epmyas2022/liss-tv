@@ -9,15 +9,17 @@ import {
 } from "../../services/v1-catalog.service.ts";
 import type { MovieDriver } from "../../types/movie.ts";
 
-test("MovieContextFactory and DriverRegistry register pelismart wrapped in cache decorator", () => {
+test("DriverRegistry excludes removed megadede and pelismart providers and falls back to poseidonhd", () => {
   const ctx = MovieContextFactory.driver("pelismart");
   assert.equal(ctx.id, "pelismart");
   assert.equal(ctx.name, "Pelismart");
 
-  const driver = DriverRegistry.getDriver("pelismart");
-  assert.equal(driver.id, "pelismart");
-  assert.equal(driver.name, "Pelismart");
-  assert.ok(DriverRegistry.getAvailableProviders().some((p) => p.id === "pelismart"));
+  const available = DriverRegistry.getAvailableProviders();
+  assert.equal(available.some((p) => p.id === "pelismart"), false);
+  assert.equal(available.some((p) => p.id === "megadede"), false);
+
+  assert.equal(DriverRegistry.getDriver("pelismart").id, "poseidonhd");
+  assert.equal(DriverRegistry.getDriver("megadede").id, "poseidonhd");
 });
 
 test("inferProviderFromLink recognizes pelismart URLs and context without breaking legacy megadede links", () => {

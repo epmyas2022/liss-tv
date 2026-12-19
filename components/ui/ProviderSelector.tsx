@@ -91,14 +91,12 @@ export function ProviderSelector({
   });
 
   const [providers, setProviders] = useState<ProviderOption[]>([
-    buildProviderOption({ id: "megadede", name: "Megadede" }),
-    buildProviderOption({ id: "pelismart", name: "Pelismart" }),
-    buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
-    buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
+    buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
     buildProviderOption({ id: "gnula", name: "Gnula HD" }),
     buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
+    buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
     buildProviderOption({ id: "solo-latino", name: "Solo Latino" }),
   ]);
 
@@ -115,14 +113,12 @@ export function ProviderSelector({
             available && available.length > 0
               ? available.map(buildProviderOption)
               : [
-                  buildProviderOption({ id: "megadede", name: "Megadede" }),
-                  buildProviderOption({ id: "pelismart", name: "Pelismart" }),
+                  buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-    buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
-                  buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
                   buildProviderOption({ id: "seriesmetro", name: "SeriesMetro" }),
                   buildProviderOption({ id: "gnula", name: "Gnula HD" }),
                   buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
+                  buildProviderOption({ id: "cinecalidad", name: "Cinecalidad" }),
                   buildProviderOption({ id: "solo-latino", name: "Solo Latino" }),
                 ];
           setProviders(mapped);

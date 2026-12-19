@@ -12,13 +12,11 @@ test("MovieContextFactory creates valid megadede MovieContext", () => {
   assert(typeof context.getUrl === "function");
 });
 
-test("DriverRegistry registers megadede driver wrapped in cache decorator", () => {
+test("DriverRegistry no longer registers megadede and falls back to default provider", () => {
   const driver = DriverRegistry.getDriver("megadede");
-  assert.strictEqual(driver.id, "megadede");
-  assert.strictEqual(driver.name, "Megadede");
+  assert.strictEqual(driver.id, "poseidonhd");
 
   const available = DriverRegistry.getAvailableProviders();
   const found = available.find((p) => p.id === "megadede");
-  assert(found !== undefined);
-  assert.strictEqual(found?.name, "Megadede");
+  assert.strictEqual(found, undefined);
 });
