@@ -2,11 +2,15 @@ import crypto from "crypto";
 import type { Url } from "@/types/movie";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
+  DEGRADED_STREAM_HOSTS,
   checkHlsManifestHealth,
+  extractHosterCandidateUrls,
   findHosterExtractor,
   formatM3u8ProxyUrl,
   getHosterPriority,
   isDeadCdn,
+  isDegradedStreamHost,
+  orderResolvedStreamsByReliability,
   verifyHlsManifestHealth,
   type DetailedStreamHealthChecker,
 } from "../extractors/index";
@@ -17,7 +21,13 @@ import type {
   VidurlResolverErrorCode,
 } from "./types";
 
-export { formatM3u8ProxyUrl, verifyHlsManifestHealth };
+export {
+  DEGRADED_STREAM_HOSTS,
+  formatM3u8ProxyUrl,
+  isDegradedStreamHost,
+  orderResolvedStreamsByReliability,
+  verifyHlsManifestHealth,
+};
 
 const AES_ALGORITHM = "aes-256-cbc";
 const AES_IV_LENGTH = 16;
@@ -110,34 +120,6 @@ interface ResolvedStream {
   hosterReferer: string;
 }
 
-export const DEGRADED_STREAM_HOSTS = ["acek-cdn.com", "tiktokcdn.com"] as const;
-
-export function isDegradedStreamHost(url: string): boolean {
-  try {
-    const hostname = new URL(url).hostname.toLowerCase();
-    return DEGRADED_STREAM_HOSTS.some(
-      (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`),
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function orderResolvedStreamsByReliability<
-  T extends { m3u8Url: string },
->(streams: readonly T[]): T[] {
-  const reliable: T[] = [];
-  const degraded: T[] = [];
-  for (const stream of streams) {
-    if (isDegradedStreamHost(stream.m3u8Url)) {
-      degraded.push(stream);
-    } else {
-      reliable.push(stream);
-    }
-  }
-  return [...reliable, ...degraded];
-}
-
 function resolveHealthChecker(options: ResolveVidurlOptions): DetailedStreamHealthChecker {
   if (options.checkStreamHealth) {
     return options.checkStreamHealth;
@@ -219,28 +201,46 @@ export async function resolveVidurlStreams(
         }
 
         const hosterReferer = resolveOriginReferer(decryptedUrl, options.defaultReferer);
-        const m3u8Url = await extractor.extract(decryptedUrl, {
+        const candidateUrls = await extractHosterCandidateUrls(extractor, decryptedUrl, {
           referer: options.defaultReferer,
           fetchFn: options.fetchFn,
         });
 
-        if (m3u8Url && !isDeadCdn(m3u8Url)) {
+        if (candidateUrls.length === 0) {
+          diagnostics.push(`${serverLabel}:extract-null`);
+          console.warn(
+            `${logPrefix} Could not extract valid stream from server '${embed.servername}' (${decryptedUrl})`,
+          );
+          continue;
+        }
+
+        let foundHealthyForServer = false;
+        for (let candidateIdx = 0; candidateIdx < candidateUrls.length; candidateIdx++) {
+          if (candidateIdx > 0 && Date.now() >= deadline) {
+            budgetExceeded = true;
+            diagnostics.push("budget-exceeded");
+            break;
+          }
+          const m3u8Url = candidateUrls[candidateIdx];
+
           const health = await healthChecker(m3u8Url, hosterReferer);
           if (health.status === "healthy") {
             const effectiveReferer = health.effectiveReferer ?? hosterReferer;
             diagnostics.push(`${serverLabel}:healthy`);
             resolvedStreams.push({ m3u8Url, hosterReferer: effectiveReferer });
-            const hasReliableStream = resolvedStreams.some(
-              (stream) => !isDegradedStreamHost(stream.m3u8Url),
-            );
-            if (resolvedStreams.length >= MAX_RESOLVED_STREAMS && hasReliableStream) {
-              break;
-            }
-          } else if (health.status === "transient_failure") {
+            foundHealthyForServer = true;
+            break;
+          }
+
+          if (health.status === "transient_failure") {
             diagnostics.push(
               `${serverLabel}:transient(${health.reason ?? "unknown"})`,
             );
-            if (!unverifiedFallback) {
+            if (
+              !unverifiedFallback ||
+              (isDegradedStreamHost(unverifiedFallback.m3u8Url) &&
+                !isDegradedStreamHost(m3u8Url))
+            ) {
               unverifiedFallback = { m3u8Url, hosterReferer };
             }
             console.warn(
@@ -252,11 +252,15 @@ export async function resolveVidurlStreams(
               `${logPrefix} Skipping unhealthy stream from server '${embed.servername}' (${m3u8Url})`,
             );
           }
-        } else {
-          diagnostics.push(`${serverLabel}:extract-null`);
-          console.warn(
-            `${logPrefix} Could not extract valid stream from server '${embed.servername}' (${decryptedUrl})`,
+        }
+
+        if (foundHealthyForServer) {
+          const hasReliableStream = resolvedStreams.some(
+            (stream) => !isDegradedStreamHost(stream.m3u8Url),
           );
+          if (resolvedStreams.length >= MAX_RESOLVED_STREAMS && hasReliableStream) {
+            break;
+          }
         }
       } catch (err) {
         diagnostics.push(`${serverLabel}:error`);

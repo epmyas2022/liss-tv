@@ -2,7 +2,8 @@ import { StreamwishExtractor } from "./streamwish.extractor";
 import { VidhideExtractor } from "./vidhide.extractor";
 import { VimeosExtractor } from "./vimeos.extractor";
 import { VoeExtractor } from "./voe.extractor";
-import type { HosterExtractor } from "./types";
+import { isDeadCdn } from "./dean-edwards";
+import type { HosterExtractOptions, HosterExtractor } from "./types";
 
 export type { HosterExtractOptions, HosterExtractor } from "./types";
 export type {
@@ -20,14 +21,26 @@ export {
 } from "./health";
 export {
   DEAD_CDNS,
+  DEGRADED_STREAM_HOSTS,
+  extractM3u8CandidatesFromUnpacked,
   extractM3u8FromUnpacked,
   isDeadCdn,
+  isDegradedStreamHost,
+  orderResolvedStreamsByReliability,
   unpackDeanEdwards,
 } from "./dean-edwards";
 export { VimeosExtractor, extractVimeosM3u8 } from "./vimeos.extractor";
-export { StreamwishExtractor, extractStreamwishM3u8 } from "./streamwish.extractor";
+export {
+  StreamwishExtractor,
+  extractStreamwishCandidates,
+  extractStreamwishM3u8,
+} from "./streamwish.extractor";
 export { VoeExtractor, extractVoeM3u8 } from "./voe.extractor";
-export { VidhideExtractor, extractVidhideM3u8 } from "./vidhide.extractor";
+export {
+  VidhideExtractor,
+  extractVidhideCandidates,
+  extractVidhideM3u8,
+} from "./vidhide.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new StreamwishExtractor(),
@@ -51,4 +64,17 @@ export function getHosterPriority(
 ): number {
   const matched = findHosterExtractor(serverName, embedUrl, extractors);
   return matched ? matched.priority : Number.MAX_SAFE_INTEGER;
+}
+
+export async function extractHosterCandidateUrls(
+  extractor: HosterExtractor,
+  embedUrl: string,
+  options?: HosterExtractOptions,
+): Promise<string[]> {
+  if (extractor.extractCandidates) {
+    const candidates = await extractor.extractCandidates(embedUrl, options);
+    return candidates.filter((url) => Boolean(url) && !isDeadCdn(url));
+  }
+  const single = await extractor.extract(embedUrl, options);
+  return single && !isDeadCdn(single) ? [single] : [];
 }

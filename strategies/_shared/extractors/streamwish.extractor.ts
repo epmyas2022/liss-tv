@@ -1,5 +1,5 @@
 import {
-  extractM3u8FromUnpacked,
+  extractM3u8CandidatesFromUnpacked,
   isDeadCdn,
   unpackDeanEdwards,
 } from "./dean-edwards";
@@ -109,17 +109,17 @@ async function fetchStreamwishPage(
   return null;
 }
 
-export async function extractStreamwishM3u8(
+export async function extractStreamwishCandidates(
   embedUrl: string,
   optionsOrDepth?: HosterExtractOptions | number,
   explicitDepth?: number,
-): Promise<string | null> {
+): Promise<string[]> {
   const options: HosterExtractOptions | undefined =
     typeof optionsOrDepth === "number" ? undefined : optionsOrDepth;
   const depth =
     typeof optionsOrDepth === "number" ? optionsOrDepth : (explicitDepth ?? 0);
 
-  if (depth > MAX_NESTED_DEPTH || isDeadCdn(embedUrl)) return null;
+  if (depth > MAX_NESTED_DEPTH || isDeadCdn(embedUrl)) return [];
 
   try {
     let targetUrl = embedUrl;
@@ -149,20 +149,20 @@ export async function extractStreamwishM3u8(
       }
     }
 
-    if (!html) return null;
+    if (!html) return [];
 
     const redirectMatch = html.match(/window\.location\.href\s*=\s*['"]([^'"]+)['"]/);
     if (redirectMatch) {
       const nextUrl = new URL(redirectMatch[1], targetUrl).href;
-      return extractStreamwishM3u8(nextUrl, options, depth + 1);
+      return extractStreamwishCandidates(nextUrl, options, depth + 1);
     }
 
     const iframeMatch = html.match(/<iframe[^>]+src=["']([^"']+)["']/i);
     if (iframeMatch) {
       const iframeUrl = new URL(iframeMatch[1], targetUrl).href;
       if (iframeUrl !== targetUrl) {
-        const streamFromIframe = await extractStreamwishM3u8(iframeUrl, options, depth + 1);
-        if (streamFromIframe) return streamFromIframe;
+        const fromIframe = await extractStreamwishCandidates(iframeUrl, options, depth + 1);
+        if (fromIframe.length > 0) return fromIframe;
       }
     }
 
@@ -172,19 +172,29 @@ export async function extractStreamwishM3u8(
     if (packedMatch) {
       const unpacked = unpackDeanEdwards(packedMatch[0]);
       if (unpacked) {
-        const stream = extractM3u8FromUnpacked(unpacked, targetUrl);
-        if (stream && !isDeadCdn(stream)) return stream;
+        const streams = extractM3u8CandidatesFromUnpacked(unpacked, targetUrl).filter(
+          (url) => !isDeadCdn(url),
+        );
+        if (streams.length > 0) return streams;
       }
     }
 
-    const rawStream = extractM3u8FromUnpacked(html, targetUrl);
-    if (rawStream && !isDeadCdn(rawStream)) return rawStream;
-
-    return null;
+    return extractM3u8CandidatesFromUnpacked(html, targetUrl).filter(
+      (url) => !isDeadCdn(url),
+    );
   } catch (err) {
     console.warn(`[StreamwishExtractor] Extraction failed for ${embedUrl}:`, err);
-    return null;
+    return [];
   }
+}
+
+export async function extractStreamwishM3u8(
+  embedUrl: string,
+  optionsOrDepth?: HosterExtractOptions | number,
+  explicitDepth?: number,
+): Promise<string | null> {
+  const candidates = await extractStreamwishCandidates(embedUrl, optionsOrDepth, explicitDepth);
+  return candidates[0] ?? null;
 }
 
 export class StreamwishExtractor implements HosterExtractor {
@@ -198,5 +208,9 @@ export class StreamwishExtractor implements HosterExtractor {
 
   async extract(embedUrl: string, options?: HosterExtractOptions): Promise<string | null> {
     return extractStreamwishM3u8(embedUrl, options);
+  }
+
+  async extractCandidates(embedUrl: string, options?: HosterExtractOptions): Promise<string[]> {
+    return extractStreamwishCandidates(embedUrl, options);
   }
 }

@@ -1,10 +1,14 @@
 import type { GetUrlOptions, StrategyGetUrl, Url } from "@/types/movie";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
+  checkHlsManifestHealth,
+  extractHosterCandidateUrls,
   findHosterExtractor,
   formatM3u8ProxyUrl,
   getHosterPriority,
-  verifyHlsManifestHealth,
+  isDegradedStreamHost,
+  orderResolvedStreamsByReliability,
+  type DetailedStreamHealthChecker,
   type HosterExtractor,
   type StreamHealthChecker,
 } from "@/strategies/_shared/extractors/index";
@@ -126,6 +130,19 @@ export class GetUrl implements StrategyGetUrl {
     this.healthChecker = deps?.healthChecker;
   }
 
+  private resolveHealthChecker(): DetailedStreamHealthChecker {
+    if (this.healthChecker) {
+      const legacyChecker = this.healthChecker;
+      return async (m3u8Url, referer) => {
+        const ok = await legacyChecker(m3u8Url, referer);
+        return ok
+          ? { status: "healthy", effectiveReferer: referer }
+          : { status: "dead", reason: "custom-health-checker" };
+      };
+    }
+    return (m3u8Url, referer) => checkHlsManifestHealth(m3u8Url, referer, this.fetchFn);
+  }
+
   async operation(path: string, options?: GetUrlOptions): Promise<Url> {
     const targetUrl = resolveEpisodeTargetUrl(path, options);
     const html = await poseidonHdFetch(targetUrl, { fetchFn: this.fetchFn });
@@ -140,11 +157,16 @@ export class GetUrl implements StrategyGetUrl {
       );
     }
 
-    const resolvedStreams: Array<{ proxyUrl: string; referer: string }> = [];
+    const checkHealth = this.resolveHealthChecker();
+    const resolvedStreams: Array<{ m3u8Url: string; referer: string }> = [];
+    let unverifiedFallback: { m3u8Url: string; referer: string } | null = null;
     const seenM3u8 = new Set<string>();
 
     for (const candidate of candidates) {
-      if (resolvedStreams.length >= MAX_RESOLVED_STREAMS) break;
+      const hasReliableStream = resolvedStreams.some(
+        (stream) => !isDegradedStreamHost(stream.m3u8Url),
+      );
+      if (resolvedStreams.length >= MAX_RESOLVED_STREAMS && hasReliableStream) break;
 
       const embedUrl = await resolvePoseidonPlayerUrl(candidate.playerUrl, {
         fetchFn: this.fetchFn,
@@ -165,23 +187,38 @@ export class GetUrl implements StrategyGetUrl {
         embedOrigin = targetUrl;
       }
 
-      const rawStreamUrl = await extractor.extract(embedUrl, {
+      const candidateUrls = await extractHosterCandidateUrls(extractor, embedUrl, {
         referer: embedOrigin,
         fetchFn: this.fetchFn,
       });
-      if (!rawStreamUrl || seenM3u8.has(rawStreamUrl)) continue;
-      seenM3u8.add(rawStreamUrl);
 
-      const isHealthy = this.healthChecker
-        ? await this.healthChecker(rawStreamUrl, embedOrigin)
-        : await verifyHlsManifestHealth(rawStreamUrl, embedOrigin, this.fetchFn);
+      for (const rawStreamUrl of candidateUrls) {
+        if (seenM3u8.has(rawStreamUrl)) continue;
+        seenM3u8.add(rawStreamUrl);
 
-      if (!isHealthy) continue;
+        const health = await checkHealth(rawStreamUrl, embedOrigin);
+        if (health.status === "healthy") {
+          resolvedStreams.push({
+            m3u8Url: rawStreamUrl,
+            referer: health.effectiveReferer || embedOrigin,
+          });
+          break;
+        }
 
-      resolvedStreams.push({
-        proxyUrl: formatM3u8ProxyUrl(rawStreamUrl, embedOrigin, true),
-        referer: embedOrigin,
-      });
+        if (health.status === "transient_failure") {
+          if (
+            !unverifiedFallback ||
+            (isDegradedStreamHost(unverifiedFallback.m3u8Url) &&
+              !isDegradedStreamHost(rawStreamUrl))
+          ) {
+            unverifiedFallback = { m3u8Url: rawStreamUrl, referer: embedOrigin };
+          }
+        }
+      }
+    }
+
+    if (resolvedStreams.length === 0 && unverifiedFallback) {
+      resolvedStreams.push(unverifiedFallback);
     }
 
     if (resolvedStreams.length === 0) {
@@ -191,12 +228,15 @@ export class GetUrl implements StrategyGetUrl {
       );
     }
 
-    const primary = resolvedStreams[0];
-    const fallback = resolvedStreams[1];
+    const ordered = orderResolvedStreamsByReliability(resolvedStreams);
+    const primary = ordered[0];
+    const fallback = ordered[1];
 
     return {
-      url: primary.proxyUrl,
-      ...(fallback ? { fallbackUrl: fallback.proxyUrl } : {}),
+      url: formatM3u8ProxyUrl(primary.m3u8Url, primary.referer, true),
+      ...(fallback
+        ? { fallbackUrl: formatM3u8ProxyUrl(fallback.m3u8Url, fallback.referer, true) }
+        : {}),
       referer: primary.referer,
       directSegments: true,
     };

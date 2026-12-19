@@ -762,3 +762,76 @@ test("checkHlsManifestHealth strips Referer for tiktokcdn segments, preserves re
   );
   assert.equal(encJpegRes.status, "healthy");
 });
+
+test("resolveVidurlStreams iterates extractCandidates when earlier candidate fails health check and falls back to transient candidate", async () => {
+  const challenge = "cand-chal";
+  const salt = "cand-salt";
+  const swLink = encryptPayload("https://hglink.to/e/ep1", challenge, salt);
+  const html = `
+    <script>
+      const LINK_CHALLENGE = "${challenge}";
+      const LINK_SALT = "${salt}";
+      const dataLink = [
+        { video_language: "LAT", sortedEmbeds: [{ servername: "streamwish", link: "${swLink}" }] }
+      ];
+    </script>
+  `;
+
+  // Case 1: first candidate is transient_failure, second is dead, third is healthy -> picks third
+  const multiExtractor: HosterExtractor = {
+    name: "streamwish",
+    priority: 0,
+    canHandle: (server) => server.toLowerCase().includes("wish"),
+    extract: async () => "https://cdn-centaurus.example/hls2/master.m3u8",
+    extractCandidates: async () => [
+      "https://cdn-centaurus.example/hls2/master.m3u8",
+      "https://hanerix.example/stream/hollow/master.m3u8",
+      "https://premilkyway.example/hls3/master.m3u8",
+    ],
+  };
+
+  const resHealthy = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors: [multiExtractor],
+    checkStreamHealth: async (url) => {
+      if (url.includes("cdn-centaurus")) {
+        return { status: "transient_failure", reason: "segment-http-502" };
+      }
+      if (url.includes("hollow")) {
+        return { status: "dead", reason: "hollow-disguised-segment" };
+      }
+      return { status: "healthy", effectiveReferer: "https://hanerix.example/" };
+    },
+  });
+  assert.ok(
+    resHealthy.url?.includes(encodeURIComponent("https://premilkyway.example/hls3/master.m3u8")),
+    `Expected healthy third candidate, got ${resHealthy.url}`,
+  );
+
+  // Case 2: first candidate is transient_failure, second is dead -> uses transient fallback instead of throwing
+  const partialExtractor: HosterExtractor = {
+    name: "streamwish",
+    priority: 0,
+    canHandle: (server) => server.toLowerCase().includes("wish"),
+    extract: async () => "https://cdn-centaurus.example/hls2/master.m3u8",
+    extractCandidates: async () => [
+      "https://cdn-centaurus.example/hls2/master.m3u8",
+      "https://hanerix.example/stream/hollow/master.m3u8",
+    ],
+  };
+
+  const resFallback = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors: [partialExtractor],
+    checkStreamHealth: async (url) => {
+      if (url.includes("cdn-centaurus")) {
+        return { status: "transient_failure", reason: "segment-http-502" };
+      }
+      return { status: "dead", reason: "segment-http-404" };
+    },
+  });
+  assert.ok(
+    resFallback.url?.includes(encodeURIComponent("https://cdn-centaurus.example/hls2/master.m3u8")),
+    `Expected transient fallback candidate, got ${resFallback.url}`,
+  );
+});

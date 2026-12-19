@@ -1,5 +1,5 @@
 import {
-  extractM3u8FromUnpacked,
+  extractM3u8CandidatesFromUnpacked,
   isDeadCdn,
   unpackDeanEdwards,
 } from "./dean-edwards";
@@ -11,11 +11,11 @@ const DESKTOP_USER_AGENT =
 const VIDHIDE_FETCH_TIMEOUT_MS = 5_000;
 const VIDHIDE_KEYWORDS: readonly string[] = ["vidhide", "morencius", "filelions", "lion"];
 
-export async function extractVidhideM3u8(
+export async function extractVidhideCandidates(
   embedUrl: string,
   options?: HosterExtractOptions,
-): Promise<string | null> {
-  if (isDeadCdn(embedUrl)) return null;
+): Promise<string[]> {
+  if (isDeadCdn(embedUrl)) return [];
 
   const fetchImpl = options?.fetchFn ?? fetch;
   const headers: Record<string, string> = {
@@ -30,7 +30,7 @@ export async function extractVidhideM3u8(
       headers,
       signal: AbortSignal.timeout(VIDHIDE_FETCH_TIMEOUT_MS),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
 
     const html = await res.text();
     const packedMatch = html.match(
@@ -39,19 +39,28 @@ export async function extractVidhideM3u8(
     if (packedMatch) {
       const unpacked = unpackDeanEdwards(packedMatch[0]);
       if (unpacked) {
-        const stream = extractM3u8FromUnpacked(unpacked, embedUrl);
-        if (stream && !isDeadCdn(stream)) return stream;
+        const streams = extractM3u8CandidatesFromUnpacked(unpacked, embedUrl).filter(
+          (url) => !isDeadCdn(url),
+        );
+        if (streams.length > 0) return streams;
       }
     }
 
-    const rawStream = extractM3u8FromUnpacked(html, embedUrl);
-    if (rawStream && !isDeadCdn(rawStream)) return rawStream;
-
-    return null;
+    return extractM3u8CandidatesFromUnpacked(html, embedUrl).filter(
+      (url) => !isDeadCdn(url),
+    );
   } catch (err) {
     console.warn(`[VidhideExtractor] Extraction failed for ${embedUrl}:`, err);
-    return null;
+    return [];
   }
+}
+
+export async function extractVidhideM3u8(
+  embedUrl: string,
+  options?: HosterExtractOptions,
+): Promise<string | null> {
+  const candidates = await extractVidhideCandidates(embedUrl, options);
+  return candidates[0] ?? null;
 }
 
 export class VidhideExtractor implements HosterExtractor {
@@ -65,5 +74,9 @@ export class VidhideExtractor implements HosterExtractor {
 
   async extract(embedUrl: string, options?: HosterExtractOptions): Promise<string | null> {
     return extractVidhideM3u8(embedUrl, options);
+  }
+
+  async extractCandidates(embedUrl: string, options?: HosterExtractOptions): Promise<string[]> {
+    return extractVidhideCandidates(embedUrl, options);
   }
 }

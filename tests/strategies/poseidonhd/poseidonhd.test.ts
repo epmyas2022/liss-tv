@@ -300,4 +300,108 @@ describe("PoseidonHD provider strategies", () => {
       "poseidonhd",
     );
   });
+
+  it("GetUrl iterates extractCandidates when primary link has dead segments and falls back to transient candidate", async () => {
+    const validTs = new Uint8Array(188 * 3);
+    validTs[0] = 0x47;
+    validTs[188] = 0x47;
+    validTs[376] = 0x47;
+
+    const multiCandidateExtractor: HosterExtractor = {
+      name: "streamwish",
+      priority: 0,
+      canHandle: (server) => server.toLowerCase().includes("streamwish"),
+      extract: async () => "https://hanerix.com/stream/dead/master.m3u8",
+      extractCandidates: async (url) =>
+        url.includes("ep-transient")
+          ? ["https://cdn-centaurus.example/hls2/transient.m3u8"]
+          : [
+              "https://hanerix.com/stream/dead/master.m3u8",
+              "https://premilkyway.example/hls2/healthy.m3u8",
+            ],
+    };
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/episodio/2")) {
+        return new Response(
+          wrapNextData({
+            episode: {
+              videos: {
+                latino: [
+                  { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=ep2" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/episodio/3")) {
+        return new Response(
+          wrapNextData({
+            episode: {
+              videos: {
+                latino: [
+                  { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=ep3" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("h=ep2")) {
+        return new Response(`<script>var url = 'https://streamwish.to/e/ep2';</script>`, {
+          status: 200,
+        });
+      }
+      if (url.includes("h=ep3")) {
+        return new Response(`<script>var url = 'https://streamwish.to/e/ep-transient';</script>`, {
+          status: 200,
+        });
+      }
+      if (url.includes("dead/master.m3u8")) {
+        return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.image\n", { status: 200 });
+      }
+      if (url.includes("seg0.image")) {
+        return new Response("not found", { status: 404 });
+      }
+      if (url.includes("healthy.m3u8")) {
+        return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n", { status: 200 });
+      }
+      if (url.includes("seg0.ts")) {
+        return new Response(validTs, { status: 206 });
+      }
+      if (url.includes("transient.m3u8")) {
+        return new Response("#EXTM3U\n#EXTINF:4.0,\nseg-ok.ts\n#EXTINF:4.0,\nseg-502.ts\n", {
+          status: 200,
+        });
+      }
+      if (url.includes("seg-ok.ts")) {
+        return new Response(validTs, { status: 206 });
+      }
+      if (url.includes("seg-502.ts")) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const getUrl = new GetUrl({
+      fetchFn: fakeFetch,
+      extractors: [multiCandidateExtractor],
+    });
+
+    const ep2 = await getUrl.operation("/serie/ph-124364--from#s1-e2");
+    assert.ok(
+      ep2.url?.includes(encodeURIComponent("https://premilkyway.example/hls2/healthy.m3u8")),
+      `Expected second candidate after dead first, got ${ep2.url}`,
+    );
+
+    const ep3 = await getUrl.operation("/serie/ph-124364--from#s1-e3");
+    assert.ok(
+      ep3.url?.includes(encodeURIComponent("https://cdn-centaurus.example/hls2/transient.m3u8")),
+      `Expected transient fallback instead of 422, got ${ep3.url}`,
+    );
+  });
 });

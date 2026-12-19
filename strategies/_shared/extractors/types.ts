@@ -8,4 +8,5 @@ export interface HosterExtractor {
   readonly priority: number;
   canHandle(serverName: string, embedUrl?: string): boolean;
   extract(embedUrl: string, options?: HosterExtractOptions): Promise<string | null>;
+  extractCandidates?(embedUrl: string, options?: HosterExtractOptions): Promise<string[]>;
 }

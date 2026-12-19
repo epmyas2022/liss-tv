@@ -289,3 +289,55 @@ test("StreamwishExtractor short-circuits remaining referer candidates when a hos
     assert.equal(count, 1, `Expected 1 attempt on timed-out host ${host}, got ${count}`);
   }
 });
+
+test("StreamwishExtractor prioritizes direct hls2 over hls4 and exposes all candidates via extractCandidates", async () => {
+  const html = `
+    <script>
+      var links = {
+        hls4: "/stream/tiktok-proxy/master.m3u8",
+        hls3: "https://mirror.space/hls3/master.txt",
+        hls2: "https://node1.premilkyway.com/hls2/master.m3u8"
+      };
+    </script>
+  `;
+  const mockFetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+  const extractor = new StreamwishExtractor();
+  const candidates = await extractor.extractCandidates("https://hanerix.com/e/abc123", {
+    fetchFn: mockFetch,
+  });
+
+  assert.deepEqual(candidates, [
+    "https://node1.premilkyway.com/hls2/master.m3u8",
+    "https://mirror.space/hls3/master.txt",
+    "https://hanerix.com/stream/tiktok-proxy/master.m3u8",
+  ]);
+  const primary = await extractor.extract("https://hanerix.com/e/abc123", {
+    fetchFn: mockFetch,
+  });
+  assert.equal(primary, "https://node1.premilkyway.com/hls2/master.m3u8");
+});
+
+test("VidhideExtractor deprioritizes degraded acek-cdn hls2 behind hls4 and returns all candidates", async () => {
+  const html = `
+    <script>
+      var links = {
+        hls2: "https://hi3.acek-cdn.com/hls2/master.m3u8",
+        hls4: "/stream/good-proxy/master.m3u8",
+        hls3: "https://backup.example.com/hls3/master.txt"
+      };
+    </script>
+  `;
+  const mockFetch = (async () => new Response(html, { status: 200 })) as typeof fetch;
+
+  const extractor = new VidhideExtractor();
+  const candidates = await extractor.extractCandidates("https://morencius.com/embed/xyz", {
+    fetchFn: mockFetch,
+  });
+
+  assert.deepEqual(candidates, [
+    "https://backup.example.com/hls3/master.txt",
+    "https://morencius.com/stream/good-proxy/master.m3u8",
+    "https://hi3.acek-cdn.com/hls2/master.m3u8",
+  ]);
+});
