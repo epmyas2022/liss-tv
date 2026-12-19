@@ -94,7 +94,6 @@ export function ProviderSelector({
     buildProviderOption({ id: "lacartoons", name: "LACartoons" }),
     buildProviderOption({ id: "latanime", name: "Latanime" }),
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-    buildProviderOption({ id: "gnula", name: "Gnula HD" }),
     buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
   ]);
 
@@ -117,7 +116,6 @@ export function ProviderSelector({
                   buildProviderOption({ id: "lacartoons", name: "LACartoons" }),
                   buildProviderOption({ id: "latanime", name: "Latanime" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-                  buildProviderOption({ id: "gnula", name: "Gnula HD" }),
                   buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
                 ];
           setProviders(mapped);

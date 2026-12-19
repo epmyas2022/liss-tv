@@ -30,9 +30,6 @@ export class DriverRegistry {
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
 
-      const gnulaContext = MovieContextFactory.driver("gnula");
-      this.register(new CachedDriverDecorator(gnulaContext));
-
       const serieslanContext = MovieContextFactory.driver("serieslan");
       this.register(new CachedDriverDecorator(serieslanContext));
     } catch (err) {

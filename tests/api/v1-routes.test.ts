@@ -118,15 +118,15 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
       supportsSeries: true,
     });
 
-    const reqCookieGnula = new NextRequest("http://localhost:3000/api/v1/providers", {
+    const reqCookiePelisforte = new NextRequest("http://localhost:3000/api/v1/providers", {
       headers: {
         authorization: "Bearer tok_1",
-        cookie: "liss_provider=gnula",
+        cookie: "liss_provider=pelisforte",
       },
     });
-    const resCookieGnula = await getProvidersRoute(reqCookieGnula);
-    const jsonCookieGnula = await resCookieGnula.json();
-    assert.equal(jsonCookieGnula.activeProvider, "gnula");
+    const resCookiePelisforte = await getProvidersRoute(reqCookiePelisforte);
+    const jsonCookiePelisforte = await resCookiePelisforte.json();
+    assert.equal(jsonCookiePelisforte.activeProvider, "pelisforte");
 
     // Removed/unregistered cookies fall back to poseidonhd
     const disabledPayload = getProvidersPayload("solo-latino");
@@ -135,6 +135,8 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     assert.equal(disabledCinecalidadPayload.activeProvider, "poseidonhd");
     const removedSeriesmetroPayload = getProvidersPayload("seriesmetro");
     assert.equal(removedSeriesmetroPayload.activeProvider, "poseidonhd");
+    const removedGnulaPayload = getProvidersPayload("gnula");
+    assert.equal(removedGnulaPayload.activeProvider, "poseidonhd");
   });
 });
 
