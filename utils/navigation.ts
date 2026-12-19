@@ -53,6 +53,9 @@ export function inferProviderFromLink(
   if (clean.includes("seriesflix") || /(?:^|\/)sf--/i.test(clean)) {
     return "seriesflix";
   }
+  if (clean.includes("lacartoons") || /(?:^|\/)lc--/i.test(clean)) {
+    return "lacartoons";
+  }
   if (
     clean.includes("megadede") ||
     clean.includes("/vidurl/") ||

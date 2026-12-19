@@ -961,6 +961,7 @@ test("GET /api/v1/alternatives validates auth, title, and type, and returns matc
         poseidonhd: emptyDriver("poseidonhd", "PoseidonHD"),
         pelisforte: emptyDriver("pelisforte", "PelisForte"),
         seriesflix: emptyDriver("seriesflix", "SeriesFlix"),
+        lacartoons: emptyDriver("lacartoons", "LACartoons"),
         seriesmetro: emptyDriver("seriesmetro", "SeriesMetro"),
         gnula: emptyDriver("gnula", "Gnula HD"),
         serieslan: emptyDriver("serieslan", "SeriesLan"),

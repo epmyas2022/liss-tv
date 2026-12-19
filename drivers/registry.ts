@@ -21,6 +21,9 @@ export class DriverRegistry {
       const seriesflixContext = MovieContextFactory.driver("seriesflix");
       this.register(new CachedDriverDecorator(seriesflixContext));
 
+      const lacartoonsContext = MovieContextFactory.driver("lacartoons");
+      this.register(new CachedDriverDecorator(lacartoonsContext));
+
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
 
