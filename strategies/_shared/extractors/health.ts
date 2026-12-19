@@ -33,6 +33,18 @@ export type DetailedStreamHealthChecker = (
   referer: string,
 ) => Promise<StreamHealthResult>;
 
+const THIRD_PARTY_PUBLIC_CDN_PATTERN =
+  /(?:^|\.)(?:tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com)$/i;
+const ENCRYPTED_HLS_KEY_PATTERN = /^#EXT-X-KEY:(?!.*METHOD=NONE)/im;
+
+function isThirdPartyPublicCdn(url: string): boolean {
+  try {
+    return THIRD_PARTY_PUBLIC_CDN_PATTERN.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function resolveStreamOrigin(m3u8Url: string): string | undefined {
   try {
     return `${new URL(m3u8Url).origin}/`;
@@ -67,7 +79,7 @@ function resolveHighestBandwidthVariantUrl(
     if (!line) continue;
 
     if (line.startsWith("#EXT-X-STREAM-INF:")) {
-      const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+      const bwMatch = line.match(/(?:^|[,:])BANDWIDTH=(\d+)/i);
       pendingBandwidth = bwMatch ? Number.parseInt(bwMatch[1], 10) : 0;
       continue;
     }
@@ -160,10 +172,14 @@ async function probeSampleSegment(
   fetchFn: typeof fetch,
   timeoutMs: number,
 ): Promise<StreamHealthResult> {
+  const effectiveReferer =
+    referer && !isThirdPartyPublicCdn(segmentUrl) ? referer : undefined;
+
   const sendRequest = async (useRange: boolean): Promise<Response> => {
     const headers: Record<string, string> = {
       "User-Agent": DESKTOP_USER_AGENT,
-      ...(referer ? { Referer: referer } : {}),
+      "Accept-Encoding": "identity",
+      ...(effectiveReferer ? { Referer: effectiveReferer } : {}),
       ...(useRange ? { Range: `bytes=0-${SEGMENT_SAMPLE_MAX_BYTES - 1}` } : {}),
     };
     return await fetchFn(segmentUrl, {
@@ -198,16 +214,26 @@ async function probeSampleSegment(
       return { status: "dead", reason: "empty-segment" };
     }
 
+    // Encrypted HLS segments (AES-128) contain ciphertext rather than 0x47 MPEG-TS sync bytes
+    if (isEncrypted) {
+      if (bytes.byteLength < MIN_VALID_SEGMENT_BYTES) {
+        return {
+          status: "dead",
+          reason: contentType.startsWith("image/")
+            ? "hollow-disguised-segment"
+            : "truncated-encrypted-segment",
+        };
+      }
+      return { status: "healthy" };
+    }
+
     const normalized = normalizeDisguisedSegment(bytes);
     if (normalized === null) {
       return { status: "dead", reason: "hollow-disguised-segment" };
     }
 
     if (normalized.byteLength < MIN_VALID_SEGMENT_BYTES) {
-      return {
-        status: "dead",
-        reason: isEncrypted ? "truncated-encrypted-segment" : "truncated-segment",
-      };
+      return { status: "dead", reason: "truncated-segment" };
     }
 
     return { status: "healthy" };
@@ -242,6 +268,7 @@ async function verifyManifestMediaSegments(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!variantRes.ok) {
+        await variantRes.body?.cancel().catch(() => undefined);
         if (isTransientHttpStatus(variantRes.status)) {
           return { status: "transient_failure", reason: `variant-http-${variantRes.status}` };
         }
@@ -271,7 +298,7 @@ async function verifyManifestMediaSegments(
     return { status: "healthy" };
   }
 
-  const isEncrypted = mediaBody.includes("#EXT-X-KEY");
+  const isEncrypted = ENCRYPTED_HLS_KEY_PATTERN.test(mediaBody);
   const outcomes = await Promise.all(
     sampleUris.map((uri) =>
       probeSampleSegment(uri, referer, isEncrypted, fetchFn, timeoutMs),
@@ -379,9 +406,16 @@ export async function checkHlsManifestHealth(
     return { status: "healthy", effectiveReferer: result.effectiveReferer };
   }
 
-  if (result.httpStatus === 403 && allowRefererFallback) {
+  const shouldTryRefererFallback =
+    allowRefererFallback &&
+    (result.httpStatus === 403 ||
+      result.reason === "variant-http-403" ||
+      result.reason === "segment-http-403");
+
+  if (shouldTryRefererFallback) {
     let sawTransient = false;
     let lastTransientReason: string | undefined;
+    let lastDeadReason: string | undefined;
     for (const fallbackReferer of buildRefererFallbacks(m3u8Url, referer)) {
       const alt = await probeManifestOnce(
         m3u8Url,
@@ -397,12 +431,14 @@ export async function checkHlsManifestHealth(
       if (alt.status === "transient_failure") {
         sawTransient = true;
         lastTransientReason = alt.reason;
+      } else if (alt.reason) {
+        lastDeadReason = alt.reason;
       }
     }
     if (sawTransient) {
       return { status: "transient_failure", reason: lastTransientReason };
     }
-    return { status: "dead", reason: "http-403" };
+    return { status: "dead", reason: lastDeadReason ?? result.reason ?? "http-403" };
   }
 
   return { status: result.status, reason: result.reason };

@@ -682,3 +682,83 @@ test("checkHlsManifestHealth accepts valid disguised PNG+TS, AES-128 encrypted s
   );
   assert.equal(encRes.status, "healthy");
 });
+
+test("checkHlsManifestHealth strips Referer for tiktokcdn segments, preserves real dead reason after 403 fallback, and allows encrypted segments with image magic bytes", async () => {
+  const validTs = new Uint8Array(188 * 3);
+  validTs[0] = 0x47;
+  validTs[188] = 0x47;
+  validTs[376] = 0x47;
+
+  // 1. Third-party public CDN (tiktokcdn.com) must NOT receive Referer header
+  let tiktokSawReferer = false;
+  const tiktokFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.endsWith("media.m3u8")) {
+      return new Response(
+        "#EXTM3U\n#EXTINF:4.0,\nhttps://p19-ad-site-sign-sg.tiktokcdn.com/seg0.image\n",
+        { status: 200 },
+      );
+    }
+    if (headers.Referer) {
+      tiktokSawReferer = true;
+      return new Response("Forbidden", { status: 403 });
+    }
+    return new Response(validTs, { status: 200 });
+  }) as typeof fetch;
+
+  const tiktokRes = await checkHlsManifestHealth(
+    "https://vimeos.example/media.m3u8",
+    "https://vimeos.net/",
+    tiktokFetch,
+  );
+  assert.equal(tiktokRes.status, "healthy");
+  assert.equal(tiktokSawReferer, false);
+
+  // 2. 403 manifest fallback preserves real segment failure reason instead of masking as http-403
+  const hollowPng = new Uint8Array(70);
+  hollowPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const maskedFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const ref = (init?.headers as Record<string, string> | undefined)?.Referer;
+    if (url.endsWith("master.m3u8")) {
+      if (ref === "https://cdn.fallback-reason.example/") {
+        return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.image\n", { status: 200 });
+      }
+      return new Response("Forbidden", { status: 403 });
+    }
+    return new Response(hollowPng, {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
+  }) as typeof fetch;
+
+  const fallbackDeadRes = await checkHlsManifestHealth(
+    "https://cdn.fallback-reason.example/master.m3u8",
+    "https://wrong-embed.example/",
+    maskedFetch,
+  );
+  assert.equal(fallbackDeadRes.status, "dead");
+  assert.equal(fallbackDeadRes.reason, "hollow-disguised-segment");
+
+  // 3. AES-128 encrypted segment starting with JPEG magic bytes (FF D8 FF) >= 188B is accepted
+  const encWithJpegMagic = new Uint8Array(512).fill(0xcd);
+  encWithJpegMagic.set([0xff, 0xd8, 0xff], 0);
+  const encJpegFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("enc.m3u8")) {
+      return new Response(
+        '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/k"\n#EXTINF:4.0,\nseg0.ts\n',
+        { status: 200 },
+      );
+    }
+    return new Response(encWithJpegMagic, { status: 206 });
+  }) as typeof fetch;
+
+  const encJpegRes = await checkHlsManifestHealth(
+    "https://cdn.example/enc.m3u8",
+    "https://cdn.example/",
+    encJpegFetch,
+  );
+  assert.equal(encJpegRes.status, "healthy");
+});
