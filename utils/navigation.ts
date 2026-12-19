@@ -47,6 +47,9 @@ export function inferProviderFromLink(
   if (clean.includes("poseidonhd") || /(?:^|\/)ph-\d+--/i.test(clean)) {
     return "poseidonhd";
   }
+  if (clean.includes("pelisforte") || /(?:^|\/)pf--/i.test(clean)) {
+    return "pelisforte";
+  }
   if (
     clean.includes("megadede") ||
     clean.includes("/vidurl/") ||

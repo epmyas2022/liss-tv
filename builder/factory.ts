@@ -8,6 +8,7 @@ import { CinecalidadMovieBuilder } from "./cinecalidad.build";
 import { PelismartMovieBuilder } from "./pelismart.build";
 import { Pelis182MovieBuilder } from "./pelis182.build";
 import { PoseidonHdMovieBuilder } from "./poseidonhd.build";
+import { PelisforteMovieBuilder } from "./pelisforte.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -21,6 +22,7 @@ export class MovieContextFactory {
     pelismart: new PelismartMovieBuilder(),
     pelis182: new Pelis182MovieBuilder(),
     poseidonhd: new PoseidonHdMovieBuilder(),
+    pelisforte: new PelisforteMovieBuilder(),
   };
 
   private constructor() {}
@@ -61,6 +63,10 @@ export class MovieContextFactory {
     return new PoseidonHdMovieBuilder().build();
   }
 
+  static createPelisforteContext(): MovieContext {
+    return new PelisforteMovieBuilder().build();
+  }
+
   static driver(
     name:
       | "solo-latino"
@@ -71,7 +77,8 @@ export class MovieContextFactory {
       | "cinecalidad"
       | "pelismart"
       | "pelis182"
-      | "poseidonhd",
+      | "poseidonhd"
+      | "pelisforte",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 
