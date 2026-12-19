@@ -959,6 +959,8 @@ test("GET /api/v1/alternatives validates auth, title, and type, and returns matc
         pelismart: pelismartMock,
         pelis182: emptyDriver("pelis182", "Pelis182"),
         poseidonhd: emptyDriver("poseidonhd", "PoseidonHD"),
+        pelisforte: emptyDriver("pelisforte", "PelisForte"),
+        seriesflix: emptyDriver("seriesflix", "SeriesFlix"),
         seriesmetro: emptyDriver("seriesmetro", "SeriesMetro"),
         gnula: emptyDriver("gnula", "Gnula HD"),
         serieslan: emptyDriver("serieslan", "SeriesLan"),

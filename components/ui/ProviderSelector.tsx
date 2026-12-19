@@ -90,6 +90,7 @@ export function ProviderSelector({
   const [providers, setProviders] = useState<ProviderOption[]>([
     buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
     buildProviderOption({ id: "pelisforte", name: "PelisForte" }),
+    buildProviderOption({ id: "seriesflix", name: "SeriesFlix" }),
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "gnula", name: "Gnula HD" }),
     buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
@@ -110,6 +111,7 @@ export function ProviderSelector({
               : [
                   buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
                   buildProviderOption({ id: "pelisforte", name: "PelisForte" }),
+                  buildProviderOption({ id: "seriesflix", name: "SeriesFlix" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
                   buildProviderOption({ id: "gnula", name: "Gnula HD" }),
                   buildProviderOption({ id: "serieslan", name: "SeriesLan" }),

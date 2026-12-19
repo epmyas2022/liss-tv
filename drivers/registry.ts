@@ -18,6 +18,9 @@ export class DriverRegistry {
       const pelisforteContext = MovieContextFactory.driver("pelisforte");
       this.register(new CachedDriverDecorator(pelisforteContext));
 
+      const seriesflixContext = MovieContextFactory.driver("seriesflix");
+      this.register(new CachedDriverDecorator(seriesflixContext));
+
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
 

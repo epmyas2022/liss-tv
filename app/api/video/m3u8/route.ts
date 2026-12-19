@@ -89,6 +89,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  let effectiveOrigin: string | undefined;
+  if (effectiveReferer) {
+    try {
+      effectiveOrigin = new URL(effectiveReferer).origin;
+    } catch {
+      effectiveOrigin = undefined;
+    }
+  }
+
   try {
     // ------------------------------------------------------------------
     // MANIFEST path — fetch via sticky proxy, rewrite, return as text.
@@ -103,6 +112,7 @@ export async function GET(req: NextRequest) {
         const fetchHeaders: Record<string, string> = {
           "user-agent": BROWSER_UA,
           ...(effectiveReferer ? { referer: effectiveReferer } : {}),
+          ...(effectiveOrigin ? { origin: effectiveOrigin } : {}),
         };
         const fetchRes = await fetch(url, {
           headers: fetchHeaders,
@@ -126,6 +136,7 @@ export async function GET(req: NextRequest) {
             headers: {
               "user-agent": BROWSER_UA,
               ...(effectiveReferer ? { referer: effectiveReferer } : {}),
+              ...(effectiveOrigin ? { origin: effectiveOrigin } : {}),
             },
             throwHttpErrors: false,
             retry: { limit: 0 },
@@ -204,7 +215,10 @@ export async function GET(req: NextRequest) {
       "user-agent": BROWSER_UA,
       "accept-encoding": "identity",
       ...(effectiveReferer && !isThirdPartyPublicCdn
-        ? { referer: effectiveReferer }
+        ? {
+            referer: effectiveReferer,
+            ...(effectiveOrigin ? { origin: effectiveOrigin } : {}),
+          }
         : {}),
     };
 

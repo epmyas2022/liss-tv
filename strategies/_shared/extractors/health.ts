@@ -165,6 +165,15 @@ async function readLeadingBytes(res: Response, maxBytes: number): Promise<Uint8A
   return out;
 }
 
+function resolveRefererOrigin(referer: string | undefined): string | undefined {
+  if (!referer) return undefined;
+  try {
+    return new URL(referer).origin;
+  } catch {
+    return undefined;
+  }
+}
+
 async function probeSampleSegment(
   segmentUrl: string,
   referer: string | undefined,
@@ -174,12 +183,14 @@ async function probeSampleSegment(
 ): Promise<StreamHealthResult> {
   const effectiveReferer =
     referer && !isThirdPartyPublicCdn(segmentUrl) ? referer : undefined;
+  const effectiveOrigin = resolveRefererOrigin(effectiveReferer);
 
   const sendRequest = async (useRange: boolean): Promise<Response> => {
     const headers: Record<string, string> = {
       "User-Agent": DESKTOP_USER_AGENT,
       "Accept-Encoding": "identity",
       ...(effectiveReferer ? { Referer: effectiveReferer } : {}),
+      ...(effectiveOrigin ? { Origin: effectiveOrigin } : {}),
       ...(useRange ? { Range: `bytes=0-${SEGMENT_SAMPLE_MAX_BYTES - 1}` } : {}),
     };
     return await fetchFn(segmentUrl, {
@@ -260,10 +271,12 @@ async function verifyManifestMediaSegments(
     }
 
     try {
+      const variantOrigin = resolveRefererOrigin(referer);
       const variantRes = await fetchFn(variantUrl, {
         headers: {
           "User-Agent": DESKTOP_USER_AGENT,
           ...(referer ? { Referer: referer } : {}),
+          ...(variantOrigin ? { Origin: variantOrigin } : {}),
         },
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -323,9 +336,11 @@ async function probeManifestOnce(
   segmentTimeoutMs: number,
 ): Promise<StreamHealthResult & { httpStatus?: number }> {
   try {
+    const manifestOrigin = resolveRefererOrigin(referer);
     const headers: Record<string, string> = {
       "User-Agent": DESKTOP_USER_AGENT,
       ...(referer ? { Referer: referer } : {}),
+      ...(manifestOrigin ? { Origin: manifestOrigin } : {}),
     };
     const res = await fetchFn(m3u8Url, {
       headers,

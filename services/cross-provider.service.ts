@@ -40,6 +40,12 @@ const PROVIDER_CAPABILITIES: Record<string, ProviderCapabilityConfig> = {
     supportsMovies: false,
     supportsSeries: true,
   },
+  seriesflix: {
+    enabled: true,
+    disabledReason: null,
+    supportsMovies: false,
+    supportsSeries: true,
+  },
 };
 
 const DEFAULT_CAPABILITY: ProviderCapabilityConfig = {
