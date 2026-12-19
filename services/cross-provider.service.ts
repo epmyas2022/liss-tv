@@ -52,6 +52,12 @@ const PROVIDER_CAPABILITIES: Record<string, ProviderCapabilityConfig> = {
     supportsMovies: false,
     supportsSeries: true,
   },
+  latanime: {
+    enabled: true,
+    disabledReason: null,
+    supportsMovies: false,
+    supportsSeries: true,
+  },
 };
 
 const DEFAULT_CAPABILITY: ProviderCapabilityConfig = {

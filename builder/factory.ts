@@ -11,6 +11,7 @@ import { PoseidonHdMovieBuilder } from "./poseidonhd.build";
 import { PelisforteMovieBuilder } from "./pelisforte.build";
 import { SeriesflixMovieBuilder } from "./seriesflix.build";
 import { LacartoonsMovieBuilder } from "./lacartoons.build";
+import { LatanimeMovieBuilder } from "./latanime.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -27,6 +28,7 @@ export class MovieContextFactory {
     pelisforte: new PelisforteMovieBuilder(),
     seriesflix: new SeriesflixMovieBuilder(),
     lacartoons: new LacartoonsMovieBuilder(),
+    latanime: new LatanimeMovieBuilder(),
   };
 
   private constructor() {}
@@ -79,6 +81,10 @@ export class MovieContextFactory {
     return new LacartoonsMovieBuilder().build();
   }
 
+  static createLatanimeContext(): MovieContext {
+    return new LatanimeMovieBuilder().build();
+  }
+
   static driver(
     name:
       | "solo-latino"
@@ -92,7 +98,8 @@ export class MovieContextFactory {
       | "poseidonhd"
       | "pelisforte"
       | "seriesflix"
-      | "lacartoons",
+      | "lacartoons"
+      | "latanime",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 

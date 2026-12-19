@@ -19,6 +19,8 @@ const DOODSTREAM_KEYWORDS: readonly string[] = [
   "my3cloud",
   "myvidplay",
   "doply",
+  "dsvplay",
+  "d-s.io",
 ];
 
 const CHALLENGE_PATTERN =
