@@ -404,4 +404,72 @@ describe("PoseidonHD provider strategies", () => {
       `Expected transient fallback instead of 422, got ${ep3.url}`,
     );
   });
+
+  it("GetUrl resolves Doodstream direct MP4 via /api/video proxy and promotes healthy MP4 over transient HLS", async () => {
+    const mp4Bytes = new Uint8Array(64);
+    mp4Bytes.set([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70], 0);
+
+    const mockExtractors: HosterExtractor[] = [
+      {
+        name: "streamwish",
+        priority: 0,
+        mediaType: "hls",
+        canHandle: (server) => server.toLowerCase().includes("streamwish"),
+        extract: async () => "https://cdn-centaurus.example/hls2/flaky.m3u8",
+      },
+      {
+        name: "doodstream",
+        priority: 1,
+        mediaType: "mp4",
+        canHandle: (server) => server.toLowerCase().includes("dood"),
+        extract: async () => "https://ck601fl.cloudatacdn.com/u5kj/video~abcdefghij?token=tok&expiry=1",
+      },
+    ];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/episodio/3")) {
+        return new Response(
+          wrapNextData({
+            episode: {
+              videos: {
+                latino: [
+                  { cyberlocker: "streamwish", result: "https://player.poseidonhd2.co/p?h=sw" },
+                  { cyberlocker: "doodstream", result: "https://player.poseidonhd2.co/p?h=dood" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("h=sw")) {
+        return new Response(`<script>var url = 'https://streamwish.to/e/sw';</script>`, { status: 200 });
+      }
+      if (url.includes("h=dood")) {
+        return new Response(`<script>var url = 'https://doodstream.com/e/dood';</script>`, { status: 200 });
+      }
+      if (url.includes("flaky.m3u8")) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      if (url.includes("cloudatacdn.com")) {
+        return new Response(mp4Bytes, {
+          status: 206,
+          headers: { "content-type": "video/mp4", "content-range": "bytes 0-63/382572738" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const getUrl = new GetUrl({
+      fetchFn: fakeFetch,
+      extractors: mockExtractors,
+    });
+
+    const result = await getUrl.operation("/serie/ph-124364--from#s1-e3");
+    assert.ok(result.url?.startsWith("/api/video?url="), `Expected /api/video MP4 proxy URL, got ${result.url}`);
+    assert.equal(result.url?.includes("m3u8"), false);
+    assert.equal(result.directSegments, false);
+    assert.ok(result.url?.includes(encodeURIComponent("https://doodstream.com/")));
+  });
 });

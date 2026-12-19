@@ -1,15 +1,18 @@
 import type { GetUrlOptions, StrategyGetUrl, Url } from "@/types/movie";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
+  checkDirectVideoHealth,
   checkHlsManifestHealth,
   extractHosterCandidateUrls,
   findHosterExtractor,
+  formatDirectVideoProxyUrl,
   formatM3u8ProxyUrl,
   getHosterPriority,
   isDegradedStreamHost,
   orderResolvedStreamsByReliability,
   type DetailedStreamHealthChecker,
   type HosterExtractor,
+  type HosterMediaType,
   type StreamHealthChecker,
 } from "@/strategies/_shared/extractors/index";
 import {
@@ -119,6 +122,19 @@ export function collectPrioritizedVideoCandidates(
   return candidates;
 }
 
+interface ResolvedPoseidonStream {
+  m3u8Url: string;
+  referer: string;
+  mediaType: HosterMediaType;
+}
+
+function formatPoseidonProxyUrl(stream: ResolvedPoseidonStream): string {
+  if (stream.mediaType === "mp4") {
+    return formatDirectVideoProxyUrl(stream.m3u8Url, stream.referer);
+  }
+  return formatM3u8ProxyUrl(stream.m3u8Url, stream.referer, true);
+}
+
 export class GetUrl implements StrategyGetUrl {
   private readonly fetchFn?: typeof fetch;
   private readonly extractors: readonly HosterExtractor[];
@@ -130,15 +146,18 @@ export class GetUrl implements StrategyGetUrl {
     this.healthChecker = deps?.healthChecker;
   }
 
-  private resolveHealthChecker(): DetailedStreamHealthChecker {
+  private resolveHealthChecker(mediaType: HosterMediaType): DetailedStreamHealthChecker {
     if (this.healthChecker) {
       const legacyChecker = this.healthChecker;
-      return async (m3u8Url, referer) => {
-        const ok = await legacyChecker(m3u8Url, referer);
+      return async (streamUrl, referer) => {
+        const ok = await legacyChecker(streamUrl, referer);
         return ok
           ? { status: "healthy", effectiveReferer: referer }
           : { status: "dead", reason: "custom-health-checker" };
       };
+    }
+    if (mediaType === "mp4") {
+      return (videoUrl, referer) => checkDirectVideoHealth(videoUrl, referer, this.fetchFn);
     }
     return (m3u8Url, referer) => checkHlsManifestHealth(m3u8Url, referer, this.fetchFn);
   }
@@ -157,10 +176,9 @@ export class GetUrl implements StrategyGetUrl {
       );
     }
 
-    const checkHealth = this.resolveHealthChecker();
-    const resolvedStreams: Array<{ m3u8Url: string; referer: string }> = [];
-    let unverifiedFallback: { m3u8Url: string; referer: string } | null = null;
-    const seenM3u8 = new Set<string>();
+    const resolvedStreams: ResolvedPoseidonStream[] = [];
+    let unverifiedFallback: ResolvedPoseidonStream | null = null;
+    const seenUrls = new Set<string>();
 
     for (const candidate of candidates) {
       const hasReliableStream = resolvedStreams.some(
@@ -180,6 +198,9 @@ export class GetUrl implements StrategyGetUrl {
       );
       if (!extractor) continue;
 
+      const mediaType: HosterMediaType = extractor.mediaType ?? "hls";
+      const checkHealth = this.resolveHealthChecker(mediaType);
+
       let embedOrigin: string;
       try {
         embedOrigin = `${new URL(embedUrl).origin}/`;
@@ -193,14 +214,15 @@ export class GetUrl implements StrategyGetUrl {
       });
 
       for (const rawStreamUrl of candidateUrls) {
-        if (seenM3u8.has(rawStreamUrl)) continue;
-        seenM3u8.add(rawStreamUrl);
+        if (seenUrls.has(rawStreamUrl)) continue;
+        seenUrls.add(rawStreamUrl);
 
         const health = await checkHealth(rawStreamUrl, embedOrigin);
         if (health.status === "healthy") {
           resolvedStreams.push({
             m3u8Url: rawStreamUrl,
             referer: health.effectiveReferer || embedOrigin,
+            mediaType,
           });
           break;
         }
@@ -211,7 +233,11 @@ export class GetUrl implements StrategyGetUrl {
             (isDegradedStreamHost(unverifiedFallback.m3u8Url) &&
               !isDegradedStreamHost(rawStreamUrl))
           ) {
-            unverifiedFallback = { m3u8Url: rawStreamUrl, referer: embedOrigin };
+            unverifiedFallback = {
+              m3u8Url: rawStreamUrl,
+              referer: embedOrigin,
+              mediaType,
+            };
           }
         }
       }
@@ -233,12 +259,10 @@ export class GetUrl implements StrategyGetUrl {
     const fallback = ordered[1];
 
     return {
-      url: formatM3u8ProxyUrl(primary.m3u8Url, primary.referer, true),
-      ...(fallback
-        ? { fallbackUrl: formatM3u8ProxyUrl(fallback.m3u8Url, fallback.referer, true) }
-        : {}),
+      url: formatPoseidonProxyUrl(primary),
+      ...(fallback ? { fallbackUrl: formatPoseidonProxyUrl(fallback) } : {}),
       referer: primary.referer,
-      directSegments: true,
+      directSegments: primary.mediaType === "hls",
     };
   }
 }

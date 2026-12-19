@@ -153,7 +153,7 @@ export async function extractVoeM3u8(
 
 export class VoeExtractor implements HosterExtractor {
   readonly name = "voe";
-  readonly priority = 1;
+  readonly priority = 2;
 
   canHandle(serverName: string, embedUrl = ""): boolean {
     return `${serverName} ${embedUrl}`.toLowerCase().includes("voe");

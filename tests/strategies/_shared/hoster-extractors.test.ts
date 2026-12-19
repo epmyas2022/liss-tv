@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
+  DoodstreamExtractor,
   StreamwishExtractor,
   VidhideExtractor,
   VimeosExtractor,
@@ -14,21 +15,24 @@ import {
   unpackDeanEdwards,
 } from "../../../strategies/_shared/extractors/dean-edwards.ts";
 
-test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (0) < VOE (1) < Vidhide (2) < Vimeos (3) priority and matches hoster aliases", () => {
+test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (0) < Doodstream (1) < VOE (2) < Vidhide (3) < Vimeos (4) priority and matches hoster aliases", () => {
   assert.equal(getHosterPriority("streamwish"), 0);
   assert.equal(getHosterPriority("hanerix"), 0);
-  assert.equal(getHosterPriority("voe"), 1);
-  assert.equal(getHosterPriority("vidhide"), 2);
-  assert.equal(getHosterPriority("vimeos"), 3);
-  assert.equal(getHosterPriority("custom-label", "https://vimeos.net/embed-abc.html"), 3);
+  assert.equal(getHosterPriority("doodstream"), 1);
+  assert.equal(getHosterPriority("d000d", "https://my3cloud.com/e/abc"), 1);
+  assert.equal(getHosterPriority("voe"), 2);
+  assert.equal(getHosterPriority("vidhide"), 3);
+  assert.equal(getHosterPriority("vimeos"), 4);
+  assert.equal(getHosterPriority("custom-label", "https://vimeos.net/embed-abc.html"), 4);
   assert.equal(getHosterPriority("unknown-host"), Number.MAX_SAFE_INTEGER);
   assert.equal(findHosterExtractor("custom-label", "https://vimeos.net/embed-abc.html")?.name, "vimeos");
   assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
+  assert.equal(findHosterExtractor("doodstream", "https://doodstream.com/e/abc")?.name, "doodstream");
   assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
-  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 4);
+  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 5);
   assert.deepEqual(
     DEFAULT_HOSTER_EXTRACTORS.map((e) => e.name),
-    ["streamwish", "voe", "vidhide", "vimeos"],
+    ["streamwish", "doodstream", "voe", "vidhide", "vimeos"],
   );
 });
 
@@ -340,4 +344,53 @@ test("VidhideExtractor deprioritizes degraded acek-cdn hls2 behind hls4 and retu
     "https://morencius.com/stream/good-proxy/master.m3u8",
     "https://hi3.acek-cdn.com/hls2/master.m3u8",
   ]);
+});
+
+test("DoodstreamExtractor resolves pass_md5 MP4 URL using redirected embed origin and fast-fails on challenge HTML", async () => {
+  const seenRequests: Array<{ url: string; referer?: string }> = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const referer = (init?.headers as Record<string, string> | undefined)?.Referer;
+    seenRequests.push({ url, referer });
+
+    if (url === "https://doodstream.com/e/btxw1qdc8mj7") {
+      const res = new Response(
+        `<html><script>$.get('/pass_md5/175596571-1-1-1797713402-abc/tok123xyz', function(data){});</script></html>`,
+        { status: 200 },
+      );
+      Object.defineProperty(res, "url", { value: "https://my3cloud.com/e/btxw1qdc8mj7" });
+      return res;
+    }
+
+    if (url === "https://my3cloud.com/pass_md5/175596571-1-1-1797713402-abc/tok123xyz") {
+      return new Response("https://ck601fl.cloudatacdn.com/u5kj/video~", { status: 200 });
+    }
+
+    if (url.includes("challenge")) {
+      return new Response("<html><title>Just a moment...</title><altcha-widget></altcha-widget></html>", {
+        status: 200,
+      });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  const extractor = new DoodstreamExtractor();
+  assert.equal(extractor.mediaType, "mp4");
+
+  const mp4Url = await extractor.extract("https://doodstream.com/e/btxw1qdc8mj7", {
+    fetchFn: mockFetch,
+  });
+  assert.ok(mp4Url !== null, "Expected Doodstream MP4 URL");
+  assert.match(
+    mp4Url,
+    /^https:\/\/ck601fl\.cloudatacdn\.com\/u5kj\/video~[A-Za-z0-9]{10}\?token=tok123xyz&expiry=\d+$/,
+  );
+  assert.equal(seenRequests[1]?.url, "https://my3cloud.com/pass_md5/175596571-1-1-1797713402-abc/tok123xyz");
+  assert.equal(seenRequests[1]?.referer, "https://my3cloud.com/e/btxw1qdc8mj7");
+
+  const blocked = await extractor.extract("https://doodstream.com/e/challenge", {
+    fetchFn: mockFetch,
+  });
+  assert.equal(blocked, null);
 });

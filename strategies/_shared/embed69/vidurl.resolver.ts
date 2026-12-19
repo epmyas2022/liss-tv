@@ -3,9 +3,11 @@ import type { Url } from "@/types/movie";
 import {
   DEFAULT_HOSTER_EXTRACTORS,
   DEGRADED_STREAM_HOSTS,
+  checkDirectVideoHealth,
   checkHlsManifestHealth,
   extractHosterCandidateUrls,
   findHosterExtractor,
+  formatDirectVideoProxyUrl,
   formatM3u8ProxyUrl,
   getHosterPriority,
   isDeadCdn,
@@ -13,6 +15,7 @@ import {
   orderResolvedStreamsByReliability,
   verifyHlsManifestHealth,
   type DetailedStreamHealthChecker,
+  type HosterMediaType,
 } from "../extractors/index";
 import type {
   Embed69LanguageGroup,
@@ -118,6 +121,14 @@ function resolveOriginReferer(decryptedUrl: string, fallbackReferer: string): st
 interface ResolvedStream {
   m3u8Url: string;
   hosterReferer: string;
+  mediaType: HosterMediaType;
+}
+
+function formatResolvedProxyUrl(stream: ResolvedStream): string {
+  if (stream.mediaType === "mp4") {
+    return formatDirectVideoProxyUrl(stream.m3u8Url, stream.hosterReferer);
+  }
+  return formatM3u8ProxyUrl(stream.m3u8Url, stream.hosterReferer);
 }
 
 function resolveHealthChecker(options: ResolveVidurlOptions): DetailedStreamHealthChecker {
@@ -214,6 +225,7 @@ export async function resolveVidurlStreams(
           continue;
         }
 
+        const mediaType: HosterMediaType = extractor.mediaType ?? "hls";
         let foundHealthyForServer = false;
         for (let candidateIdx = 0; candidateIdx < candidateUrls.length; candidateIdx++) {
           if (candidateIdx > 0 && Date.now() >= deadline) {
@@ -223,11 +235,16 @@ export async function resolveVidurlStreams(
           }
           const m3u8Url = candidateUrls[candidateIdx];
 
-          const health = await healthChecker(m3u8Url, hosterReferer);
+          const health =
+            mediaType === "mp4" && !options.checkStreamHealth && !options.validateStream
+              ? await checkDirectVideoHealth(m3u8Url, hosterReferer, options.fetchFn)
+              : mediaType === "mp4" && options.validateStream === verifyHlsManifestHealth
+                ? await checkDirectVideoHealth(m3u8Url, hosterReferer, options.fetchFn)
+                : await healthChecker(m3u8Url, hosterReferer);
           if (health.status === "healthy") {
             const effectiveReferer = health.effectiveReferer ?? hosterReferer;
             diagnostics.push(`${serverLabel}:healthy`);
-            resolvedStreams.push({ m3u8Url, hosterReferer: effectiveReferer });
+            resolvedStreams.push({ m3u8Url, hosterReferer: effectiveReferer, mediaType });
             foundHealthyForServer = true;
             break;
           }
@@ -241,7 +258,7 @@ export async function resolveVidurlStreams(
               (isDegradedStreamHost(unverifiedFallback.m3u8Url) &&
                 !isDegradedStreamHost(m3u8Url))
             ) {
-              unverifiedFallback = { m3u8Url, hosterReferer };
+              unverifiedFallback = { m3u8Url, hosterReferer, mediaType };
             }
             console.warn(
               `${logPrefix} Transient health failure for server '${serverLabel}' (${health.reason ?? "unknown"})`,
@@ -295,10 +312,8 @@ export async function resolveVidurlStreams(
   const secondary = orderedStreams[1];
 
   return {
-    url: formatM3u8ProxyUrl(primary.m3u8Url, primary.hosterReferer),
-    fallbackUrl: secondary
-      ? formatM3u8ProxyUrl(secondary.m3u8Url, secondary.hosterReferer)
-      : undefined,
+    url: formatResolvedProxyUrl(primary),
+    fallbackUrl: secondary ? formatResolvedProxyUrl(secondary) : undefined,
     directSegments: false,
     headers: {
       Referer: primary.hosterReferer,

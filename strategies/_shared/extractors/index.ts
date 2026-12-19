@@ -1,3 +1,4 @@
+import { DoodstreamExtractor } from "./doodstream.extractor";
 import { StreamwishExtractor } from "./streamwish.extractor";
 import { VidhideExtractor } from "./vidhide.extractor";
 import { VimeosExtractor } from "./vimeos.extractor";
@@ -5,7 +6,7 @@ import { VoeExtractor } from "./voe.extractor";
 import { isDeadCdn } from "./dean-edwards";
 import type { HosterExtractOptions, HosterExtractor } from "./types";
 
-export type { HosterExtractOptions, HosterExtractor } from "./types";
+export type { HosterExtractOptions, HosterExtractor, HosterMediaType } from "./types";
 export type {
   DetailedStreamHealthChecker,
   StreamHealthChecker,
@@ -14,7 +15,9 @@ export type {
   StreamHealthStatus,
 } from "./health";
 export {
+  checkDirectVideoHealth,
   checkHlsManifestHealth,
+  formatDirectVideoProxyUrl,
   formatM3u8ProxyUrl,
   pickSampleSegmentUris,
   verifyHlsManifestHealth,
@@ -35,6 +38,10 @@ export {
   extractStreamwishCandidates,
   extractStreamwishM3u8,
 } from "./streamwish.extractor";
+export {
+  DoodstreamExtractor,
+  extractDoodstreamMp4,
+} from "./doodstream.extractor";
 export { VoeExtractor, extractVoeM3u8 } from "./voe.extractor";
 export {
   VidhideExtractor,
@@ -44,6 +51,7 @@ export {
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new StreamwishExtractor(),
+  new DoodstreamExtractor(),
   new VoeExtractor(),
   new VidhideExtractor(),
   new VimeosExtractor(),

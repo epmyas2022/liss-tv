@@ -455,6 +455,57 @@ export async function verifyHlsManifestHealth(
   return result.status === "healthy";
 }
 
+const DIRECT_VIDEO_PROBE_BYTES = 64;
+const DIRECT_VIDEO_HEALTH_TIMEOUT_MS = 5_000;
+
+export async function checkDirectVideoHealth(
+  videoUrl: string,
+  referer: string,
+  fetchFn: typeof fetch = fetch,
+  options: { timeoutMs?: number } = {},
+): Promise<StreamHealthResult> {
+  const timeoutMs = options.timeoutMs ?? DIRECT_VIDEO_HEALTH_TIMEOUT_MS;
+  try {
+    const res = await fetchFn(videoUrl, {
+      headers: {
+        "User-Agent": DESKTOP_USER_AGENT,
+        ...(referer ? { Referer: referer } : {}),
+        Range: `bytes=0-${DIRECT_VIDEO_PROBE_BYTES - 1}`,
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!res.ok && res.status !== 206) {
+      await res.body?.cancel().catch(() => undefined);
+      if (isTransientHttpStatus(res.status)) {
+        return { status: "transient_failure", reason: `video-http-${res.status}` };
+      }
+      return { status: "dead", reason: `video-http-${res.status}` };
+    }
+
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    const isMediaContentType =
+      contentType.startsWith("video/") ||
+      contentType.includes("application/octet-stream") ||
+      contentType === "";
+    if (!isMediaContentType) {
+      await res.body?.cancel().catch(() => undefined);
+      return { status: "dead", reason: "non-video-content-type" };
+    }
+
+    const bytes = await readLeadingBytes(res, DIRECT_VIDEO_PROBE_BYTES);
+    if (bytes.byteLength === 0) {
+      return { status: "dead", reason: "empty-video" };
+    }
+
+    return { status: "healthy", effectiveReferer: referer };
+  } catch (err) {
+    const reason = err instanceof Error ? err.name || "video-network-error" : "video-network-error";
+    return { status: "transient_failure", reason };
+  }
+}
+
 export function formatM3u8ProxyUrl(
   rawUrl: string,
   hosterReferer: string,
@@ -465,4 +516,13 @@ export function formatM3u8ProxyUrl(
   return `/api/video/m3u8?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(
     hosterReferer,
   )}${manifestParam}${directParam}`;
+}
+
+export function formatDirectVideoProxyUrl(
+  rawUrl: string,
+  hosterReferer: string,
+): string {
+  return `/api/video?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(
+    hosterReferer,
+  )}`;
 }

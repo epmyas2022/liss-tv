@@ -60,7 +60,7 @@ export async function extractVimeosM3u8(
 
 export class VimeosExtractor implements HosterExtractor {
   readonly name = "vimeos";
-  readonly priority = 3;
+  readonly priority = 4;
 
   canHandle(serverName: string, embedUrl = ""): boolean {
     return `${serverName} ${embedUrl}`.toLowerCase().includes("vimeos");

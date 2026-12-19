@@ -10,7 +10,9 @@ import {
   verifyHlsManifestHealth,
 } from "../../../strategies/_shared/embed69/vidurl.resolver.ts";
 import {
+  checkDirectVideoHealth,
   checkHlsManifestHealth,
+  formatDirectVideoProxyUrl,
   pickSampleSegmentUris,
 } from "../../../strategies/_shared/extractors/health.ts";
 import type { HosterExtractor } from "../../../strategies/_shared/extractors/types.ts";
@@ -834,4 +836,52 @@ test("resolveVidurlStreams iterates extractCandidates when earlier candidate fai
     resFallback.url?.includes(encodeURIComponent("https://cdn-centaurus.example/hls2/master.m3u8")),
     `Expected transient fallback candidate, got ${resFallback.url}`,
   );
+});
+
+test("checkDirectVideoHealth validates video/mp4 byte ranges and formatDirectVideoProxyUrl avoids m3u8 route", async () => {
+  const mp4Header = new Uint8Array(64);
+  mp4Header.set([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70], 0);
+
+  const okFetch = (async () =>
+    new Response(mp4Header, {
+      status: 206,
+      headers: { "content-type": "video/mp4", "content-range": "bytes 0-63/100000" },
+    })) as typeof fetch;
+
+  const htmlFetch = (async () =>
+    new Response("<html>deleted</html>", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    })) as typeof fetch;
+
+  const err502Fetch = (async () => new Response("Bad Gateway", { status: 502 })) as typeof fetch;
+
+  const healthy = await checkDirectVideoHealth(
+    "https://ck601fl.cloudatacdn.com/u5kj/video~abcdefghij?token=t&expiry=1",
+    "https://doodstream.com/",
+    okFetch,
+  );
+  assert.equal(healthy.status, "healthy");
+
+  const deadHtml = await checkDirectVideoHealth(
+    "https://ck601fl.cloudatacdn.com/u5kj/video~abcdefghij?token=t&expiry=1",
+    "https://doodstream.com/",
+    htmlFetch,
+  );
+  assert.equal(deadHtml.status, "dead");
+
+  const transient502 = await checkDirectVideoHealth(
+    "https://ck601fl.cloudatacdn.com/u5kj/video~abcdefghij?token=t&expiry=1",
+    "https://doodstream.com/",
+    err502Fetch,
+  );
+  assert.equal(transient502.status, "transient_failure");
+
+  const proxyUrl = formatDirectVideoProxyUrl(
+    "https://ck601fl.cloudatacdn.com/u5kj/video~abcdefghij?token=t&expiry=1",
+    "https://doodstream.com/",
+  );
+  assert.ok(proxyUrl.startsWith("/api/video?url="));
+  assert.equal(proxyUrl.includes("m3u8"), false);
+  assert.ok(proxyUrl.includes(`referer=${encodeURIComponent("https://doodstream.com/")}`));
 });

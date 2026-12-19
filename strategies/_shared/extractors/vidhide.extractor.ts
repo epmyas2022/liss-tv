@@ -65,7 +65,7 @@ export async function extractVidhideM3u8(
 
 export class VidhideExtractor implements HosterExtractor {
   readonly name = "vidhide";
-  readonly priority = 2;
+  readonly priority = 3;
 
   canHandle(serverName: string, embedUrl = ""): boolean {
     const combined = `${serverName} ${embedUrl}`.toLowerCase();
