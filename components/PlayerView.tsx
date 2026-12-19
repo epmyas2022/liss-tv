@@ -93,6 +93,7 @@ export function PlayerView() {
     overrideStartTime: null,
   });
   const searchRequestIdRef = useRef(0);
+  const skipNextFetchForLinkRef = useRef<string | null>(null);
   const { moviePreview } = store;
   const currentLinkKey = moviePreview?.link ?? "";
   const isCurrentAltState = altState.linkKey === currentLinkKey;
@@ -283,11 +284,51 @@ export function PlayerView() {
           typeof currentTime === "number" && Number.isFinite(currentTime) && currentTime > 0
             ? currentTime
             : null;
+        const altBaseLink = match.link.split("#")[0];
+        const updatedLink =
+          season !== undefined && episode !== undefined
+            ? `${altBaseLink}#s${season}-e${episode}`
+            : match.link;
+        const updatedContext: Record<string, unknown> = {
+          ...(match.context ?? {}),
+          provider: match.provider,
+          ...(season !== undefined ? { season } : {}),
+          ...(episode !== undefined ? { episode } : {}),
+        };
+        const effectiveStartTime = preservedTime ?? moviePreview.startTime ?? 0;
+        const nextPreview: MoviePreview = {
+          ...moviePreview,
+          link: updatedLink,
+          provider: match.provider,
+          context: updatedContext,
+          startTime: effectiveStartTime,
+        };
+
+        skipNextFetchForLinkRef.current = updatedLink;
+        store.setMovieData(nextPreview);
+
+        if (updatedLink !== linkKey && effectiveStartTime > 0) {
+          let currentDuration = 0;
+          try {
+            currentDuration = player.current?.duration || 0;
+          } catch {
+            currentDuration = 0;
+          }
+          store.removeFromContinueWatching(linkKey);
+          const updatedContinueItem = {
+            ...nextPreview,
+            currentTime: effectiveStartTime,
+            duration: currentDuration,
+          };
+          store.addToContinueWatching(updatedContinueItem);
+          void syncCurrentToPocketBase(updatedContinueItem, linkKey);
+        }
+
         setMovieUrl(result);
         setErrorMessage(null);
         setAltState((prev) => ({
           ...prev,
-          linkKey,
+          linkKey: updatedLink,
           resolvingProvider: null,
           activeProvider: match.provider,
           activeProviderName: match.providerName,
@@ -306,7 +347,7 @@ export function PlayerView() {
         }));
       }
     },
-    [moviePreview],
+    [moviePreview, store, syncCurrentToPocketBase],
   );
 
   const handleToggleProvidersPanel = useCallback(() => {
@@ -370,6 +411,10 @@ export function PlayerView() {
 
     const fetchMovieUrl = async () => {
       let preview = moviePreview;
+      if (preview && skipNextFetchForLinkRef.current === preview.link) {
+        skipNextFetchForLinkRef.current = null;
+        return;
+      }
 
       // Recover moviePreview if null (e.g. browser refresh on /player route)
       if (!preview && pathname) {
