@@ -1,4 +1,9 @@
+import { normalizeDisguisedSegment } from "@/utils/m3u8-segment";
+
 const MANIFEST_HEALTH_TIMEOUT_MS = 3_500;
+const SEGMENT_SAMPLE_TIMEOUT_MS = 2_500;
+const SEGMENT_SAMPLE_MAX_BYTES = 4_096;
+const MIN_VALID_SEGMENT_BYTES = 188;
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -14,6 +19,8 @@ export interface StreamHealthCheckOptions {
   timeoutMs?: number;
   retryDelayMs?: number;
   allowRefererFallback?: boolean;
+  verifySegments?: boolean;
+  segmentTimeoutMs?: number;
 }
 
 export type StreamHealthChecker = (
@@ -46,11 +53,247 @@ function isTransientHttpStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+function resolveHighestBandwidthVariantUrl(
+  masterBody: string,
+  masterUrl: string,
+): string | null {
+  const lines = masterBody.split(/\r?\n/);
+  let bestUrl: string | null = null;
+  let bestBandwidth = -1;
+  let pendingBandwidth: number | null = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+      pendingBandwidth = bwMatch ? Number.parseInt(bwMatch[1], 10) : 0;
+      continue;
+    }
+
+    if (pendingBandwidth !== null && !line.startsWith("#")) {
+      try {
+        const resolved = new URL(line, masterUrl).href;
+        if (pendingBandwidth > bestBandwidth) {
+          bestBandwidth = pendingBandwidth;
+          bestUrl = resolved;
+        }
+      } catch {
+        // Ignore malformed variant URI
+      }
+      pendingBandwidth = null;
+    }
+  }
+
+  return bestUrl;
+}
+
+export function pickSampleSegmentUris(
+  mediaPlaylistBody: string,
+  mediaPlaylistUrl: string,
+): string[] {
+  const uris: string[] = [];
+  for (const rawLine of mediaPlaylistBody.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    try {
+      uris.push(new URL(line, mediaPlaylistUrl).href);
+    } catch {
+      // Ignore malformed segment URI
+    }
+  }
+
+  if (uris.length === 0) return [];
+  const firstIdx = 0;
+  const midIdx = Math.floor(uris.length / 2);
+  if (midIdx === firstIdx) {
+    return [uris[firstIdx]];
+  }
+  return uris[firstIdx] === uris[midIdx]
+    ? [uris[firstIdx]]
+    : [uris[firstIdx], uris[midIdx]];
+}
+
+async function readLeadingBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? buf.subarray(0, maxBytes) : buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        const remaining = maxBytes - total;
+        const slice =
+          value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(slice);
+        total += slice.byteLength;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+async function probeSampleSegment(
+  segmentUrl: string,
+  referer: string | undefined,
+  isEncrypted: boolean,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<StreamHealthResult> {
+  const sendRequest = async (useRange: boolean): Promise<Response> => {
+    const headers: Record<string, string> = {
+      "User-Agent": DESKTOP_USER_AGENT,
+      ...(referer ? { Referer: referer } : {}),
+      ...(useRange ? { Range: `bytes=0-${SEGMENT_SAMPLE_MAX_BYTES - 1}` } : {}),
+    };
+    return await fetchFn(segmentUrl, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  };
+
+  try {
+    let res = await sendRequest(true);
+    if (res.status === 416 || res.status === 400) {
+      await res.body?.cancel().catch(() => undefined);
+      res = await sendRequest(false);
+    }
+
+    if (!res.ok && res.status !== 206) {
+      await res.body?.cancel().catch(() => undefined);
+      if (isTransientHttpStatus(res.status)) {
+        return { status: "transient_failure", reason: `segment-http-${res.status}` };
+      }
+      return { status: "dead", reason: `segment-http-${res.status}` };
+    }
+
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      await res.body?.cancel().catch(() => undefined);
+      return { status: "dead", reason: "non-media-segment" };
+    }
+
+    const bytes = await readLeadingBytes(res, SEGMENT_SAMPLE_MAX_BYTES);
+    if (bytes.byteLength === 0) {
+      return { status: "dead", reason: "empty-segment" };
+    }
+
+    const normalized = normalizeDisguisedSegment(bytes);
+    if (normalized === null) {
+      return { status: "dead", reason: "hollow-disguised-segment" };
+    }
+
+    if (normalized.byteLength < MIN_VALID_SEGMENT_BYTES) {
+      return {
+        status: "dead",
+        reason: isEncrypted ? "truncated-encrypted-segment" : "truncated-segment",
+      };
+    }
+
+    return { status: "healthy" };
+  } catch (err) {
+    const reason = err instanceof Error ? err.name || "segment-network-error" : "segment-network-error";
+    return { status: "transient_failure", reason };
+  }
+}
+
+async function verifyManifestMediaSegments(
+  manifestBody: string,
+  manifestUrl: string,
+  referer: string | undefined,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<StreamHealthResult> {
+  let mediaBody = manifestBody;
+  let mediaUrl = manifestUrl;
+
+  if (manifestBody.includes("#EXT-X-STREAM-INF")) {
+    const variantUrl = resolveHighestBandwidthVariantUrl(manifestBody, manifestUrl);
+    if (!variantUrl) {
+      return { status: "healthy" };
+    }
+
+    try {
+      const variantRes = await fetchFn(variantUrl, {
+        headers: {
+          "User-Agent": DESKTOP_USER_AGENT,
+          ...(referer ? { Referer: referer } : {}),
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!variantRes.ok) {
+        if (isTransientHttpStatus(variantRes.status)) {
+          return { status: "transient_failure", reason: `variant-http-${variantRes.status}` };
+        }
+        return { status: "dead", reason: `variant-http-${variantRes.status}` };
+      }
+      const variantText = await variantRes.text();
+      if (!variantText || variantText.includes("aviso.mp4")) {
+        return { status: "dead", reason: "variant-aviso-or-empty" };
+      }
+      if (!variantText.includes("#EXTM3U") && !variantText.includes("#EXT-X-")) {
+        return { status: "dead", reason: "variant-non-hls" };
+      }
+      // Guard against recursive/mock master responses that return #EXT-X-STREAM-INF again
+      if (variantText.includes("#EXT-X-STREAM-INF")) {
+        return { status: "healthy" };
+      }
+      mediaBody = variantText;
+      mediaUrl = variantUrl;
+    } catch (err) {
+      const reason = err instanceof Error ? err.name || "variant-network-error" : "variant-network-error";
+      return { status: "transient_failure", reason };
+    }
+  }
+
+  const sampleUris = pickSampleSegmentUris(mediaBody, mediaUrl);
+  if (sampleUris.length === 0) {
+    return { status: "healthy" };
+  }
+
+  const isEncrypted = mediaBody.includes("#EXT-X-KEY");
+  const outcomes = await Promise.all(
+    sampleUris.map((uri) =>
+      probeSampleSegment(uri, referer, isEncrypted, fetchFn, timeoutMs),
+    ),
+  );
+
+  const dead = outcomes.find((o) => o.status === "dead");
+  if (dead) return dead;
+
+  const transient = outcomes.find((o) => o.status === "transient_failure");
+  if (transient) return transient;
+
+  return { status: "healthy" };
+}
+
 async function probeManifestOnce(
   m3u8Url: string,
   referer: string | undefined,
   fetchFn: typeof fetch,
   timeoutMs: number,
+  verifySegments: boolean,
+  segmentTimeoutMs: number,
 ): Promise<StreamHealthResult & { httpStatus?: number }> {
   try {
     const headers: Record<string, string> = {
@@ -68,6 +311,22 @@ async function probeManifestOnce(
         return { status: "dead", reason: "aviso-or-empty", httpStatus: res.status };
       }
       if (body.includes("#EXTM3U") || body.includes("#EXT-X-")) {
+        if (verifySegments) {
+          const segmentCheck = await verifyManifestMediaSegments(
+            body,
+            m3u8Url,
+            referer,
+            fetchFn,
+            segmentTimeoutMs,
+          );
+          if (segmentCheck.status !== "healthy") {
+            return {
+              status: segmentCheck.status,
+              reason: segmentCheck.reason,
+              httpStatus: res.status,
+            };
+          }
+        }
         return {
           status: "healthy",
           effectiveReferer: referer ?? "",
@@ -104,9 +363,18 @@ export async function checkHlsManifestHealth(
 ): Promise<StreamHealthResult> {
   const timeoutMs = options.timeoutMs ?? MANIFEST_HEALTH_TIMEOUT_MS;
   const allowRefererFallback = options.allowRefererFallback ?? true;
+  const verifySegments = options.verifySegments ?? true;
+  const segmentTimeoutMs = options.segmentTimeoutMs ?? SEGMENT_SAMPLE_TIMEOUT_MS;
   const primaryReferer = referer || undefined;
 
-  const result = await probeManifestOnce(m3u8Url, primaryReferer, fetchFn, timeoutMs);
+  const result = await probeManifestOnce(
+    m3u8Url,
+    primaryReferer,
+    fetchFn,
+    timeoutMs,
+    verifySegments,
+    segmentTimeoutMs,
+  );
   if (result.status === "healthy") {
     return { status: "healthy", effectiveReferer: result.effectiveReferer };
   }
@@ -115,7 +383,14 @@ export async function checkHlsManifestHealth(
     let sawTransient = false;
     let lastTransientReason: string | undefined;
     for (const fallbackReferer of buildRefererFallbacks(m3u8Url, referer)) {
-      const alt = await probeManifestOnce(m3u8Url, fallbackReferer, fetchFn, timeoutMs);
+      const alt = await probeManifestOnce(
+        m3u8Url,
+        fallbackReferer,
+        fetchFn,
+        timeoutMs,
+        verifySegments,
+        segmentTimeoutMs,
+      );
       if (alt.status === "healthy") {
         return { status: "healthy", effectiveReferer: alt.effectiveReferer };
       }

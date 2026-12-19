@@ -9,7 +9,10 @@ import {
   resolveVidurlStreams,
   verifyHlsManifestHealth,
 } from "../../../strategies/_shared/embed69/vidurl.resolver.ts";
-import { checkHlsManifestHealth } from "../../../strategies/_shared/extractors/health.ts";
+import {
+  checkHlsManifestHealth,
+  pickSampleSegmentUris,
+} from "../../../strategies/_shared/extractors/health.ts";
 import type { HosterExtractor } from "../../../strategies/_shared/extractors/types.ts";
 
 function encryptPayload(plainText: string, challenge: string, salt: string): string {
@@ -254,7 +257,7 @@ test("checkHlsManifestHealth recovers from 403 by trying stream origin and no-re
     "https://cdn.stream-origin.example/hls/master.m3u8",
     "https://old-embed.example/",
     refererPickFetch,
-    { retryDelayMs: 0 },
+    { retryDelayMs: 0, verifySegments: false },
   );
   assert.equal(res.status, "healthy");
   assert.equal(res.effectiveReferer, "https://cdn.stream-origin.example/");
@@ -521,4 +524,161 @@ test("deprioritizes degraded tiktokcdn.com streams behind reliable CDNs", async 
 
   assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/reliable/master.m3u8")));
   assert.ok(result.fallbackUrl?.includes(encodeURIComponent("https://p19-ad-site-sign-sg.tiktokcdn.com/ad-site-i18n-sg/master.m3u8")));
+});
+
+test("pickSampleSegmentUris selects first and middle segments and deduplicates single-segment playlists", () => {
+  const multi = [
+    "#EXTM3U",
+    "#EXTINF:4.0,",
+    "seg0.ts",
+    "#EXTINF:4.0,",
+    "seg1.ts",
+    "#EXTINF:4.0,",
+    "seg2.ts",
+    "#EXTINF:4.0,",
+    "seg3.ts",
+    "#EXTINF:4.0,",
+    "seg4.ts",
+  ].join("\n");
+  assert.deepEqual(
+    pickSampleSegmentUris(multi, "https://cdn.example/hls/media.m3u8"),
+    [
+      "https://cdn.example/hls/seg0.ts",
+      "https://cdn.example/hls/seg2.ts",
+    ],
+  );
+
+  const single = "#EXTM3U\n#EXTINF:4.0,\nonly.ts\n";
+  assert.deepEqual(
+    pickSampleSegmentUris(single, "https://cdn.example/hls/media.m3u8"),
+    ["https://cdn.example/hls/only.ts"],
+  );
+});
+
+test("checkHlsManifestHealth rejects hollow 70-byte disguised PNG and 404 sample segments as dead", async () => {
+  const hollowPng = new Uint8Array(70);
+  hollowPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+
+  const validTs = new Uint8Array(188 * 3);
+  validTs[0] = 0x47;
+  validTs[188] = 0x47;
+  validTs[376] = 0x47;
+
+  const masterBody =
+    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720\n720p/media.m3u8\n";
+  const mediaBody = [
+    "#EXTM3U",
+    "#EXTINF:4.0,",
+    "https://p19-ad-site-sign-sg.tiktokcdn.com/seg0.image",
+    "#EXTINF:4.0,",
+    "https://p19-ad-site-sign-sg.tiktokcdn.com/seg1.image",
+    "#EXTINF:4.0,",
+    "https://p19-ad-site-sign-sg.tiktokcdn.com/seg2.image",
+  ].join("\n");
+
+  const hollowFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("master.m3u8")) return new Response(masterBody, { status: 200 });
+    if (url.endsWith("720p/media.m3u8")) return new Response(mediaBody, { status: 200 });
+    if (url.endsWith("seg0.image")) {
+      const disguisedValid = new Uint8Array(70 + validTs.length);
+      disguisedValid.set(hollowPng, 0);
+      disguisedValid.set(validTs, 70);
+      return new Response(disguisedValid, {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    if (url.endsWith("seg1.image")) {
+      return new Response(hollowPng, {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const hollowRes = await checkHlsManifestHealth(
+    "https://vimeos.example/master.m3u8",
+    "https://vimeos.net/",
+    hollowFetch,
+  );
+  assert.equal(hollowRes.status, "dead");
+  assert.equal(hollowRes.reason, "hollow-disguised-segment");
+
+  const missingFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("master.m3u8")) return new Response(masterBody, { status: 200 });
+    if (url.endsWith("720p/media.m3u8")) return new Response(mediaBody, { status: 200 });
+    if (url.endsWith("seg0.image")) return new Response(validTs, { status: 200 });
+    return new Response('{"code":4404}', { status: 404 });
+  }) as typeof fetch;
+
+  const missingRes = await checkHlsManifestHealth(
+    "https://vimeos.example/master.m3u8",
+    "https://vimeos.net/",
+    missingFetch,
+  );
+  assert.equal(missingRes.status, "dead");
+  assert.equal(missingRes.reason, "segment-http-404");
+});
+
+test("checkHlsManifestHealth accepts valid disguised PNG+TS, AES-128 encrypted segments, and retries when server rejects Range (416)", async () => {
+  const pngPrefix = new Uint8Array(70);
+  pngPrefix.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const validTs = new Uint8Array(188 * 3);
+  validTs[0] = 0x47;
+  validTs[188] = 0x47;
+  validTs[376] = 0x47;
+  const disguisedValid = new Uint8Array(70 + validTs.length);
+  disguisedValid.set(pngPrefix, 0);
+  disguisedValid.set(validTs, 70);
+
+  // 1. Valid disguised PNG+TS with 416 Range fallback
+  let sawNonRangeRetry = false;
+  const range416Fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.endsWith("media.m3u8")) {
+      return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.image\n#EXTINF:4.0,\nseg1.image\n", {
+        status: 200,
+      });
+    }
+    if (headers.Range) {
+      return new Response("range not satisfiable", { status: 416 });
+    }
+    sawNonRangeRetry = true;
+    return new Response(disguisedValid, {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
+  }) as typeof fetch;
+
+  const rangeRes = await checkHlsManifestHealth(
+    "https://cdn.example/media.m3u8",
+    "https://cdn.example/",
+    range416Fetch,
+  );
+  assert.equal(rangeRes.status, "healthy");
+  assert.equal(sawNonRangeRetry, true);
+
+  // 2. AES-128 encrypted playlist (non-0x47 encrypted bytes >= 188B)
+  const encryptedBytes = new Uint8Array(512).fill(0xab);
+  const encryptedFetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("enc.m3u8")) {
+      return new Response(
+        '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/k"\n#EXTINF:4.0,\nseg0.ts\n',
+        { status: 200 },
+      );
+    }
+    return new Response(encryptedBytes, { status: 206 });
+  }) as typeof fetch;
+
+  const encRes = await checkHlsManifestHealth(
+    "https://cdn.example/enc.m3u8",
+    "https://cdn.example/",
+    encryptedFetch,
+  );
+  assert.equal(encRes.status, "healthy");
 });

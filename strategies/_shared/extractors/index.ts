@@ -15,6 +15,7 @@ export type {
 export {
   checkHlsManifestHealth,
   formatM3u8ProxyUrl,
+  pickSampleSegmentUris,
   verifyHlsManifestHealth,
 } from "./health";
 export {

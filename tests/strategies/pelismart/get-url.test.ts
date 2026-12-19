@@ -51,6 +51,16 @@ test("GetUrl uses detailContext.vidurl fast path for movies without re-fetching 
     if (url.includes("cdn.voe.sx/mario/master.m3u8")) {
       return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
     }
+    if (url.includes("cdn.voe.sx/mario/index.m3u8")) {
+      return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n", { status: 200 });
+    }
+    if (url.includes("cdn.voe.sx/mario/seg0.ts")) {
+      const ts = new Uint8Array(188 * 3);
+      ts[0] = 0x47;
+      ts[188] = 0x47;
+      ts[376] = 0x47;
+      return new Response(ts, { status: 200 });
+    }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/mario/master.m3u8"}', { status: 200 });
     }
@@ -99,6 +109,16 @@ test("GetUrl resolves series/anime episodes from /api/episodio/ iframe HTML with
     }
     if (url.includes("cdn.voe.sx/anime/master.m3u8")) {
       return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
+    }
+    if (url.includes("cdn.voe.sx/anime/index.m3u8")) {
+      return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n", { status: 200 });
+    }
+    if (url.includes("cdn.voe.sx/anime/seg0.ts")) {
+      const ts = new Uint8Array(188 * 3);
+      ts[0] = 0x47;
+      ts[188] = 0x47;
+      ts[376] = 0x47;
+      return new Response(ts, { status: 200 });
     }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/anime/master.m3u8"}', { status: 200 });
@@ -153,6 +173,16 @@ test("GetUrl strips query params and /player suffix before hash when resolving e
     }
     if (url.includes("cdn.voe.sx/rm/master.m3u8")) {
       return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nindex.m3u8", { status: 200 });
+    }
+    if (url.includes("cdn.voe.sx/rm/index.m3u8")) {
+      return new Response("#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n", { status: 200 });
+    }
+    if (url.includes("cdn.voe.sx/rm/seg0.ts")) {
+      const ts = new Uint8Array(188 * 3);
+      ts[0] = 0x47;
+      ts[188] = 0x47;
+      ts[376] = 0x47;
+      return new Response(ts, { status: 200 });
     }
     if (url.includes("voe.sx")) {
       return new Response('{"hls":"https://cdn.voe.sx/rm/master.m3u8"}', { status: 200 });
