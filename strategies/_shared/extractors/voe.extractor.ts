@@ -89,6 +89,13 @@ function extractStreamFromBase64Tokens(html: string): string | null {
   return null;
 }
 
+const VOE_CHALLENGE_PATTERN =
+  /<altcha-widget\b|confirm\s+you(?:'|&#0*39;|’)?re\s+human/i;
+
+export function isVoeChallengeHtml(html: string): boolean {
+  return VOE_CHALLENGE_PATTERN.test(html);
+}
+
 export async function extractVoeM3u8(
   embedUrl: string,
   options?: HosterExtractOptions,
@@ -112,6 +119,10 @@ export async function extractVoeM3u8(
     if (!res.ok) return null;
 
     const html = await res.text();
+    if (isVoeChallengeHtml(html)) {
+      return null;
+    }
+
     const redirectMatch = html.match(/window\.location\.href\s*=\s*['"]([^'"]+)['"]/);
     if (redirectMatch) {
       const nextUrl = new URL(redirectMatch[1], embedUrl).href;
@@ -142,7 +153,7 @@ export async function extractVoeM3u8(
 
 export class VoeExtractor implements HosterExtractor {
   readonly name = "voe";
-  readonly priority = 2;
+  readonly priority = 1;
 
   canHandle(serverName: string, embedUrl = ""): boolean {
     return `${serverName} ${embedUrl}`.toLowerCase().includes("voe");

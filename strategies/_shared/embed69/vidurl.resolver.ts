@@ -110,7 +110,7 @@ interface ResolvedStream {
   hosterReferer: string;
 }
 
-export const DEGRADED_STREAM_HOSTS = ["acek-cdn.com"] as const;
+export const DEGRADED_STREAM_HOSTS = ["acek-cdn.com", "tiktokcdn.com"] as const;
 
 export function isDegradedStreamHost(url: string): boolean {
   try {

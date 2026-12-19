@@ -484,3 +484,41 @@ test("deprioritizes degraded acek-cdn.com streams behind reliable CDNs", async (
   assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/reliable/master.m3u8")));
   assert.ok(result.fallbackUrl?.includes(encodeURIComponent("https://hi3thh5oxxww.acek-cdn.com/hls2/01/08834/master.m3u8")));
 });
+
+test("deprioritizes degraded tiktokcdn.com streams behind reliable CDNs", async () => {
+  const challenge = "chal";
+  const salt = "salt";
+  const cipher1 = encryptPayload("https://vimeos.net/embed-tik1.html", challenge, salt);
+  const cipher2 = encryptPayload("https://streamwish.to/e/han1", challenge, salt);
+  const html = `const LINK_CHALLENGE='${challenge}'; const LINK_SALT='${salt}'; const dataLink=[{video_language:"LAT",sortedEmbeds:[{servername:"vimeos",link:"${cipher1}"},{servername:"streamwish",link:"${cipher2}"}]}];`;
+
+  const extractors: HosterExtractor[] = [
+    {
+      name: "vimeos",
+      priority: 1,
+      canHandle: (server) => server === "vimeos",
+      async extract() {
+        return "https://p19-ad-site-sign-sg.tiktokcdn.com/ad-site-i18n-sg/master.m3u8";
+      },
+    },
+    {
+      name: "streamwish",
+      priority: 2,
+      canHandle: (server) => server === "streamwish",
+      async extract() {
+        return "https://hanerix.com/stream/reliable/master.m3u8";
+      },
+    },
+  ];
+
+  const result = await resolveVidurlStreams(html, {
+    defaultReferer: "https://megadede.mobi/",
+    extractors,
+    checkStreamHealth: async (_u, ref) => ({ status: "healthy", effectiveReferer: ref }),
+    logPrefix: "[Megadede]",
+    sourceLabel: "/vidurl/tt-tiktok/",
+  });
+
+  assert.ok(result.url?.includes(encodeURIComponent("https://hanerix.com/stream/reliable/master.m3u8")));
+  assert.ok(result.fallbackUrl?.includes(encodeURIComponent("https://p19-ad-site-sign-sg.tiktokcdn.com/ad-site-i18n-sg/master.m3u8")));
+});

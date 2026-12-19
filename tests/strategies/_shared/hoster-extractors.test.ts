@@ -14,18 +14,38 @@ import {
   unpackDeanEdwards,
 } from "../../../strategies/_shared/extractors/dean-edwards.ts";
 
-test("DEFAULT_HOSTER_EXTRACTORS enforces Vimeos (0) < Streamwish (1) < VOE (2) < Vidhide (3) priority and matches hoster aliases", () => {
-  assert.equal(getHosterPriority("vimeos"), 0);
-  assert.equal(getHosterPriority("custom-label", "https://vimeos.net/embed-abc.html"), 0);
-  assert.equal(getHosterPriority("streamwish"), 1);
-  assert.equal(getHosterPriority("hanerix"), 1);
-  assert.equal(getHosterPriority("voe"), 2);
-  assert.equal(getHosterPriority("vidhide"), 3);
+test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (0) < VOE (1) < Vidhide (2) < Vimeos (3) priority and matches hoster aliases", () => {
+  assert.equal(getHosterPriority("streamwish"), 0);
+  assert.equal(getHosterPriority("hanerix"), 0);
+  assert.equal(getHosterPriority("voe"), 1);
+  assert.equal(getHosterPriority("vidhide"), 2);
+  assert.equal(getHosterPriority("vimeos"), 3);
+  assert.equal(getHosterPriority("custom-label", "https://vimeos.net/embed-abc.html"), 3);
   assert.equal(getHosterPriority("unknown-host"), Number.MAX_SAFE_INTEGER);
   assert.equal(findHosterExtractor("custom-label", "https://vimeos.net/embed-abc.html")?.name, "vimeos");
   assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
   assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
   assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 4);
+  assert.deepEqual(
+    DEFAULT_HOSTER_EXTRACTORS.map((e) => e.name),
+    ["streamwish", "voe", "vidhide", "vimeos"],
+  );
+});
+
+test("VoeExtractor fast-fails cleanly on Altcha human-verification challenge pages", async () => {
+  const challengeHtml = `
+    <html><head><title>Confirm you&#039;re human to start the video.</title></head>
+    <body>
+      <altcha-widget challenge="https://allisonargueworker.com/chal"></altcha-widget>
+      <script>var decoy = "${Buffer.from("https://decoy.example/master.m3u8").toString("base64")}";</script>
+    </body></html>
+  `;
+  const mockFetch = (async () => new Response(challengeHtml, { status: 200 })) as typeof fetch;
+  const extractor = new VoeExtractor();
+  const result = await extractor.extract("https://allisonargueworker.com/e/abc", {
+    fetchFn: mockFetch,
+  });
+  assert.equal(result, null);
 });
 
 test("VimeosExtractor injects caller referer and extracts packed master.m3u8", async () => {

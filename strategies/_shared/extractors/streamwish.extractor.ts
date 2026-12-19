@@ -189,7 +189,7 @@ export async function extractStreamwishM3u8(
 
 export class StreamwishExtractor implements HosterExtractor {
   readonly name = "streamwish";
-  readonly priority = 1;
+  readonly priority = 0;
 
   canHandle(serverName: string, embedUrl = ""): boolean {
     const combined = `${serverName} ${embedUrl}`.toLowerCase();

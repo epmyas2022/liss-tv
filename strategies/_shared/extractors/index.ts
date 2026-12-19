@@ -29,10 +29,10 @@ export { VoeExtractor, extractVoeM3u8 } from "./voe.extractor";
 export { VidhideExtractor, extractVidhideM3u8 } from "./vidhide.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
-  new VimeosExtractor(),
   new StreamwishExtractor(),
   new VoeExtractor(),
   new VidhideExtractor(),
+  new VimeosExtractor(),
 ];
 
 export function findHosterExtractor(
