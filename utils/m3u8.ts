@@ -68,32 +68,49 @@ export function rewriteManifest(
     : M3U8_PROXY_PATH;
 
   const refererParam = referer ? `&referer=${encodeURIComponent(referer)}` : "";
+  let expectingStreamInfUri = false;
 
   return body
     .split("\n")
     .map((line) => {
       const trimmed = line.trim();
 
+      if (trimmed.startsWith("#EXT-X-STREAM-INF")) {
+        expectingStreamInfUri = true;
+      }
+
       if (trimmed.startsWith("#") && trimmed.includes("URI=")) {
+        const isRenditionTag =
+          trimmed.startsWith("#EXT-X-MEDIA") ||
+          trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF");
         return line.replace(/URI="([^"]+)"/gi, (_, uri: string) => {
           const absolute = resolveUrl(uri, manifestUrl);
-          const isSubManifest = isManifestUri(absolute);
+          const hasManifestHint = isManifestUri(absolute);
+          const isSubManifest = isRenditionTag || hasManifestHint;
+          const manifestParam =
+            isSubManifest && !hasManifestHint ? "&manifest=true" : "";
           const directParam =
             directSegments && isSubManifest ? "&directSegments=true" : "";
-          return `URI="${prefix}?url=${encodeURIComponent(absolute)}${directParam}${refererParam}"`;
+          return `URI="${prefix}?url=${encodeURIComponent(absolute)}${manifestParam}${directParam}${refererParam}"`;
         });
       }
 
       if (trimmed !== "" && !trimmed.startsWith("#")) {
+        const isStreamInfTarget = expectingStreamInfUri;
+        expectingStreamInfUri = false;
+
         const absolute = resolveUrl(trimmed, manifestUrl);
-        const isSubManifest = isManifestUri(absolute);
+        const hasManifestHint = isManifestUri(absolute);
+        const isSubManifest = isStreamInfTarget || hasManifestHint;
 
         if (directSegments && !isSubManifest) {
           return absolute;
         }
 
+        const manifestParam =
+          isSubManifest && !hasManifestHint ? "&manifest=true" : "";
         const directParam = directSegments && isSubManifest ? "&directSegments=true" : "";
-        return `${prefix}?url=${encodeURIComponent(absolute)}${directParam}${refererParam}`;
+        return `${prefix}?url=${encodeURIComponent(absolute)}${manifestParam}${directParam}${refererParam}`;
       }
 
       return line;

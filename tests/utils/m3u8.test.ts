@@ -52,3 +52,35 @@ video/720p.m3u8`;
     /URI="\/api\/video\/m3u8\?url=https%3A%2F%2Fcdn\.example\.com%2Fhls%2Faudio%2Flatino\.m3u8&directSegments=true&referer=https%3A%2F%2Fww3\.gnulahd\.nu%2F"/,
   );
 });
+
+test("rewriteManifest tags extensionless #EXT-X-STREAM-INF sub-manifests (e.g. OK.ru /video/) with manifest=true", () => {
+  const okRuMaster = `#EXTM3U
+#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=3204278,QUALITY=hd,RESOLUTION=1280x532
+/expires/1797893626268/srcIp/1.2.3.4/type/3/id/24128842304000/video/`;
+
+  const rewritten = rewriteManifest(
+    okRuMaster,
+    "https://vd307.okcdn.ru/video.m3u8?cmd=videoPlayerCdn",
+    {
+      directSegments: false,
+      referer: "https://ok.ru/",
+    },
+  );
+
+  assert.match(
+    rewritten,
+    /\/api\/video\/m3u8\?url=https%3A%2F%2Fvd307\.okcdn\.ru%2Fexpires%2F1797893626268%2FsrcIp%2F1\.2\.3\.4%2Ftype%2F3%2Fid%2F24128842304000%2Fvideo%2F&manifest=true&referer=https%3A%2F%2Fok\.ru%2F/,
+  );
+
+  const rewrittenDirect = rewriteManifest(
+    okRuMaster,
+    "https://vd307.okcdn.ru/video.m3u8?cmd=videoPlayerCdn",
+    {
+      directSegments: true,
+      referer: "https://ok.ru/",
+    },
+  );
+
+  assert.match(rewrittenDirect, /&manifest=true/);
+  assert.match(rewrittenDirect, /&directSegments=true/);
+});

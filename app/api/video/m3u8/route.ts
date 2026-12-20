@@ -1,6 +1,6 @@
 import { BROWSER_UA, createStickySession } from "@/utils/browser";
 import { isProxyEnabled } from "@/utils/proxy";
-import { rewriteManifest } from "@/utils/m3u8";
+import { isManifestUri, rewriteManifest } from "@/utils/m3u8";
 import {
   buildSegmentResponseInit,
   fetchValidatedSegment,
@@ -70,10 +70,7 @@ export async function GET(req: NextRequest) {
   }
 
   const isManifestUrl =
-    url.includes(".m3u8") ||
-    url.includes(".txt") ||
-    url.includes("master.") ||
-    url.includes("index.") ||
+    isManifestUri(url) ||
     req.nextUrl.searchParams.get("manifest") === "true";
   const refererParam = req.nextUrl.searchParams.get("referer");
   const directSegmentsParam =
