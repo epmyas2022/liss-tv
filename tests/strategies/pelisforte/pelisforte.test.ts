@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { MovieContextFactory } from "@/builder/factory";
-import { DriverRegistry } from "@/drivers/registry";
 import { PelisforteError, resolveMp4NuRedirect } from "@/strategies/pelisforte/client";
 import {
   extractOkRuM3u8,
@@ -283,7 +282,6 @@ describe("PelisForte provider strategies", () => {
     const ctx = MovieContextFactory.driver("pelisforte");
     assert.equal(ctx.id, "pelisforte");
     assert.equal(ctx.name, "PelisForte");
-    assert.ok(DriverRegistry.getAvailableProviders().some((p) => p.id === "pelisforte"));
     assert.equal(inferProviderFromLink("/pelicula/pf--clayface-2026"), "pelisforte");
     assert.equal(inferProviderFromLink("https://www2.pelisforte.se/serie/test"), "pelisforte");
   });

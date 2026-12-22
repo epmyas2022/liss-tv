@@ -15,8 +15,8 @@ export class DriverRegistry {
       const poseidonhdContext = MovieContextFactory.driver("poseidonhd");
       this.register(new CachedDriverDecorator(poseidonhdContext));
 
-      const pelisforteContext = MovieContextFactory.driver("pelisforte");
-      this.register(new CachedDriverDecorator(pelisforteContext));
+      const cuevana3Context = MovieContextFactory.driver("cuevana3");
+      this.register(new CachedDriverDecorator(cuevana3Context));
 
       const seriesflixContext = MovieContextFactory.driver("seriesflix");
       this.register(new CachedDriverDecorator(seriesflixContext));

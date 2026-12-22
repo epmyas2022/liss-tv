@@ -50,6 +50,9 @@ export function inferProviderFromLink(
   if (clean.includes("pelisforte") || /(?:^|\/)pf--/i.test(clean)) {
     return "pelisforte";
   }
+  if (clean.includes("cuevana3") || /(?:^|\/)cv3--/i.test(clean)) {
+    return "cuevana3";
+  }
   if (clean.includes("seriesflix") || /(?:^|\/)sf--/i.test(clean)) {
     return "seriesflix";
   }

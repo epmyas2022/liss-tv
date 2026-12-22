@@ -12,6 +12,7 @@ import { PelisforteMovieBuilder } from "./pelisforte.build";
 import { SeriesflixMovieBuilder } from "./seriesflix.build";
 import { LacartoonsMovieBuilder } from "./lacartoons.build";
 import { LatanimeMovieBuilder } from "./latanime.build";
+import { Cuevana3MovieBuilder } from "./cuevana3.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -29,6 +30,7 @@ export class MovieContextFactory {
     seriesflix: new SeriesflixMovieBuilder(),
     lacartoons: new LacartoonsMovieBuilder(),
     latanime: new LatanimeMovieBuilder(),
+    cuevana3: new Cuevana3MovieBuilder(),
   };
 
   private constructor() {}
@@ -99,7 +101,8 @@ export class MovieContextFactory {
       | "pelisforte"
       | "seriesflix"
       | "lacartoons"
-      | "latanime",
+      | "latanime"
+      | "cuevana3",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 

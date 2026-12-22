@@ -98,10 +98,11 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "cinecalidad"), false);
     assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "seriesmetro"), false);
 
-    const pelisforte = jsonDefault.providers.find((p: { id: string }) => p.id === "pelisforte");
-    assert.deepEqual(pelisforte, {
-      id: "pelisforte",
-      name: "PelisForte",
+    assert.equal(jsonDefault.providers.some((p: { id: string }) => p.id === "pelisforte"), false);
+    const cuevana3 = jsonDefault.providers.find((p: { id: string }) => p.id === "cuevana3");
+    assert.deepEqual(cuevana3, {
+      id: "cuevana3",
+      name: "Cuevana 3",
       enabled: true,
       disabledReason: null,
       supportsMovies: true,
@@ -118,15 +119,15 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
       supportsSeries: true,
     });
 
-    const reqCookiePelisforte = new NextRequest("http://localhost:3000/api/v1/providers", {
+    const reqCookieCuevana3 = new NextRequest("http://localhost:3000/api/v1/providers", {
       headers: {
         authorization: "Bearer tok_1",
-        cookie: "liss_provider=pelisforte",
+        cookie: "liss_provider=cuevana3",
       },
     });
-    const resCookiePelisforte = await getProvidersRoute(reqCookiePelisforte);
-    const jsonCookiePelisforte = await resCookiePelisforte.json();
-    assert.equal(jsonCookiePelisforte.activeProvider, "pelisforte");
+    const resCookieCuevana3 = await getProvidersRoute(reqCookieCuevana3);
+    const jsonCookieCuevana3 = await resCookieCuevana3.json();
+    assert.equal(jsonCookieCuevana3.activeProvider, "cuevana3");
 
     // Removed/unregistered cookies fall back to poseidonhd
     const disabledPayload = getProvidersPayload("solo-latino");
@@ -137,6 +138,8 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     assert.equal(removedSeriesmetroPayload.activeProvider, "poseidonhd");
     const removedGnulaPayload = getProvidersPayload("gnula");
     assert.equal(removedGnulaPayload.activeProvider, "poseidonhd");
+    const removedPelisfortePayload = getProvidersPayload("pelisforte");
+    assert.equal(removedPelisfortePayload.activeProvider, "poseidonhd");
   });
 });
 
@@ -961,7 +964,7 @@ test("GET /api/v1/alternatives validates auth, title, and type, and returns matc
         pelismart: pelismartMock,
         pelis182: emptyDriver("pelis182", "Pelis182"),
         poseidonhd: emptyDriver("poseidonhd", "PoseidonHD"),
-        pelisforte: emptyDriver("pelisforte", "PelisForte"),
+        cuevana3: emptyDriver("cuevana3", "Cuevana 3"),
         seriesflix: emptyDriver("seriesflix", "SeriesFlix"),
         lacartoons: emptyDriver("lacartoons", "LACartoons"),
         latanime: emptyDriver("latanime", "Latanime"),

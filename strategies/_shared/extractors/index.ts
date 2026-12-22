@@ -43,6 +43,7 @@ export {
   extractDoodstreamMp4,
 } from "./doodstream.extractor";
 export { VoeExtractor, extractVoeM3u8 } from "./voe.extractor";
+export { VidaraExtractor, extractVidaraM3u8 } from "./vidara.extractor";
 export {
   VidhideExtractor,
   extractVidhideCandidates,
