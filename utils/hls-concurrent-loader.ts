@@ -8,6 +8,7 @@ interface CachedSegment {
 
 interface HlsFragmentLike {
   sn: number | "initSegment";
+  type?: string;
   url?: string;
   level?: number;
   byteRangeStartOffset?: number;
@@ -138,6 +139,8 @@ export function createDeadSegmentRecoveryController(options?: {
   let degradedTriggered = false;
   let lastSkippedSn: number | null = null;
   let lastSkippedTargetSec: number | null = null;
+  let consecutiveAudioRecoveries = 0;
+  let lastRecoveredAudioSn: number | null = null;
   const attemptsBySn = new Map<number, number>();
 
   return {
@@ -148,6 +151,22 @@ export function createDeadSegmentRecoveryController(options?: {
       const frag = data.frag;
       if (!frag || typeof frag.sn !== "number") {
         return false;
+      }
+      if (frag.type === "audio") {
+        if (!data.fatal || typeof instance?.startLoad !== "function") {
+          return false;
+        }
+        if (lastRecoveredAudioSn === frag.sn) {
+          instance.startLoad();
+          return true;
+        }
+        if (consecutiveAudioRecoveries >= maxConsecutiveSkips) {
+          return false;
+        }
+        lastRecoveredAudioSn = frag.sn;
+        consecutiveAudioRecoveries += 1;
+        instance.startLoad();
+        return true;
       }
       if (frag.type && frag.type !== "main") {
         return false;
@@ -221,10 +240,17 @@ export function createDeadSegmentRecoveryController(options?: {
       return true;
     },
     recordFragLoaded(sn, type) {
-      if (type && type !== "main") {
+      if (typeof sn !== "number") {
         return;
       }
-      if (typeof sn !== "number") {
+      if (type === "audio") {
+        if (lastRecoveredAudioSn === null || sn > lastRecoveredAudioSn) {
+          consecutiveAudioRecoveries = 0;
+          lastRecoveredAudioSn = null;
+        }
+        return;
+      }
+      if (type && type !== "main") {
         return;
       }
       attemptsBySn.delete(sn);
@@ -572,11 +598,14 @@ export function configureHlsInstance(
       try {
         const frag: HlsFragmentLike | undefined = data?.frag;
         if (!frag || typeof frag.sn !== "number") return;
+        const isMainTrack = !frag.type || frag.type === "main";
         const levelIdx = typeof frag.level === "number" ? frag.level : 0;
         const fragments: HlsFragmentLike[] | undefined =
-          instance.levels?.[levelIdx]?.details?.fragments ||
-          levelFragmentsMap.get(levelIdx) ||
-          frag.levelDetails?.fragments;
+          frag.levelDetails?.fragments ||
+          (isMainTrack
+            ? instance.levels?.[levelIdx]?.details?.fragments ||
+              levelFragmentsMap.get(levelIdx)
+            : undefined);
         prefetchNextFromList(fragments, frag.sn);
       } catch {}
     });
@@ -717,9 +746,11 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
       try {
         const frag: HlsFragmentLike | undefined = context?.frag;
         if (!frag || typeof frag.sn !== "number") return;
+        const isMainTrack = !frag.type || frag.type === "main";
         const levelIdx = typeof frag.level === "number" ? frag.level : 0;
         const fragments =
-          frag.levelDetails?.fragments || levelFragmentsMap.get(levelIdx);
+          frag.levelDetails?.fragments ||
+          (isMainTrack ? levelFragmentsMap.get(levelIdx) : undefined);
         prefetchNextFromList(fragments, frag.sn);
       } catch {}
     }

@@ -1,4 +1,7 @@
-import { normalizeDisguisedSegment } from "@/utils/m3u8-segment";
+import {
+  isThirdPartyPublicCdn,
+  normalizeDisguisedSegment,
+} from "@/utils/m3u8-segment";
 
 const MANIFEST_HEALTH_TIMEOUT_MS = 3_500;
 const SEGMENT_SAMPLE_TIMEOUT_MS = 2_500;
@@ -33,16 +36,13 @@ export type DetailedStreamHealthChecker = (
   referer: string,
 ) => Promise<StreamHealthResult>;
 
-const THIRD_PARTY_PUBLIC_CDN_PATTERN =
-  /(?:^|\.)(?:tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com)$/i;
 const ENCRYPTED_HLS_KEY_PATTERN = /^#EXT-X-KEY:(?!.*METHOD=NONE)/im;
+const BYTERANGE_TAG_PREFIX = "#EXT-X-BYTERANGE:";
 
-function isThirdPartyPublicCdn(url: string): boolean {
-  try {
-    return THIRD_PARTY_PUBLIC_CDN_PATTERN.test(new URL(url).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+interface SampleSegmentTarget {
+  uri: string;
+  rangeStart?: number;
+  rangeLength?: number;
 }
 
 function resolveStreamOrigin(m3u8Url: string): string | undefined {
@@ -101,30 +101,69 @@ function resolveHighestBandwidthVariantUrl(
   return bestUrl;
 }
 
+function pickSampleSegments(
+  mediaPlaylistBody: string,
+  mediaPlaylistUrl: string,
+): SampleSegmentTarget[] {
+  const targets: SampleSegmentTarget[] = [];
+  let pendingRangeStart: number | undefined;
+  let pendingRangeLength: number | undefined;
+  let nextImplicitRangeStart = 0;
+
+  for (const rawLine of mediaPlaylistBody.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.toUpperCase().startsWith(BYTERANGE_TAG_PREFIX)) {
+      const spec = line.slice(BYTERANGE_TAG_PREFIX.length).trim();
+      const [lenPart, offsetPart] = spec.split("@");
+      const parsedLen = Number.parseInt(lenPart ?? "", 10);
+      if (Number.isInteger(parsedLen) && parsedLen > 0) {
+        const parsedOffset =
+          offsetPart !== undefined ? Number.parseInt(offsetPart, 10) : nextImplicitRangeStart;
+        const validStart = Number.isInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+        pendingRangeStart = validStart;
+        pendingRangeLength = parsedLen;
+        nextImplicitRangeStart = validStart + parsedLen;
+      }
+      continue;
+    }
+
+    if (line.startsWith("#")) continue;
+
+    try {
+      targets.push({
+        uri: new URL(line, mediaPlaylistUrl).href,
+        ...(pendingRangeStart !== undefined ? { rangeStart: pendingRangeStart } : {}),
+        ...(pendingRangeLength !== undefined ? { rangeLength: pendingRangeLength } : {}),
+      });
+    } catch {
+      // Ignore malformed segment URI
+    }
+    pendingRangeStart = undefined;
+    pendingRangeLength = undefined;
+  }
+
+  if (targets.length === 0) return [];
+  const firstIdx = 0;
+  const midIdx = Math.floor(targets.length / 2);
+  if (midIdx === firstIdx) {
+    return [targets[firstIdx]];
+  }
+  const first = targets[firstIdx];
+  const mid = targets[midIdx];
+  const isDuplicate =
+    first.uri === mid.uri &&
+    first.rangeStart === mid.rangeStart &&
+    first.rangeLength === mid.rangeLength;
+  return isDuplicate ? [first] : [first, mid];
+}
+
 export function pickSampleSegmentUris(
   mediaPlaylistBody: string,
   mediaPlaylistUrl: string,
 ): string[] {
-  const uris: string[] = [];
-  for (const rawLine of mediaPlaylistBody.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    try {
-      uris.push(new URL(line, mediaPlaylistUrl).href);
-    } catch {
-      // Ignore malformed segment URI
-    }
-  }
-
-  if (uris.length === 0) return [];
-  const firstIdx = 0;
-  const midIdx = Math.floor(uris.length / 2);
-  if (midIdx === firstIdx) {
-    return [uris[firstIdx]];
-  }
-  return uris[firstIdx] === uris[midIdx]
-    ? [uris[firstIdx]]
-    : [uris[firstIdx], uris[midIdx]];
+  return pickSampleSegments(mediaPlaylistBody, mediaPlaylistUrl).map((t) => t.uri);
 }
 
 async function readLeadingBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
@@ -175,15 +214,22 @@ function resolveRefererOrigin(referer: string | undefined): string | undefined {
 }
 
 async function probeSampleSegment(
-  segmentUrl: string,
+  target: SampleSegmentTarget,
   referer: string | undefined,
   isEncrypted: boolean,
   fetchFn: typeof fetch,
   timeoutMs: number,
 ): Promise<StreamHealthResult> {
+  const segmentUrl = target.uri;
   const effectiveReferer =
     referer && !isThirdPartyPublicCdn(segmentUrl) ? referer : undefined;
   const effectiveOrigin = resolveRefererOrigin(effectiveReferer);
+  const rangeStart = target.rangeStart ?? 0;
+  const sampleByteSpan =
+    target.rangeLength !== undefined
+      ? Math.min(target.rangeLength, SEGMENT_SAMPLE_MAX_BYTES)
+      : SEGMENT_SAMPLE_MAX_BYTES;
+  const rangeEndInclusive = rangeStart + Math.max(1, sampleByteSpan) - 1;
 
   const sendRequest = async (useRange: boolean): Promise<Response> => {
     const headers: Record<string, string> = {
@@ -191,7 +237,7 @@ async function probeSampleSegment(
       "Accept-Encoding": "identity",
       ...(effectiveReferer ? { Referer: effectiveReferer } : {}),
       ...(effectiveOrigin ? { Origin: effectiveOrigin } : {}),
-      ...(useRange ? { Range: `bytes=0-${SEGMENT_SAMPLE_MAX_BYTES - 1}` } : {}),
+      ...(useRange ? { Range: `bytes=${rangeStart}-${rangeEndInclusive}` } : {}),
     };
     return await fetchFn(segmentUrl, {
       headers,
@@ -306,15 +352,15 @@ async function verifyManifestMediaSegments(
     }
   }
 
-  const sampleUris = pickSampleSegmentUris(mediaBody, mediaUrl);
-  if (sampleUris.length === 0) {
+  const sampleTargets = pickSampleSegments(mediaBody, mediaUrl);
+  if (sampleTargets.length === 0) {
     return { status: "healthy" };
   }
 
   const isEncrypted = ENCRYPTED_HLS_KEY_PATTERN.test(mediaBody);
   const outcomes = await Promise.all(
-    sampleUris.map((uri) =>
-      probeSampleSegment(uri, referer, isEncrypted, fetchFn, timeoutMs),
+    sampleTargets.map((target) =>
+      probeSampleSegment(target, referer, isEncrypted, fetchFn, timeoutMs),
     ),
   );
 

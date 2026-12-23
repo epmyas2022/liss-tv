@@ -78,21 +78,27 @@ describe("Latanime provider strategies", () => {
     assert.equal(await new GetAll({ fetchFn: failing }).operation(undefined, undefined, 1), undefined);
   });
 
-  it("GetDetail parses metadata and orders episodes ascending in a single season", async () => {
+  it("GetDetail parses metadata from real h1.h2 markup without picking h2 Sinopsis and orders episodes ascending", async () => {
     const html = `<html><body>
-      <h2>Naruto Latino</h2>
+      <h5 class="offcanvas-title">Menu</h5>
+      <h1 class="h2">Naruto Latino</h1>
+      <p class="fs-6 text-light opacity-75 mb-2">Naruto</p>
       <img src="/thumbs/imagen/naruto-latino.jpg" /><img src="/thumbs/portada/naruto-latino.jpg" />
-      <h2>Sinopsis</h2><p>Un ninja hiperactivo sueña con ser Hokage.</p>
-      <p>Estreno: 03 de Octubre de 2002</p>
+      <h2 class="fs-5 mt-3 mb-1">Sinopsis</h2><p>Un ninja hiperactivo sueña con ser Hokage.</p>
+      <div class="my-2"><span class="span-tiempo fs-6">Estreno: 03 de Octubre de 2002</span></div>
       <a href="https://latanime.org/genero/accion">Acción</a><a href="https://latanime.org/genero/shonen">Shonen</a>
+      <h2 class="h3 caph3 my-3">Lista de Capítulos de Naruto Latino</h2>
       <a href="https://latanime.org/ver/naruto-latino-episodio-2"><img src="/thumbs/portada/e2.jpg" /><span>Naruto Latino - Capítulo 2</span></a>
       <a href="https://latanime.org/ver/naruto-latino-episodio-1"><img src="/thumbs/portada/e1.jpg" /><span>Naruto Latino - Capítulo 1</span></a>
     </body></html>`;
+    const notFoundBodyHtml = `<html><body><h1>Error 404</h1><p>No se encontró la página</p></body></html>`;
+    const sinopsisOnlyHtml = `<html><body><h2 class="fs-5 mt-3 mb-1">Sinopsis</h2><p>Texto sin título real.</p></body></html>`;
     const fakeFetch = (async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      return url.endsWith("/anime/naruto-latino")
-        ? new Response(html, { status: 200 })
-        : new Response("Not Found", { status: 404 });
+      if (url.endsWith("/anime/naruto-latino")) return new Response(html, { status: 200 });
+      if (url.endsWith("/anime/soft-404")) return new Response(notFoundBodyHtml, { status: 200 });
+      if (url.endsWith("/anime/broken-markup")) return new Response(sinopsisOnlyHtml, { status: 200 });
+      return new Response("Not Found", { status: 404 });
     }) as typeof fetch;
 
     const detail = await new GetDetail({ fetchFn: fakeFetch }).operation("/serie/la--naruto-latino");
@@ -106,6 +112,8 @@ describe("Latanime provider strategies", () => {
     assert.equal(detail.episodes?.[0]?.episodes[0]?.link, "/serie/la--naruto-latino#s1-e1");
     assert.equal(detail.episodes?.[0]?.episodes[0]?.context?.episodeSlug, "naruto-latino-episodio-1");
 
+    assert.equal(await new GetDetail({ fetchFn: fakeFetch }).operation("/serie/la--soft-404"), undefined);
+    assert.equal(await new GetDetail({ fetchFn: fakeFetch }).operation("/serie/la--broken-markup"), undefined);
     assert.equal(await new GetDetail({ fetchFn: fakeFetch }).operation("/serie/la--missing"), undefined);
   });
 

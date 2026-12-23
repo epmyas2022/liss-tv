@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   fetchValidatedSegment,
+  isThirdPartyPublicCdn,
   parseContentLength,
   SEGMENT_BODY_TIMEOUT_MS,
   SEGMENT_CONNECT_TIMEOUT_MS,
@@ -331,5 +332,51 @@ test("strips fake PNG header from valid disguised MPEG-TS segment and normalizes
   if (result.kind === "buffered") {
     assert.equal(result.body.byteLength, tsPayload.length);
     assert.equal(result.body[0], 0x47);
+  }
+});
+
+test("isThirdPartyPublicCdn matches googleusercontent and tiktok CDNs without matching origin-bound hosts", () => {
+  assert.equal(
+    isThirdPartyPublicCdn("https://lh3.googleusercontent.com/d/1UEURFHkJXYHDl0yEzoAPH5o-mmI9kD-T=d"),
+    true,
+  );
+  assert.equal(
+    isThirdPartyPublicCdn("https://v16-webapp.tiktokcdn.com/obj/tos/seg1.ts"),
+    true,
+  );
+  assert.equal(
+    isThirdPartyPublicCdn("https://o7.so279tk.cc/file/1/master.m3u8"),
+    false,
+  );
+});
+
+test("fetchValidatedSegment performs extended rate-limit retries on HTTP 429 and recovers on 3rd attempt", async () => {
+  let calls = 0;
+  const payload = new Uint8Array([0x47, 1, 2, 3]);
+  const mockFetch: typeof fetch = async () => {
+    calls++;
+    if (calls <= 2) {
+      return new Response("Too Many Requests", {
+        status: 429,
+        headers: { "retry-after": "0" },
+      });
+    }
+    return new Response(payload, {
+      status: 206,
+      headers: { "content-length": "4", "content-range": "bytes 3112-3115/10000" },
+    });
+  };
+
+  const result = await fetchValidatedSegment({
+    url: "https://lh3.googleusercontent.com/d/1AJDBu7=d",
+    headers: { range: "bytes=3112-3115" },
+    fetchFn: mockFetch,
+    onWarn: () => {},
+  });
+
+  assert.equal(calls, 3);
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.deepEqual(result.body, payload);
   }
 });

@@ -15,6 +15,7 @@ import {
 import { LacartoonsError, lacartoonsFetch } from "./client";
 import {
   extractEmbedOriginCandidates,
+  extractOkRuCandidates,
   extractTurboembedCandidates,
 } from "./extractors";
 import {
@@ -47,8 +48,10 @@ function parsePositiveInt(value: unknown): number | undefined {
 function normalizeEmbedSrc(rawSrc?: string): string | null {
   const trimmed = rawSrc?.trim() ?? "";
   if (!trimmed) return null;
-  if (trimmed.startsWith("//")) return `https:${trimmed}`;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const sanitized = trimmed.split(/["'\s<>]/)[0] ?? "";
+  if (!sanitized) return null;
+  if (sanitized.startsWith("//")) return `https:${sanitized}`;
+  if (/^https?:\/\//i.test(sanitized)) return sanitized;
   return null;
 }
 
@@ -180,7 +183,12 @@ export class GetUrl implements StrategyGetUrl {
       return await extractEmbedOriginCandidates(iframeUrl, this.fetchFn);
     }
 
-    // 3. Shared hoster extractors (voe, streamwish, vidhide, doodstream, ok.ru, etc.)
+    // 3. Classic LACartoons hoster: ok.ru / odnoklassniki.ru (HLS + MP4 fallback)
+    if (/(?:^|\/\/|(?:www|m)\.)(?:ok\.ru|odnoklassniki\.ru)\//i.test(iframeUrl)) {
+      return await extractOkRuCandidates(iframeUrl, this.fetchFn);
+    }
+
+    // 4. Shared hoster extractors (voe, streamwish, vidhide, doodstream, etc.)
     const extractor = findHosterExtractor("", iframeUrl, DEFAULT_HOSTER_EXTRACTORS);
     if (!extractor) return [];
 

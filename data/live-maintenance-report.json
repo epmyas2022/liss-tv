@@ -1,0 +1,337 @@
+{
+  "timestamp": "2026-12-13T21:57:21.696Z",
+  "catalogPath": "C:\\Users\\casti\\Desktop\\web\\liss-tv\\config\\live-catalog.default.json",
+  "output": "C:\\Users\\casti\\Desktop\\web\\liss-tv\\data\\canales.m3u",
+  "reportPath": "C:\\Users\\casti\\Desktop\\web\\liss-tv\\data\\live-maintenance-report.json",
+  "playlistsDiscovered": 83,
+  "playlistsLoaded": 83,
+  "rawCandidates": 31250,
+  "matchedCandidates": 1043,
+  "probedCandidates": 1029,
+  "catalogTotal": 153,
+  "foundTotal": 92,
+  "totalSources": 173,
+  "foundHd": 49,
+  "foundSd": 4,
+  "foundUnknownQuality": 39,
+  "keptFromPrevious": 53,
+  "replacedDead": 12,
+  "upgradedToHd": 6,
+  "missingCount": 61,
+  "missingChannels": [
+    {
+      "id": "canal-2-sv",
+      "name": "Canal 2 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "canal-4-sv",
+      "name": "Canal 4 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "canal-6-sv",
+      "name": "Canal 6 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "canal-10-sv",
+      "name": "Canal 10 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "canal-12-sv",
+      "name": "Canal 12 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "canal-33-sv",
+      "name": "Canal 33 El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "tcs-plus-sv",
+      "name": "TCS+",
+      "group": "El Salvador"
+    },
+    {
+      "id": "wow-tv-sv",
+      "name": "WOW TV El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "tvm-sv",
+      "name": "TVM El Salvador",
+      "group": "El Salvador"
+    },
+    {
+      "id": "espn-7",
+      "name": "ESPN 7",
+      "group": "Deportes"
+    },
+    {
+      "id": "espn-deportes",
+      "name": "ESPN Deportes",
+      "group": "Deportes"
+    },
+    {
+      "id": "fox-sports-2",
+      "name": "FOX Sports 2",
+      "group": "Deportes"
+    },
+    {
+      "id": "fox-sports-3",
+      "name": "FOX Sports 3",
+      "group": "Deportes"
+    },
+    {
+      "id": "fox-sports-premium",
+      "name": "FOX Sports Premium",
+      "group": "Deportes"
+    },
+    {
+      "id": "dazn-laliga",
+      "name": "DAZN LaLiga",
+      "group": "Deportes"
+    },
+    {
+      "id": "dazn-laliga-2",
+      "name": "DAZN LaLiga 2",
+      "group": "Deportes"
+    },
+    {
+      "id": "movistar-laliga",
+      "name": "M+ LaLiga TV",
+      "group": "Deportes"
+    },
+    {
+      "id": "movistar-laliga-2",
+      "name": "M+ LaLiga TV 2",
+      "group": "Deportes"
+    },
+    {
+      "id": "movistar-laliga-3",
+      "name": "M+ LaLiga TV 3",
+      "group": "Deportes"
+    },
+    {
+      "id": "laliga-hypermotion",
+      "name": "LaLiga TV Hypermotion",
+      "group": "Deportes"
+    },
+    {
+      "id": "laliga-tv-bar",
+      "name": "LaLiga TV Bar",
+      "group": "Deportes"
+    },
+    {
+      "id": "sky-sports-f1",
+      "name": "Sky Sports F1",
+      "group": "Deportes"
+    },
+    {
+      "id": "tyc-sports",
+      "name": "TyC Sports",
+      "group": "Deportes"
+    },
+    {
+      "id": "dsports-2",
+      "name": "DSports 2",
+      "group": "Deportes"
+    },
+    {
+      "id": "dsports-plus",
+      "name": "DSports+",
+      "group": "Deportes"
+    },
+    {
+      "id": "win-sports",
+      "name": "Win Sports",
+      "group": "Deportes"
+    },
+    {
+      "id": "win-sports-plus",
+      "name": "Win Sports+",
+      "group": "Deportes"
+    },
+    {
+      "id": "goltv",
+      "name": "GolTV",
+      "group": "Deportes"
+    },
+    {
+      "id": "hbo-2",
+      "name": "HBO 2",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "hbo-mundi",
+      "name": "HBO Mundi",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "multipremier",
+      "name": "Multipremier",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "tnt-novelas",
+      "name": "TNT Novelas",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "universal-premiere",
+      "name": "Universal Premiere",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "universal-cinema",
+      "name": "Universal Cinema",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "universal-action",
+      "name": "Universal Action",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "space",
+      "name": "Space",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "golden-premier",
+      "name": "Golden Premier",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "paramount-network",
+      "name": "Paramount Network",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "syfy",
+      "name": "Syfy",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "cinelatino",
+      "name": "Cinelatino",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "panico",
+      "name": "Pánico",
+      "group": "Cine y Series"
+    },
+    {
+      "id": "tlc",
+      "name": "TLC",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "hgtv",
+      "name": "HGTV",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "unimas",
+      "name": "UniMás",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "galavision",
+      "name": "Galavisión",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "e-entertainment",
+      "name": "E! Entertainment",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "el-gourmet",
+      "name": "El Gourmet",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "food-network",
+      "name": "Food Network",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "tbs",
+      "name": "TBS",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "azteca-uno",
+      "name": "Azteca Uno",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "canal-5-mx",
+      "name": "Canal 5",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "unicable",
+      "name": "Unicable",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "trutv",
+      "name": "TruTV",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "natgeo-wild",
+      "name": "Nat Geo Wild",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "discovery-world",
+      "name": "Discovery World",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "hola-tv",
+      "name": "¡Hola! TV",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "mas-chic",
+      "name": "Más Chic",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "glitz",
+      "name": "Glitz*",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "adult-swim",
+      "name": "Adult Swim",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "novelisima",
+      "name": "Novelísima",
+      "group": "Entretenimiento"
+    },
+    {
+      "id": "dreamworks",
+      "name": "DreamWorks Channel",
+      "group": "Infantiles"
+    }
+  ],
+  "durationMs": 186172,
+  "warnings": [
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits.",
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits.",
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits.",
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits.",
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits.",
+    "[github-code] GitHub API rate limit exceeded during code search (HTTP 403) (resets at 2026-12-13T21:55:15.000Z). Set GITHUB_TOKEN or pass --token to increase limits."
+  ]
+}

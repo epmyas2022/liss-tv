@@ -2,6 +2,30 @@ export const MAX_BUFFERED_SEGMENT_BYTES = 25 * 1024 * 1024;
 export const SEGMENT_CONNECT_TIMEOUT_MS = 4_000;
 export const SEGMENT_BODY_TIMEOUT_MS = 4_500;
 export const SEGMENT_RETRY_DELAYS_MS = [250] as const;
+const RATE_LIMIT_RETRY_DELAYS_MS = [1_000, 2_000] as const;
+const MAX_RETRY_AFTER_MS = 3_000;
+
+const THIRD_PARTY_PUBLIC_CDN_HOST_PATTERN =
+  /(?:^|\.)(?:tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com|googleusercontent\.com)$/i;
+
+export function isThirdPartyPublicCdn(url: string): boolean {
+  try {
+    return THIRD_PARTY_PUBLIC_CDN_HOST_PATTERN.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function resolveRateLimitDelayMs(retryAfterHeader: string | null, fallbackMs: number): number {
+  if (retryAfterHeader !== null) {
+    const trimmed = retryAfterHeader.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number.parseInt(trimmed, 10);
+      return Math.min(seconds * 1_000, MAX_RETRY_AFTER_MS);
+    }
+  }
+  return fallbackMs;
+}
 
 export type SegmentFetchResult =
   | {
@@ -235,16 +259,19 @@ export async function fetchValidatedSegment(
     onWarn = (msg) => console.warn(msg),
   } = options;
 
-  const maxRetries = retryDelaysMs.length;
+  let activeRetryDelays: readonly number[] = retryDelaysMs;
+  let pendingRetryDelayOverrideMs: number | null = null;
   let lastError: unknown = null;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= activeRetryDelays.length; attempt++) {
     if (signal?.aborted) {
       return { kind: "aborted" };
     }
 
     if (attempt > 0) {
-      const delayMs = retryDelaysMs[attempt - 1] ?? 2000;
+      const delayMs =
+        pendingRetryDelayOverrideMs ?? activeRetryDelays[attempt - 1] ?? 2000;
+      pendingRetryDelayOverrideMs = null;
       const completedWait = await waitForDelay(delayMs, signal);
       if (!completedWait) {
         return { kind: "aborted" };
@@ -278,10 +305,20 @@ export async function fetchValidatedSegment(
       }
 
       if (!res.ok && res.status !== 206) {
+        if (res.status === 429 && options.retryDelaysMs === undefined) {
+          activeRetryDelays = RATE_LIMIT_RETRY_DELAYS_MS;
+          const fallbackDelay =
+            RATE_LIMIT_RETRY_DELAYS_MS[attempt] ??
+            RATE_LIMIT_RETRY_DELAYS_MS[RATE_LIMIT_RETRY_DELAYS_MS.length - 1];
+          pendingRetryDelayOverrideMs = resolveRateLimitDelayMs(
+            res.headers.get("retry-after"),
+            fallbackDelay,
+          );
+        }
         if (res.status >= 500 || res.status === 429 || res.status === 408) {
           await res.body?.cancel().catch(() => undefined);
           onWarn(
-            `[m3u8 proxy] Transient upstream error ${res.status} on attempt ${attempt + 1}/${maxRetries + 1} for ${url}`,
+            `[m3u8 proxy] Transient upstream error ${res.status} on attempt ${attempt + 1}/${activeRetryDelays.length + 1} for ${url}`,
           );
           lastError = new Error(`Upstream returned ${res.status}`);
           continue;
@@ -340,7 +377,7 @@ export async function fetchValidatedSegment(
       lastError = err;
       const errMessage = err instanceof Error ? err.message : String(err);
       onWarn(
-        `[m3u8 proxy] ${errMessage} on attempt ${attempt + 1}/${maxRetries + 1} for ${url}`,
+        `[m3u8 proxy] ${errMessage} on attempt ${attempt + 1}/${activeRetryDelays.length + 1} for ${url}`,
       );
     } finally {
       if (connectTimeoutId !== null) clearTimeout(connectTimeoutId);

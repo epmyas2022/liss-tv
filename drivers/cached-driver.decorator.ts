@@ -2,6 +2,8 @@ import type { DriverQuery, GetUrlOptions, MovieDriver, Movies, StoredMovie, Url 
 import { get, getAllData, upsert, upsertAll } from "@/services/movie.store";
 import { resolveCachedStream } from "@/services/stream-cache.service";
 
+const INVALID_CACHED_TITLE_PATTERN = /^sinopsis$/i;
+
 export class CachedDriverDecorator implements MovieDriver {
   private readonly innerDriver: MovieDriver;
 
@@ -67,9 +69,11 @@ export class CachedDriverDecorator implements MovieDriver {
     const cached = get(this.id, link);
     const isSerie = link.includes("serie");
 
+    const normalizedCachedTitle = cached?.title?.trim() ?? "";
     const hasValidCachedTitle =
-      Boolean(cached?.title) &&
-      cached!.title!.trim().toLowerCase() !== this.name.toLowerCase();
+      Boolean(normalizedCachedTitle) &&
+      normalizedCachedTitle.toLowerCase() !== this.name.toLowerCase() &&
+      !INVALID_CACHED_TITLE_PATTERN.test(normalizedCachedTitle);
     const hasExcessiveCachedTags = (cached?.tags?.length ?? 0) > 10;
 
     if (

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   clearSegmentCache,
+  configureHlsInstance,
   createConcurrentFragmentLoader,
   createDeadSegmentRecoveryController,
   findAlternateVariantFragmentUrls,
@@ -414,4 +415,97 @@ test("dead-segment recovery triggers onDegradedStream on 2nd dead segment even w
     true,
   );
   assert.equal(degradedCalls, 1);
+});
+
+test("configureHlsInstance prefetches audio track fragments instead of main video fragments when frag.type is audio", async () => {
+  const originalFetch = globalThis.fetch;
+  clearSegmentCache();
+  const requestedUrls: string[] = [];
+  globalThis.fetch = async (input) => {
+    requestedUrls.push(String(input));
+    return new Response(new Uint8Array([0x47, 1, 2, 3]), {
+      status: 206,
+      headers: { "content-length": "4" },
+    });
+  };
+
+  try {
+    const handlers = new Map<string, (event: unknown, data: unknown) => void>();
+    const fakeInstance = {
+      levels: [
+        {
+          details: {
+            fragments: [
+              { sn: 1, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.test%2Fvideo-1.ts" },
+              { sn: 2, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.test%2Fvideo-2.ts" },
+            ],
+          },
+        },
+      ],
+      on(event: string, cb: (event: unknown, data: unknown) => void) {
+        handlers.set(event, cb);
+      },
+    };
+
+    configureHlsInstance({ instance: fakeInstance });
+
+    const onFragLoading = handlers.get("hlsFragLoading");
+    assert.ok(onFragLoading);
+    onFragLoading("hlsFragLoading", {
+      frag: {
+        sn: 1,
+        type: "audio",
+        level: 0,
+        levelDetails: {
+          fragments: [
+            { sn: 1, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.test%2Faudio-1.ts" },
+            { sn: 2, url: "/api/video/m3u8?url=https%3A%2F%2Fcdn.test%2Faudio-2.ts" },
+          ],
+        },
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(requestedUrls, [
+      "/api/video/m3u8?url=https%3A%2F%2Fcdn.test%2Faudio-2.ts",
+    ]);
+  } finally {
+    clearSegmentCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("createDeadSegmentRecoveryController restarts loading on fatal audio fragLoadError instead of letting audio stall permanently", () => {
+  const recovery = createDeadSegmentRecoveryController();
+  const startLoads: Array<number | undefined> = [];
+  const media = { currentTime: 45, duration: 1400 };
+  const fakeInstance = {
+    media,
+    startLoad: (pos?: number) => {
+      startLoads.push(pos);
+    },
+  };
+
+  // Non-fatal audio error lets hls.js run its normal retry
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadError",
+      frag: { sn: 26, type: "audio", level: 0, start: 130, duration: 5 },
+    }),
+    false,
+  );
+  assert.equal(startLoads.length, 0);
+
+  // Fatal audio error calls startLoad() so AudioStreamController exits State.ERROR without jumping video playhead
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 26, type: "audio", level: 0, start: 130, duration: 5 },
+    }),
+    true,
+  );
+  assert.equal(startLoads.length, 1);
+  assert.equal(media.currentTime, 45);
 });

@@ -268,11 +268,11 @@ describe("PoseidonHD provider strategies", () => {
       "https://www.poseidonhd2.co/pelicula/1286656/yo-soy-rocky",
     );
     assert.ok(stream.url?.includes(encodeURIComponent("https://hanerix.com/stream/1/master.m3u8")));
-    assert.ok(stream.url?.includes("directSegments=true"));
+    assert.equal(stream.url?.includes("directSegments=true"), false);
     assert.ok(
       stream.fallbackUrl?.includes(encodeURIComponent("https://hanerix.com/stream/2/master.m3u8")),
     );
-    assert.equal(stream.directSegments, true);
+    assert.equal(stream.directSegments, false);
   });
 
   it("throws PoseidonHdError when no playable sources exist and wires cleanly into registry & navigation", async () => {

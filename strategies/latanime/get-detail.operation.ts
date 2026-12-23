@@ -4,8 +4,42 @@ import { LatanimeError, latanimeFetch } from "./client";
 import { normalizeLatanimeImageUrl } from "./get-all.operation";
 import { LATANIME_BASE_URL, LATANIME_PROVIDER_ID } from "./types";
 
+const NOT_FOUND_HEADING_PATTERN = /^error\s*404\b/i;
+const SINOPSIS_HEADING_PATTERN = /^sinopsis$/i;
+const EPISODES_HEADING_PATTERN = /^lista de cap[ií]tulos\b/i;
+
 export interface LatanimeGetDetailDeps {
   fetchFn?: typeof fetch;
+}
+
+function normalizeText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function isSectionOrErrorHeading(candidate: string): boolean {
+  return (
+    !candidate ||
+    NOT_FOUND_HEADING_PATTERN.test(candidate) ||
+    SINOPSIS_HEADING_PATTERN.test(candidate) ||
+    EPISODES_HEADING_PATTERN.test(candidate)
+  );
+}
+
+function extractLatanimeDetailTitle($: cheerio.CheerioAPI): string | undefined {
+  const firstHeadingText = normalizeText($("h1, h2").first().text());
+  if (NOT_FOUND_HEADING_PATTERN.test(firstHeadingText)) {
+    return undefined;
+  }
+
+  const primaryTitle = normalizeText($("h1").first().text());
+  if (!isSectionOrErrorHeading(primaryTitle)) {
+    return primaryTitle;
+  }
+
+  return $("h2")
+    .toArray()
+    .map((el) => normalizeText($(el).text()))
+    .find((text) => !isSectionOrErrorHeading(text));
 }
 
 export function extractLatanimeSlug(link: string): string | null {
@@ -86,22 +120,22 @@ export function parseLatanimeDetail(
 ): Omit<StoredMovie, "link" | "updatedAt"> | undefined {
   const $ = cheerio.load(html);
 
-  const title = $("h2").first().text().replace(/\s+/g, " ").trim();
-  if (!title || /^error\s*404/i.test($("h1, h2").first().text().trim())) return undefined;
+  const title = extractLatanimeDetailTitle($);
+  if (!title) return undefined;
 
   const poster = normalizeLatanimeImageUrl($("img[src*='/thumbs/imagen/']").first().attr("src"));
   const backdrop =
     normalizeLatanimeImageUrl($("img[src*='/thumbs/portada/']").first().attr("src")) || poster;
   const image = poster || backdrop;
 
-  const caption = $("h2")
-    .filter((_, el) => /^sinopsis$/i.test($(el).text().trim()))
-    .first()
-    .nextAll("p")
-    .first()
-    .text()
-    .replace(/\s+/g, " ")
-    .trim();
+  const caption = normalizeText(
+    $("h2")
+      .filter((_, el) => SINOPSIS_HEADING_PATTERN.test(normalizeText($(el).text())))
+      .first()
+      .nextAll("p")
+      .first()
+      .text(),
+  );
 
   const bodyText = $("body").text().replace(/\s+/g, " ");
   const year = bodyText.match(/Estreno:[^0-9]*\d{0,2}[^0-9]*?((?:19|20)\d{2})/i)?.[1];

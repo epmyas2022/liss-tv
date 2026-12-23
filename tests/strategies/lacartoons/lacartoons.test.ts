@@ -296,6 +296,71 @@ describe("LACartoons provider strategies", () => {
     );
   });
 
+  it("sanitizes malformed iframe src attributes and extracts OK.ru HLS (hlsManifestUrl / ondemandHls) plus MP4 fallback", async () => {
+    const dirtyEpHtml = `
+      <html><body>
+        <iframe src="https://ok.ru/videoembed/1392690399817&quot; XSSMARK=&quot;1" allowfullscreen="true"></iframe>
+      </body></html>
+    `;
+    assert.deepEqual(parseLacartoonsEpisodeIframes(dirtyEpHtml), [
+      "https://ok.ru/videoembed/1392690399817",
+    ]);
+
+    const encodeOkOptions = (metadata: Record<string, unknown>) =>
+      JSON.stringify({ flashvars: { metadata: JSON.stringify(metadata) } })
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;");
+
+    const okHtmlPrimary = `<div data-module="OKVideo" data-options="${encodeOkOptions({
+      hlsManifestUrl: "https://vd592.okcdn.ru/video.m3u8?cmd=videoPlayerCdn",
+      videos: [
+        { name: "low", url: "https://vd592.okcdn.ru/?quality=low" },
+        { name: "sd", url: "https://vd592.okcdn.ru/?quality=sd" },
+      ],
+    })}"></div>`;
+
+    const okHtmlOndemandOnly = `<div data-module="OKVideo" data-options="${encodeOkOptions({
+      ondemandHls: "https://vd405.okcdn.ru/ondemand/hls4_3403.m3u8",
+      videos: [{ name: "low", url: "https://vd405.okcdn.ru/?quality=low" }],
+    })}"></div>`;
+
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://www.lacartoons.com/serie/capitulo/1?t=1") {
+        return new Response(dirtyEpHtml, { status: 200 });
+      }
+      if (url === "https://www.lacartoons.com/serie/capitulo/747?t=1") {
+        return new Response(
+          `<html><body><iframe src="https://ok.ru/videoembed/1338665011785"></iframe></body></html>`,
+          { status: 200 },
+        );
+      }
+      if (url === "https://ok.ru/videoembed/1392690399817") {
+        return new Response(okHtmlPrimary, { status: 200 });
+      }
+      if (url === "https://ok.ru/videoembed/1338665011785") {
+        return new Response(okHtmlOndemandOnly, { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const getUrl = new GetUrl({
+      fetchFn: fakeFetch,
+      healthChecker: async () => true,
+    });
+
+    const resPrimary = await getUrl.operation("/serie/capitulo/1?t=1");
+    assert.equal(resPrimary.referer, "https://ok.ru/");
+    assert.ok(resPrimary.url?.startsWith("/api/video/m3u8?url="));
+    assert.ok(resPrimary.url?.includes(encodeURIComponent("https://vd592.okcdn.ru/video.m3u8?cmd=videoPlayerCdn")));
+    assert.ok(resPrimary.fallbackUrl?.startsWith("/api/video?url="));
+    assert.ok(resPrimary.fallbackUrl?.includes(encodeURIComponent("https://vd592.okcdn.ru/?quality=sd")));
+
+    const resOndemand = await getUrl.operation("/serie/capitulo/747?t=1");
+    assert.ok(resOndemand.url?.includes(encodeURIComponent("https://vd405.okcdn.ru/ondemand/hls4_3403.m3u8")));
+    assert.ok(resOndemand.fallbackUrl?.startsWith("/api/video?url="));
+  });
+
   it("wires LACartoons into MovieContextFactory, DriverRegistry, and series-only capabilities", () => {
     const context = MovieContextFactory.driver("lacartoons");
     assert.equal(context.id, "lacartoons");

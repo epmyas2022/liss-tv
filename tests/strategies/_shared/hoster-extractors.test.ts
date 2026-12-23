@@ -7,6 +7,7 @@ import {
   VidhideExtractor,
   VimeosExtractor,
   VoeExtractor,
+  checkHlsManifestHealth,
   findHosterExtractor,
   getHosterPriority,
 } from "../../../strategies/_shared/extractors/index.ts";
@@ -393,4 +394,59 @@ test("DoodstreamExtractor resolves pass_md5 MP4 URL using redirected embed origi
     fetchFn: mockFetch,
   });
   assert.equal(blocked, null);
+});
+
+test("checkHlsManifestHealth honors #EXT-X-BYTERANGE offsets and omits Referer/Origin on lh3.googleusercontent.com segments", async () => {
+  const mediaPlaylist = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:4",
+    "#EXT-X-TARGETDURATION:7",
+    "#EXTINF:7.09,",
+    "#EXT-X-BYTERANGE:265644@5000",
+    "https://lh3.googleusercontent.com/d/1UEURFHkJXYHDl0yEzoAPH5o-mmI9kD-T=d",
+    "#EXT-X-ENDLIST",
+  ].join("\n");
+
+  // Build fake file where bytes 0..4999 are a 5000-byte PNG header and MPEG-TS starts at offset 5000
+  const fileBytes = new Uint8Array(5000 + 188 * 6);
+  fileBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  for (let p = 0; p < 6; p++) {
+    fileBytes[5000 + p * 188] = 0x47;
+  }
+
+  let segmentHeaders: Record<string, string> = {};
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers as Record<string, string> | undefined) ?? {};
+    if (url.endsWith("/video.m3u8")) {
+      return new Response(mediaPlaylist, { status: 200 });
+    }
+    if (url.includes("lh3.googleusercontent.com")) {
+      segmentHeaders = headers;
+      // Mirror Google's per-referer 429 throttle if Referer is sent!
+      if (headers.Referer || headers.referer || headers.Origin || headers.origin) {
+        return new Response("Too Many Requests", { status: 429 });
+      }
+      const rangeMatch = (headers.Range || headers.range || "").match(/bytes=(\d+)-(\d+)/);
+      const start = rangeMatch ? Number.parseInt(rangeMatch[1], 10) : 0;
+      const end = rangeMatch ? Number.parseInt(rangeMatch[2], 10) + 1 : 4096;
+      const slice = fileBytes.subarray(start, Math.min(end, fileBytes.byteLength));
+      return new Response(slice, {
+        status: 206,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  const health = await checkHlsManifestHealth(
+    "https://o7.so279tk.cc/file/1/video/video.m3u8",
+    "https://embedorigin.cc/",
+    mockFetch,
+  );
+
+  assert.equal(health.status, "healthy");
+  assert.equal(segmentHeaders.Referer, undefined);
+  assert.equal(segmentHeaders.Origin, undefined);
+  assert.match(segmentHeaders.Range ?? "", /^bytes=5000-/);
 });

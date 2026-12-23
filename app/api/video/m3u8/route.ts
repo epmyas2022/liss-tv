@@ -4,6 +4,7 @@ import { isManifestUri, rewriteManifest } from "@/utils/m3u8";
 import {
   buildSegmentResponseInit,
   fetchValidatedSegment,
+  isThirdPartyPublicCdn,
 } from "@/utils/m3u8-segment";
 import {
   getManifest,
@@ -205,13 +206,12 @@ export async function GET(req: NextRequest) {
     // ------------------------------------------------------------------
     // SEGMENT path — stream directly with native fetch, no proxy.
     // ------------------------------------------------------------------
-    const isThirdPartyPublicCdn =
-      /tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com/i.test(url);
+    const omitUpstreamReferer = isThirdPartyPublicCdn(url);
 
     const segmentHeaders: Record<string, string> = {
       "user-agent": BROWSER_UA,
       "accept-encoding": "identity",
-      ...(effectiveReferer && !isThirdPartyPublicCdn
+      ...(effectiveReferer && !omitUpstreamReferer
         ? {
             referer: effectiveReferer,
             ...(effectiveOrigin ? { origin: effectiveOrigin } : {}),

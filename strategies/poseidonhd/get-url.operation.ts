@@ -132,7 +132,7 @@ function formatPoseidonProxyUrl(stream: ResolvedPoseidonStream): string {
   if (stream.mediaType === "mp4") {
     return formatDirectVideoProxyUrl(stream.m3u8Url, stream.referer);
   }
-  return formatM3u8ProxyUrl(stream.m3u8Url, stream.referer, true);
+  return formatM3u8ProxyUrl(stream.m3u8Url, stream.referer, false);
 }
 
 export class GetUrl implements StrategyGetUrl {
@@ -262,7 +262,7 @@ export class GetUrl implements StrategyGetUrl {
       url: formatPoseidonProxyUrl(primary),
       ...(fallback ? { fallbackUrl: formatPoseidonProxyUrl(fallback) } : {}),
       referer: primary.referer,
-      directSegments: primary.mediaType === "hls",
+      directSegments: false,
     };
   }
 }
