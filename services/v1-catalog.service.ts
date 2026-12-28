@@ -233,12 +233,7 @@ export async function getCatalogPayload(
   deps: V1CatalogDeps = {},
 ): Promise<V1CatalogResponse> {
   const resolved = { ...getDefaultDeps(), ...deps };
-  const explicitRaw = asNonEmptyString(params.provider);
-  if (
-    !deps.resolveDriver &&
-    isTmdbConfigured() &&
-    (!explicitRaw || explicitRaw === TMDB_PROVIDER_ID)
-  ) {
+  if (!deps.resolveDriver && isTmdbConfigured()) {
     const tmdbCatalog = await getTmdbCatalog({
       search: asNonEmptyString(params.search),
       filter: params.filter,
