@@ -6,6 +6,7 @@ import { SeriesflixMovieBuilder } from "./seriesflix.build";
 import { LacartoonsMovieBuilder } from "./lacartoons.build";
 import { LatanimeMovieBuilder } from "./latanime.build";
 import { PeliplayhdMovieBuilder } from "./peliplayhd.build";
+import { DanimadosMovieBuilder } from "./danimados.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -17,6 +18,7 @@ export class MovieContextFactory {
     lacartoons: new LacartoonsMovieBuilder(),
     latanime: new LatanimeMovieBuilder(),
     peliplayhd: new PeliplayhdMovieBuilder(),
+    danimados: new DanimadosMovieBuilder(),
   };
 
   private constructor() {}
@@ -49,6 +51,10 @@ export class MovieContextFactory {
     return new PeliplayhdMovieBuilder().build();
   }
 
+  static createDanimadosContext(): MovieContext {
+    return new DanimadosMovieBuilder().build();
+  }
+
   static driver(
     name:
       | "gnula"
@@ -57,7 +63,8 @@ export class MovieContextFactory {
       | "seriesflix"
       | "lacartoons"
       | "latanime"
-      | "peliplayhd",
+      | "peliplayhd"
+      | "danimados",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 

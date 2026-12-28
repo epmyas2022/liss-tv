@@ -95,6 +95,7 @@ export function ProviderSelector({
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "peliplayhd", name: "PeliPlayHD" }),
     buildProviderOption({ id: "gnula", name: "Gnula" }),
+    buildProviderOption({ id: "danimados", name: "Danimados" }),
   ]);
 
   useEffect(() => {
@@ -117,6 +118,7 @@ export function ProviderSelector({
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
     buildProviderOption({ id: "peliplayhd", name: "PeliPlayHD" }),
     buildProviderOption({ id: "gnula", name: "Gnula" }),
+    buildProviderOption({ id: "danimados", name: "Danimados" }),
                                             ];
           setProviders(mapped);
 

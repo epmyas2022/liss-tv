@@ -62,6 +62,9 @@ export function inferProviderFromLink(
   if (clean.includes("latanime") || /(?:^|\/)la--/i.test(clean)) {
     return "latanime";
   }
+  if (clean.includes("danimados") || /(?:^|\/)dn--/i.test(clean)) {
+    return "danimados";
+  }
   if (clean.includes("peliplayhd") || /(?:^|\/)pph--/i.test(clean)) {
     return "peliplayhd";
   }

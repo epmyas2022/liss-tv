@@ -32,6 +32,9 @@ export class DriverRegistry {
 
       const gnulaContext = MovieContextFactory.driver("gnula");
       this.register(new CachedDriverDecorator(gnulaContext));
+
+      const danimadosContext = MovieContextFactory.driver("danimados");
+      this.register(new CachedDriverDecorator(danimadosContext));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }

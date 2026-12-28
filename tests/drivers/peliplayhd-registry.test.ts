@@ -9,7 +9,7 @@ describe("PeliPlayHD registry wiring", () => {
     assert.ok(ids.includes("peliplayhd"), "expected peliplayhd to be registered");
     assert.ok(!ids.includes("lamovie"), "expected lamovie to be removed");
     assert.ok(!ids.includes("serieskao"), "expected serieskao to be removed");
-    assert.ok(!ids.includes("danimados"), "expected danimados to be removed");
+    assert.ok(ids.includes("danimados"), "expected danimados to be registered");
     assert.ok(!ids.includes("retrotve"), "expected retrotve to be removed");
     assert.equal(inferProviderFromLink("pelicula/pph--jumanji-fx0"), "peliplayhd");
     assert.equal(inferProviderFromLink("serie/pph--halo"), "peliplayhd");
