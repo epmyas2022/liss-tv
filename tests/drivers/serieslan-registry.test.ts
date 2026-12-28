@@ -12,13 +12,8 @@ test("MovieContextFactory creates valid serieslan MovieContext", () => {
   assert(typeof context.getUrl === "function");
 });
 
-test("DriverRegistry registers serieslan driver wrapped in cache decorator", () => {
-  const driver = DriverRegistry.getDriver("serieslan");
-  assert.strictEqual(driver.id, "serieslan");
-  assert.strictEqual(driver.name, "SeriesLan");
-
+test("DriverRegistry no longer registers retired serieslan driver", () => {
   const available = DriverRegistry.getAvailableProviders();
   const found = available.find((p) => p.id === "serieslan");
-  assert(found !== undefined);
-  assert.strictEqual(found?.name, "SeriesLan");
+  assert.strictEqual(found, undefined);
 });

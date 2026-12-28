@@ -85,6 +85,22 @@ export function buildProviderInfoList(
 
 export type AlternateContentTypeInput = "movie" | "pelicula" | "serie" | "anime";
 
+export type MatchConfidence = "high" | "medium" | "rejected";
+export type MatchReason =
+  | "imdb_id"
+  | "tmdb_id"
+  | "title_year"
+  | "fuzzy"
+  | "type_mismatch"
+  | "year_mismatch"
+  | "low_score";
+
+export interface MatchClassification {
+  confidence: MatchConfidence;
+  reason: MatchReason;
+  score: number;
+}
+
 export interface AlternateProviderMatch {
   provider: string;
   providerName: string;
@@ -95,10 +111,17 @@ export interface AlternateProviderMatch {
   type: MediaType | null;
   context: Record<string, unknown> | null;
   score: number;
+  confidence?: MatchConfidence;
+  matchReason?: MatchReason;
 }
 
 export interface FindAlternateProvidersInput {
   title: string;
+  searchQuery?: string;
+  originalTitle?: string;
+  year?: string | number;
+  imdbId?: string;
+  tmdbId?: string | number;
   type?: AlternateContentTypeInput;
   excludeProvider?: string;
   season?: number | string;
@@ -172,6 +195,98 @@ function hasWordBoundaryContainment(haystack: string, needle: string): boolean {
   if (needle.length < 4) return false;
   const paddedHaystack = ` ${haystack} `;
   return paddedHaystack.includes(` ${needle} `);
+}
+
+const MEDIUM_MATCH_MIN_SCORE = 0.6;
+
+function parseYearNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1900 && value <= 2100) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const match = value.match(/\b(19\d{2}|20\d{2})\b/);
+    if (match) return Number.parseInt(match[1], 10);
+  }
+  return undefined;
+}
+
+function readNormalizedId(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    return trimmed || undefined;
+  }
+  return undefined;
+}
+
+export function classifyProviderMatch(
+  target: {
+    title: string;
+    originalTitle?: string;
+    year?: string | number;
+    type?: MediaType;
+    imdbId?: string;
+    tmdbId?: string | number;
+  },
+  candidate: {
+    title: string;
+    year?: string | number;
+    type?: MediaType;
+    context?: Record<string, unknown> | null;
+  },
+): MatchClassification {
+  if (target.type && candidate.type && target.type !== candidate.type) {
+    return { confidence: "rejected", reason: "type_mismatch", score: 0 };
+  }
+
+  const targetImdb = readNormalizedId(target.imdbId);
+  const candidateImdb = readNormalizedId(candidate.context?.imdbId ?? candidate.context?.imdb_id);
+  if (targetImdb && candidateImdb && targetImdb === candidateImdb) {
+    return { confidence: "high", reason: "imdb_id", score: 1 };
+  }
+
+  const targetTmdb = readNormalizedId(target.tmdbId);
+  const candidateTmdb = readNormalizedId(candidate.context?.tmdbId ?? candidate.context?.tmdb_id);
+  if (targetTmdb && candidateTmdb && targetTmdb === candidateTmdb) {
+    return { confidence: "high", reason: "tmdb_id", score: 1 };
+  }
+
+  const targetYear = parseYearNumber(target.year);
+  const candidateYear = parseYearNumber(candidate.year);
+  if (targetYear !== undefined && candidateYear !== undefined) {
+    if (Math.abs(targetYear - candidateYear) >= 2) {
+      return { confidence: "rejected", reason: "year_mismatch", score: 0 };
+    }
+  }
+
+  const titleCandidates = [target.title, target.originalTitle].filter(
+    (t): t is string => Boolean(t && t.trim()),
+  );
+  let bestScore = 0;
+  let exactMatch = false;
+  const normCandidate = normalizeForComparison(candidate.title);
+  for (const query of titleCandidates) {
+    const normQuery = normalizeForComparison(query);
+    if (normQuery && normCandidate && normQuery === normCandidate) {
+      exactMatch = true;
+      bestScore = 1;
+      break;
+    }
+    const score = scoreTitleMatch(query, candidate.title);
+    const reverseScore = scoreTitleMatch(candidate.title, query);
+    const bestPair = Math.max(score, reverseScore);
+    if (bestPair > bestScore) bestScore = bestPair;
+  }
+
+  if (exactMatch && (targetYear === undefined || candidateYear === undefined || Math.abs(targetYear - candidateYear) <= 1)) {
+    return { confidence: "high", reason: "title_year", score: 1 };
+  }
+
+  if (bestScore >= MEDIUM_MATCH_MIN_SCORE) {
+    return { confidence: "medium", reason: "fuzzy", score: bestScore };
+  }
+
+  return { confidence: "rejected", reason: "low_score", score: bestScore };
 }
 
 export function scoreTitleMatch(queryTitle: string, candidateTitle: string): number {
@@ -318,7 +433,8 @@ export async function findAlternateProviders(
   input: FindAlternateProvidersInput,
   deps: CrossProviderDeps = {},
 ): Promise<FindAlternateProvidersResult> {
-  const query = cleanSearchTitle(input.title);
+  const query = cleanSearchTitle(input.searchQuery ?? input.title);
+  const matchTitle = cleanSearchTitle(input.title);
   if (!query) {
     return { query: "", alternatives: [] };
   }
@@ -354,19 +470,53 @@ export async function findAlternateProviders(
 
       let bestItem: MediaItem | null = null;
       let bestScore = 0;
+      let bestClassification: MatchClassification | undefined;
+      const strictMode =
+        input.year !== undefined ||
+        input.imdbId !== undefined ||
+        input.tmdbId !== undefined ||
+        input.originalTitle !== undefined;
 
       for (const item of movies) {
         if (!item.link || !item.title) continue;
         if (!isCompatibleItemType(item, expectedType)) continue;
 
-        const score = scoreTitleMatch(query, item.title);
-        if (score > bestScore) {
-          bestScore = score;
-          bestItem = item;
+        if (strictMode) {
+          const classification = classifyProviderMatch(
+            {
+              title: matchTitle,
+              originalTitle: input.originalTitle,
+              year: input.year,
+              type: expectedType,
+              imdbId: input.imdbId,
+              tmdbId: input.tmdbId,
+            },
+            {
+              title: item.title,
+              year: item.year,
+              type: item.type ?? expectedType,
+              context: item.context ?? null,
+            },
+          );
+          if (classification.confidence === "rejected") continue;
+          const rankBonus = classification.confidence === "high" ? 1 : 0;
+          const effectiveScore = rankBonus + classification.score;
+          const bestBonus = bestClassification?.confidence === "high" ? 1 : 0;
+          if (!bestClassification || effectiveScore > bestBonus + bestScore) {
+            bestScore = classification.score;
+            bestItem = item;
+            bestClassification = classification;
+          }
+        } else {
+          const score = scoreTitleMatch(query, item.title);
+          if (score > bestScore) {
+            bestScore = score;
+            bestItem = item;
+          }
         }
       }
 
-      if (!bestItem || bestScore < MIN_TITLE_MATCH_SCORE) return null;
+      if (!bestItem || (!strictMode && bestScore < MIN_TITLE_MATCH_SCORE)) return null;
 
       return {
         provider: providerInfo.id,
@@ -378,6 +528,12 @@ export async function findAlternateProviders(
         type: bestItem.type ?? expectedType ?? null,
         context: bestItem.context ?? null,
         score: bestScore,
+        ...(bestClassification
+          ? {
+              confidence: bestClassification.confidence,
+              matchReason: bestClassification.reason,
+            }
+          : {}),
       };
     }),
   );

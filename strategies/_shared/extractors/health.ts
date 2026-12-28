@@ -7,8 +7,9 @@ const MANIFEST_HEALTH_TIMEOUT_MS = 3_500;
 const SEGMENT_SAMPLE_TIMEOUT_MS = 2_500;
 const SEGMENT_SAMPLE_MAX_BYTES = 4_096;
 const MIN_VALID_SEGMENT_BYTES = 188;
+// Match BROWSER_UA in utils/browser.ts so health checks match /api/video/m3u8 on UA-bound CDNs
 const DESKTOP_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 export type StreamHealthStatus = "healthy" | "transient_failure" | "dead";
 

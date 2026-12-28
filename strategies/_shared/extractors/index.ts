@@ -49,6 +49,19 @@ export {
   extractVidhideCandidates,
   extractVidhideM3u8,
 } from "./vidhide.extractor";
+export {
+  DroploadExtractor,
+  extractDroploadM3u8,
+} from "./dropload.extractor";
+export {
+  SupervideoExtractor,
+  extractSupervideoM3u8,
+} from "./supervideo.extractor";
+export {
+  FastreamExtractor,
+  extractFastreamCandidates,
+  extractFastreamM3u8,
+} from "./fastream.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new StreamwishExtractor(),

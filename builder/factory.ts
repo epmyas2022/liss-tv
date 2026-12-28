@@ -13,6 +13,8 @@ import { SeriesflixMovieBuilder } from "./seriesflix.build";
 import { LacartoonsMovieBuilder } from "./lacartoons.build";
 import { LatanimeMovieBuilder } from "./latanime.build";
 import { Cuevana3MovieBuilder } from "./cuevana3.build";
+import { RetrotveMovieBuilder } from "./retrotve.build";
+import { PeliplayhdMovieBuilder } from "./peliplayhd.build";
 import type { MovieBuilder } from "@/types/movie";
 
 export class MovieContextFactory {
@@ -31,6 +33,8 @@ export class MovieContextFactory {
     lacartoons: new LacartoonsMovieBuilder(),
     latanime: new LatanimeMovieBuilder(),
     cuevana3: new Cuevana3MovieBuilder(),
+    retrotve: new RetrotveMovieBuilder(),
+    peliplayhd: new PeliplayhdMovieBuilder(),
   };
 
   private constructor() {}
@@ -87,6 +91,14 @@ export class MovieContextFactory {
     return new LatanimeMovieBuilder().build();
   }
 
+  static createRetrotveContext(): MovieContext {
+    return new RetrotveMovieBuilder().build();
+  }
+
+  static createPeliplayhdContext(): MovieContext {
+    return new PeliplayhdMovieBuilder().build();
+  }
+
   static driver(
     name:
       | "solo-latino"
@@ -102,7 +114,9 @@ export class MovieContextFactory {
       | "seriesflix"
       | "lacartoons"
       | "latanime"
-      | "cuevana3",
+      | "cuevana3"
+      | "retrotve"
+      | "peliplayhd",
   ): MovieContext {
     const builder = MovieContextFactory.providers[name];
 

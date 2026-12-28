@@ -6,13 +6,13 @@ import { upsert, remove } from "../../services/movie.store.ts";
 import type { MovieDriver } from "../../types/movie.ts";
 
 test("getDetails forwards explicit providerId to driver resolution", async () => {
-  const originalCuevana3 = DriverRegistry.getDriver("cuevana3");
+  const originalPeliplayhd = DriverRegistry.getDriver("peliplayhd");
   const originalDefault = DriverRegistry.getDriver("poseidonhd");
   let requestedLink: string | undefined;
 
-  const mockCuevana3: MovieDriver = {
-    id: "cuevana3",
-    name: "Cuevana 3",
+  const mockPeliplayhd: MovieDriver = {
+    id: "peliplayhd",
+    name: "PeliPlayHD",
     async getAll() {
       return { movies: [], lastPageNumber: 1 };
     },
@@ -20,9 +20,9 @@ test("getDetails forwards explicit providerId to driver resolution", async () =>
       requestedLink = link;
       return {
         link,
-        title: "Clayface",
-        image: "https://image.tmdb.org/t/p/w500/clayface.jpg",
-        provider: "cuevana3",
+        title: "The Batman",
+        image: "https://image.tmdb.org/t/p/w500/batman.jpg",
+        provider: "peliplayhd",
         type: "movie",
         updatedAt: new Date().toISOString(),
       };
@@ -46,15 +46,15 @@ test("getDetails forwards explicit providerId to driver resolution", async () =>
     },
   };
 
-  DriverRegistry.register(mockCuevana3);
+  DriverRegistry.register(mockPeliplayhd);
   DriverRegistry.register(mockDefault);
   try {
-    const detail = await getDetails("pelicula/cv3--clayface", "cuevana3");
+    const detail = await getDetails("/pelicula/pph--the-batman", "peliplayhd");
     assert(detail !== undefined);
-    assert.strictEqual(detail.provider, "cuevana3");
-    assert.strictEqual(requestedLink, "pelicula/cv3--clayface");
+    assert.strictEqual(detail.provider, "peliplayhd");
+    assert.strictEqual(requestedLink, "/pelicula/pph--the-batman");
   } finally {
-    DriverRegistry.register(originalCuevana3);
+    DriverRegistry.register(originalPeliplayhd);
     DriverRegistry.register(originalDefault);
   }
 });

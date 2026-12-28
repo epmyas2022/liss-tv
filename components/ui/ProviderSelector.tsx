@@ -89,12 +89,11 @@ export function ProviderSelector({
 
   const [providers, setProviders] = useState<ProviderOption[]>([
     buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
-    buildProviderOption({ id: "cuevana3", name: "Cuevana 3" }),
     buildProviderOption({ id: "seriesflix", name: "SeriesFlix" }),
     buildProviderOption({ id: "lacartoons", name: "LACartoons" }),
     buildProviderOption({ id: "latanime", name: "Latanime" }),
     buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-    buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
+    buildProviderOption({ id: "peliplayhd", name: "PeliPlayHD" }),
   ]);
 
   useEffect(() => {
@@ -111,13 +110,12 @@ export function ProviderSelector({
               ? available.map(buildProviderOption)
               : [
                   buildProviderOption({ id: "poseidonhd", name: "PoseidonHD" }),
-                  buildProviderOption({ id: "cuevana3", name: "Cuevana 3" }),
-                  buildProviderOption({ id: "seriesflix", name: "SeriesFlix" }),
+                                buildProviderOption({ id: "seriesflix", name: "SeriesFlix" }),
                   buildProviderOption({ id: "lacartoons", name: "LACartoons" }),
                   buildProviderOption({ id: "latanime", name: "Latanime" }),
                   buildProviderOption({ id: "pelis182", name: "Pelis182" }),
-                  buildProviderOption({ id: "serieslan", name: "SeriesLan" }),
-                ];
+    buildProviderOption({ id: "peliplayhd", name: "PeliPlayHD" }),
+                                            ];
           setProviders(mapped);
 
           // If the currently active provider is disabled or no longer registered, auto-switch to first available enabled provider

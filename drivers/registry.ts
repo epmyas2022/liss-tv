@@ -15,9 +15,6 @@ export class DriverRegistry {
       const poseidonhdContext = MovieContextFactory.driver("poseidonhd");
       this.register(new CachedDriverDecorator(poseidonhdContext));
 
-      const cuevana3Context = MovieContextFactory.driver("cuevana3");
-      this.register(new CachedDriverDecorator(cuevana3Context));
-
       const seriesflixContext = MovieContextFactory.driver("seriesflix");
       this.register(new CachedDriverDecorator(seriesflixContext));
 
@@ -30,8 +27,8 @@ export class DriverRegistry {
       const pelis182Context = MovieContextFactory.driver("pelis182");
       this.register(new CachedDriverDecorator(pelis182Context));
 
-      const serieslanContext = MovieContextFactory.driver("serieslan");
-      this.register(new CachedDriverDecorator(serieslanContext));
+      const peliplayhdContext = MovieContextFactory.driver("peliplayhd");
+      this.register(new CachedDriverDecorator(peliplayhdContext));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }

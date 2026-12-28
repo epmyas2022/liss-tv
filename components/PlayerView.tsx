@@ -180,12 +180,31 @@ export function PlayerView() {
             ? "serie"
             : "movie";
 
+        const tmdbIdRaw =
+          preview.context?.tmdbId ?? preview.link.match(/tmdb--(\d+)/i)?.[1];
+        const tmdbId =
+          typeof tmdbIdRaw === "number"
+            ? tmdbIdRaw
+            : typeof tmdbIdRaw === "string" && /^\d+$/.test(tmdbIdRaw)
+              ? Number.parseInt(tmdbIdRaw, 10)
+              : undefined;
+
         const result = await findAlternateProvidersAction({
           title: preview.title,
           type: inferredType,
           excludeProvider: currentProvider,
           season,
           episode,
+          ...(tmdbId !== undefined ? { tmdbId } : {}),
+          ...(typeof preview.context?.originalTitle === "string"
+            ? { originalTitle: preview.context.originalTitle }
+            : {}),
+          ...(typeof preview.context?.year === "string" || typeof preview.context?.year === "number"
+            ? { year: preview.context.year }
+            : {}),
+          ...(typeof preview.context?.imdbId === "string"
+            ? { imdbId: preview.context.imdbId }
+            : {}),
         });
 
         if (searchRequestIdRef.current !== requestId) return;

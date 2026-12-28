@@ -380,13 +380,13 @@ describe("Cuevana3 provider strategies", () => {
     assert.equal(voeProbed, false);
   });
 
-  it("registers cuevana3 in MovieContextFactory, DriverRegistry, and inferProviderFromLink and unregisters pelisforte", () => {
+  it("builds cuevana3 context in MovieContextFactory and infers legacy links", () => {
     const ctx = MovieContextFactory.driver("cuevana3");
     assert.equal(ctx.id, "cuevana3");
     assert.equal(ctx.name, "Cuevana 3");
 
     const availableIds = DriverRegistry.getAvailableProviders().map((p) => p.id);
-    assert.ok(availableIds.includes("cuevana3"));
+    assert.equal(availableIds.includes("cuevana3"), false);
     assert.equal(availableIds.includes("pelisforte"), false);
 
     assert.equal(inferProviderFromLink("/pelicula/cv3--clayface"), "cuevana3");

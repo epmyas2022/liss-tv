@@ -4,6 +4,17 @@ import {
   buildProviderInfoList,
   resolveAlternateStream,
 } from "@/services/cross-provider.service";
+import {
+  getTmdbCatalog,
+  getTmdbDetail,
+  isTmdbConfigured,
+  parseTmdbLink,
+  TMDB_PROVIDER_ID,
+} from "@/services/tmdb.service";
+import {
+  resolveTmdbStream,
+  TmdbNoPlayableSourceError,
+} from "@/services/tmdb-source-resolver.service";
 import { findProviderBySlugOrLink, get, getAny } from "@/services/movie.store";
 import type { GetUrlOptions, MovieDriver, StoredMovie } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/utils";
@@ -222,6 +233,27 @@ export async function getCatalogPayload(
   deps: V1CatalogDeps = {},
 ): Promise<V1CatalogResponse> {
   const resolved = { ...getDefaultDeps(), ...deps };
+  const explicitRaw = asNonEmptyString(params.provider);
+  if (
+    !deps.resolveDriver &&
+    isTmdbConfigured() &&
+    (!explicitRaw || explicitRaw === TMDB_PROVIDER_ID)
+  ) {
+    const tmdbCatalog = await getTmdbCatalog({
+      search: asNonEmptyString(params.search),
+      filter: params.filter,
+      page: params.page,
+    });
+    return {
+      provider: TMDB_PROVIDER_ID,
+      lastPageNumber: tmdbCatalog.lastPageNumber ?? 1,
+      hasMore: tmdbCatalog.hasMore ?? params.page < (tmdbCatalog.lastPageNumber ?? 1),
+      items: (tmdbCatalog.movies ?? []).map((item) =>
+        mapMediaItem(item, TMDB_PROVIDER_ID),
+      ),
+    };
+  }
+
   const providers = buildProviderInfoList(resolved.getAvailableProviders());
   const explicitProvider = assertKnownProviderIfExplicit(
     asNonEmptyString(params.provider),
@@ -337,6 +369,12 @@ export async function getDetailPayload(
   },
   deps: V1CatalogDeps = {},
 ): Promise<V1MediaDetail> {
+  const tmdbTarget = parseTmdbLink(params.link);
+  if (tmdbTarget && !deps.resolveDriver && isTmdbConfigured()) {
+    const tmdbDetail = await getTmdbDetail(tmdbTarget.type, tmdbTarget.tmdbId);
+    return mapDetailResponse(params.link, TMDB_PROVIDER_ID, tmdbDetail);
+  }
+
   const resolved = { ...getDefaultDeps(), ...deps };
   const providers = buildProviderInfoList(resolved.getAvailableProviders());
   const explicitProvider = assertKnownProviderIfExplicit(
@@ -490,6 +528,63 @@ export async function getStreamPayload(
   },
   deps: V1CatalogDeps = {},
 ): Promise<V1StreamResponse> {
+  const tmdbTarget = parseTmdbLink(input.link);
+  if (tmdbTarget && !deps.resolveDriver && isTmdbConfigured()) {
+    const hashMatch = input.link.match(/#s(\d+)-e(\d+)/i);
+    const seasonRaw =
+      input.season ??
+      input.detailContext?.season ??
+      input.params?.season ??
+      hashMatch?.[1];
+    const episodeRaw =
+      input.episode ??
+      input.detailContext?.episode ??
+      input.params?.episode ??
+      hashMatch?.[2];
+    const season = seasonRaw !== undefined ? Number(seasonRaw) : undefined;
+    const episode = episodeRaw !== undefined ? Number(episodeRaw) : undefined;
+    try {
+      const source = await executeWithTimeout(
+        resolveTmdbStream({
+          type: tmdbTarget.type,
+          tmdbId: tmdbTarget.tmdbId,
+          ...(season !== undefined && Number.isFinite(season) ? { season } : {}),
+          ...(episode !== undefined && Number.isFinite(episode) ? { episode } : {}),
+          preferredProvider:
+            asNonEmptyString(input.params?.preferredProvider) ??
+            asNonEmptyString(input.detailContext?.preferredProvider),
+          preferredLink:
+            asNonEmptyString(input.params?.preferredLink) ??
+            asNonEmptyString(input.detailContext?.preferredLink),
+          language: input.language,
+          serverId: input.serverId,
+        }),
+        deps.streamTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS,
+        new V1ApiError(504, "UPSTREAM_ERROR", "Tiempo agotado al obtener el video"),
+      );
+      if (!source.url) {
+        throw new V1ApiError(422, "STREAM_UNAVAILABLE", "No se pudo resolver ninguna fuente reproducible");
+      }
+      return {
+        url: source.url,
+        fallbackUrl: source.fallbackUrl ?? null,
+        headers: source.headers ?? {},
+        directSegments: Boolean(source.directSegments),
+        referer: source.referer ?? source.headers?.Referer ?? null,
+      };
+    } catch (err) {
+      if (err instanceof V1ApiError) throw err;
+      if (err instanceof TmdbNoPlayableSourceError) {
+        throw new V1ApiError(422, "STREAM_UNAVAILABLE", err.message);
+      }
+      throw new V1ApiError(
+        502,
+        "UPSTREAM_ERROR",
+        err instanceof Error ? err.message : "Error al resolver el video",
+      );
+    }
+  }
+
   const resolved = { ...getDefaultDeps(), ...deps };
   const providers = buildProviderInfoList(resolved.getAvailableProviders());
 

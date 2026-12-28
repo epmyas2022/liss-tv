@@ -62,6 +62,15 @@ export function inferProviderFromLink(
   if (clean.includes("latanime") || /(?:^|\/)la--/i.test(clean)) {
     return "latanime";
   }
+  if (clean.includes("peliplayhd") || /(?:^|\/)pph--/i.test(clean)) {
+    return "peliplayhd";
+  }
+  if (/(?:^|\/)tmdb--\d+/i.test(clean)) {
+    return "tmdb";
+  }
+  if (clean.includes("retrotve") || /(?:^|\/)rtv--/i.test(clean)) {
+    return "retrotve";
+  }
   if (
     clean.includes("megadede") ||
     clean.includes("/vidurl/") ||
@@ -110,8 +119,13 @@ export function getPlayerHref(link: string): string {
     return `/${parts.join("/")}${querySuffix}`;
   }
 
-  if (parts[0] === "pelicula" || parts[0] === "serie" || parts[0] === "anime") {
-    const type = parts[0] === "anime" ? "serie" : parts[0];
+  if (
+    parts[0] === "pelicula" ||
+    parts[0] === "serie" ||
+    parts[0] === "anime" ||
+    parts[0] === "film"
+  ) {
+    const type = parts[0] === "anime" ? "serie" : parts[0] === "film" ? "pelicula" : parts[0];
     const slug = parts[1] || "";
     return `/${type}/${slug}/player${querySuffix}`;
   }
