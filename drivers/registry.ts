@@ -29,6 +29,9 @@ export class DriverRegistry {
 
       const peliplayhdContext = MovieContextFactory.driver("peliplayhd");
       this.register(new CachedDriverDecorator(peliplayhdContext));
+
+      const gnulaContext = MovieContextFactory.driver("gnula");
+      this.register(new CachedDriverDecorator(gnulaContext));
     } catch (err) {
       console.warn("[DriverRegistry] Warning initializing built-in drivers:", err);
     }

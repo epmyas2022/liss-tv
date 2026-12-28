@@ -129,8 +129,8 @@ test("GET /api/v1/providers returns capability flags and resolves activeProvider
     assert.equal(disabledCinecalidadPayload.activeProvider, "poseidonhd");
     const removedSeriesmetroPayload = getProvidersPayload("seriesmetro");
     assert.equal(removedSeriesmetroPayload.activeProvider, "poseidonhd");
-    const removedGnulaPayload = getProvidersPayload("gnula");
-    assert.equal(removedGnulaPayload.activeProvider, "poseidonhd");
+    const activeGnulaPayload = getProvidersPayload("gnula");
+    assert.equal(activeGnulaPayload.activeProvider, "gnula");
     const removedPelisfortePayload = getProvidersPayload("pelisforte");
     assert.equal(removedPelisfortePayload.activeProvider, "poseidonhd");
     const removedCuevana3Payload = getProvidersPayload("cuevana3");
