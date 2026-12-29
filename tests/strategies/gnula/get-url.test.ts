@@ -667,3 +667,59 @@ test("GetUrl falls back to alternative language when Latino language only has de
   assert.strictEqual(result.url, expectedProxyUrl("https://s1.savefiles.com/sub-alive.m3u8"));
   assert.strictEqual(result.headers?.Referer, "https://ww3.gnulahd.nu/");
 });
+
+test("GetUrl falls back to shared VidaraExtractor when gnula vdResolve is missing or returns aviso.mp4 (Dexter 8x08 case)", async () => {
+  const pageHtml = `
+    <html>
+      <script>
+        var _gnrdPid = 140508;
+        var _gnrdTok = "tok_dexter_8x08";
+      </script>
+    </html>
+  `;
+
+  const payload = {
+    langs: [
+      {
+        label: "Latino",
+        servers: [
+          { title: "Servidor 1", src: "https://vidara.to/e/tkQiYbs6NNstL" },
+        ],
+      },
+    ],
+  };
+  const jsonStr = JSON.stringify(payload);
+  const key = [103, 78, 55, 100];
+  const encoded = Buffer.from(jsonStr, "utf-8").map((byte, i) => byte ^ key[i & 3]);
+  const packedBase64 = Buffer.from(encoded).toString("base64");
+
+  const mockFetch: GnulaMockFetch = async (url: string) => {
+    if (url.includes("dexter-8x08")) {
+      return new Response(pageHtml, { status: 200 });
+    }
+    if (url.includes("/wp-json/gnrd/v1/player")) {
+      return new Response(JSON.stringify({ p: packedBase64 }), { status: 200 });
+    }
+    if (url === "https://vidara.to/api/stream") {
+      return new Response(
+        JSON.stringify({ streaming_url: "https://s14.97bf1.com/hls/dexter8x08/master.m3u8" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.includes("master.m3u8")) {
+      return new Response("#EXTM3U\n#EXTINF:6,\nseg1.ts\n", { status: 200 });
+    }
+    if (url.includes("seg1.ts")) {
+      return new Response(Buffer.alloc(512), {
+        status: 206,
+        headers: { "content-type": "video/mp2t" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  };
+
+  const getUrl = new GetUrl(mockFetch);
+  const result = await getUrl.operation("/dexter-8x08/");
+  assert.ok(result.url?.includes(encodeURIComponent("https://s14.97bf1.com/hls/dexter8x08/master.m3u8")));
+  assert.ok(result.url?.includes(encodeURIComponent("https://vidara.to/")));
+});

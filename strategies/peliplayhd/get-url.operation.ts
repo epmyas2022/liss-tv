@@ -1,8 +1,16 @@
 import type { GetUrlOptions, StrategyGetUrl, Url } from "@/types/movie";
 import {
+  DEFAULT_HOSTER_EXTRACTORS,
   FastreamExtractor,
+  checkDirectVideoHealth,
   checkHlsManifestHealth,
+  extractHosterCandidateUrls,
+  findHosterExtractor,
+  formatDirectVideoProxyUrl,
   formatM3u8ProxyUrl,
+  type DetailedStreamHealthChecker,
+  type HosterExtractor,
+  type HosterMediaType,
 } from "@/strategies/_shared/extractors/index";
 import { PeliplayhdError, peliplayhdFetch } from "./client";
 import { extractPeliplayhdRoute, toPeliplayhdUpstreamPath } from "./get-detail.operation";
@@ -11,6 +19,8 @@ import { PELIPLAYHD_BASE_URL, PELIPLAYHD_PROVIDER_ID } from "./types";
 export interface PeliplayhdGetUrlDeps {
   fetchFn?: typeof fetch;
   extractor?: FastreamExtractor;
+  extractors?: readonly HosterExtractor[];
+  healthChecker?: DetailedStreamHealthChecker;
 }
 
 export function extractTrembedUrls(html: string): string[] {
@@ -44,13 +54,28 @@ function toPositiveInt(value: unknown): number | undefined {
   return undefined;
 }
 
+interface ResolvedPeliplayhdStream {
+  streamUrl: string;
+  referer: string;
+  mediaType: HosterMediaType;
+}
+
+function formatPeliplayhdProxyUrl(entry: ResolvedPeliplayhdStream): string {
+  if (entry.mediaType === "mp4") {
+    return formatDirectVideoProxyUrl(entry.streamUrl, entry.referer);
+  }
+  return formatM3u8ProxyUrl(entry.streamUrl, entry.referer);
+}
+
 export class GetUrl implements StrategyGetUrl {
   private readonly fetchFn: typeof fetch;
-  private readonly extractor: FastreamExtractor;
+  private readonly extractors: readonly HosterExtractor[];
+  private readonly healthChecker?: DetailedStreamHealthChecker;
 
   constructor(deps: PeliplayhdGetUrlDeps = {}) {
     this.fetchFn = deps.fetchFn ?? fetch;
-    this.extractor = deps.extractor ?? new FastreamExtractor();
+    this.extractors = deps.extractors ?? (deps.extractor ? [deps.extractor] : DEFAULT_HOSTER_EXTRACTORS);
+    this.healthChecker = deps.healthChecker;
   }
 
   private resolveTargetPageUrl(path: string, options?: GetUrlOptions): string {
@@ -91,7 +116,7 @@ export class GetUrl implements StrategyGetUrl {
       );
     }
 
-    const resolved: { m3u8Url: string; referer: string }[] = [];
+    const resolved: ResolvedPeliplayhdStream[] = [];
     for (const trembedUrl of trembeds) {
       if (resolved.length >= 2) break;
       try {
@@ -100,21 +125,31 @@ export class GetUrl implements StrategyGetUrl {
           fetchFn: this.fetchFn,
         });
         const embedUrl = extractIframeSrcFromHtml(wrapperHtml);
-        if (!embedUrl || !this.extractor.canHandle("", embedUrl)) continue;
+        if (!embedUrl) continue;
 
-        const candidates = await this.extractor.extractCandidates(embedUrl, {
+        const extractor = findHosterExtractor("", embedUrl, this.extractors);
+        if (!extractor) continue;
+
+        const candidates = await extractHosterCandidateUrls(extractor, embedUrl, {
           referer: `${PELIPLAYHD_BASE_URL}/`,
           fetchFn: this.fetchFn,
         });
         if (candidates.length === 0) continue;
 
+        const mediaType: HosterMediaType = extractor.mediaType ?? "hls";
+        const checkHealth: DetailedStreamHealthChecker =
+          this.healthChecker ??
+          (mediaType === "mp4"
+            ? (videoUrl, ref) => checkDirectVideoHealth(videoUrl, ref, this.fetchFn)
+            : (m3u8Url, ref) => checkHlsManifestHealth(m3u8Url, ref, this.fetchFn));
         const embedOrigin = `${new URL(embedUrl).origin}/`;
-        for (const m3u8Url of candidates) {
-          const health = await checkHlsManifestHealth(m3u8Url, embedOrigin, this.fetchFn);
+        for (const streamUrl of candidates) {
+          const health = await checkHealth(streamUrl, embedOrigin);
           if (health.status === "healthy" || health.status === "transient_failure") {
             resolved.push({
-              m3u8Url,
+              streamUrl,
               referer: health.effectiveReferer ?? embedOrigin,
+              mediaType,
             });
             break;
           }
@@ -135,9 +170,10 @@ export class GetUrl implements StrategyGetUrl {
     const secondary = resolved[1];
 
     return {
-      url: formatM3u8ProxyUrl(primary.m3u8Url, primary.referer),
-      fallbackUrl: secondary ? formatM3u8ProxyUrl(secondary.m3u8Url, secondary.referer) : undefined,
+      url: formatPeliplayhdProxyUrl(primary),
+      fallbackUrl: secondary ? formatPeliplayhdProxyUrl(secondary) : undefined,
       directSegments: false,
+      referer: primary.referer,
       headers: {
         Referer: primary.referer,
       },

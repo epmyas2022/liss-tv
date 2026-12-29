@@ -1,6 +1,18 @@
 import * as cheerio from "cheerio";
 import type { GetUrlOptions, StrategyGetUrl, Url } from "@/types/movie";
 import { persistManifestContent } from "@/services/stream-cache.service";
+import {
+  DEFAULT_HOSTER_EXTRACTORS,
+  checkDirectVideoHealth,
+  checkHlsManifestHealth,
+  extractHosterCandidateUrls,
+  findHosterExtractor,
+  formatDirectVideoProxyUrl,
+  formatM3u8ProxyUrl,
+  type DetailedStreamHealthChecker,
+  type HosterExtractor,
+  type HosterMediaType,
+} from "@/strategies/_shared/extractors/index";
 import { gnulaFetch, GNULA_BASE_URL, GnulaError } from "./client";
 
 const DEFAULT_X_GN_SCR = "1920x1080|1920x1040|1920x969|1|0|0|8|8|24|0|1|hw";
@@ -193,11 +205,92 @@ function buildProxyUrl(streamUrl: string, referer: string, directSegments = true
   return `/api/video/m3u8?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(referer)}${manifestParam}${directParam}`;
 }
 
+export interface GnulaGetUrlDeps {
+  extractors?: readonly HosterExtractor[];
+  rawFetchFn?: typeof fetch;
+  healthChecker?: DetailedStreamHealthChecker;
+}
+
+interface ResolvedGnulaStream {
+  proxyUrl: string;
+  referer: string;
+  directSegments: boolean;
+}
+
+function resolveEmbedOrigin(embedUrl: string, fallback: string): string {
+  try {
+    return `${new URL(embedUrl).origin}/`;
+  } catch {
+    return fallback;
+  }
+}
+
 export class GetUrl implements StrategyGetUrl {
   private readonly fetchFn: typeof gnulaFetch;
+  private readonly extractors: readonly HosterExtractor[];
+  private readonly rawFetchFn: typeof fetch;
+  private readonly healthChecker?: DetailedStreamHealthChecker;
 
-  constructor(fetchFn: typeof gnulaFetch = gnulaFetch) {
+  constructor(fetchFn: typeof gnulaFetch = gnulaFetch, deps?: GnulaGetUrlDeps) {
     this.fetchFn = fetchFn;
+    this.extractors = deps?.extractors ?? DEFAULT_HOSTER_EXTRACTORS;
+    this.healthChecker = deps?.healthChecker;
+    if (deps?.rawFetchFn) {
+      this.rawFetchFn = deps.rawFetchFn;
+    } else if (fetchFn !== gnulaFetch) {
+      this.rawFetchFn = (async (input, init) =>
+        (await fetchFn(
+          String(input),
+          init as Parameters<typeof gnulaFetch>[1],
+        )) as unknown as globalThis.Response) as typeof fetch;
+    } else {
+      this.rawFetchFn = fetch;
+    }
+  }
+
+  private async trySharedHosterFallback(
+    server: GnulaServer,
+    fallbackReferer: string,
+  ): Promise<ResolvedGnulaStream | null> {
+    const extractor = findHosterExtractor(server.title, server.src, this.extractors);
+    if (!extractor) return null;
+
+    const embedOrigin = resolveEmbedOrigin(server.src, fallbackReferer);
+    const mediaType: HosterMediaType = extractor.mediaType ?? "hls";
+    const candidates = await extractHosterCandidateUrls(extractor, server.src, {
+      referer: embedOrigin,
+      fetchFn: this.rawFetchFn,
+    });
+    if (candidates.length === 0) return null;
+
+    const checkHealth: DetailedStreamHealthChecker =
+      this.healthChecker ??
+      (mediaType === "mp4"
+        ? (videoUrl, ref) => checkDirectVideoHealth(videoUrl, ref, this.rawFetchFn)
+        : (m3u8Url, ref) => checkHlsManifestHealth(m3u8Url, ref, this.rawFetchFn));
+
+    let transientCandidate: ResolvedGnulaStream | null = null;
+    for (const candidateUrl of candidates) {
+      const health = await checkHealth(candidateUrl, embedOrigin);
+      const effectiveReferer = health.effectiveReferer || embedOrigin;
+      const proxyUrl =
+        mediaType === "mp4"
+          ? formatDirectVideoProxyUrl(candidateUrl, effectiveReferer)
+          : formatM3u8ProxyUrl(candidateUrl, effectiveReferer, false);
+
+      if (health.status === "healthy") {
+        return { proxyUrl, referer: effectiveReferer, directSegments: false };
+      }
+      if (health.status === "transient_failure" && !transientCandidate) {
+        transientCandidate = {
+          proxyUrl,
+          referer: effectiveReferer,
+          directSegments: false,
+        };
+      }
+    }
+
+    return transientCandidate;
   }
 
   async operation(path: string, options?: GetUrlOptions): Promise<Url> {
@@ -287,7 +380,14 @@ export class GetUrl implements StrategyGetUrl {
       ...langs.filter((l) => l !== primaryLang),
     ];
 
-    const resolvedStreams: string[] = [];
+    const resolvedStreams: ResolvedGnulaStream[] = [];
+    const pushGnulaStream = (rawUrl: string) => {
+      resolvedStreams.push({
+        proxyUrl: buildProxyUrl(rawUrl, GNULA_BASE_URL, true),
+        referer: GNULA_BASE_URL,
+        directSegments: true,
+      });
+    };
 
     // 4. Cascade resolution to direct M3U8 across available languages
     for (const lang of orderedLangs) {
@@ -297,6 +397,8 @@ export class GetUrl implements StrategyGetUrl {
       );
 
       for (const server of sortedServers) {
+        const beforeCount = resolvedStreams.length;
+
         // 4.1 Vidara Resolver
         const vidara = extractVidaraInfo(server.src);
         if (vidara && tokens.vdResolve) {
@@ -324,7 +426,7 @@ export class GetUrl implements StrategyGetUrl {
 
               if (!isAviso) {
                 if (jsonMaster) {
-                  resolvedStreams.push(jsonMaster);
+                  pushGnulaStream(jsonMaster);
                 } else if (text.includes("#EXTM3U")) {
                   const directStream = text
                     .split("\n")
@@ -348,7 +450,7 @@ export class GetUrl implements StrategyGetUrl {
                             ? vdUrl
                             : `${cleanBase}${vdUrl.startsWith("/") ? "" : "/"}${vdUrl}`
                         );
-                    resolvedStreams.push(fullDirect);
+                    pushGnulaStream(fullDirect);
                   } else {
                     let streamSaved: string | null = null;
                     try {
@@ -364,12 +466,12 @@ export class GetUrl implements StrategyGetUrl {
                     }
 
                     if (streamSaved) {
-                      resolvedStreams.push(streamSaved);
+                      pushGnulaStream(streamSaved);
                     } else {
                       const fullVdUrl = vdUrl.startsWith("http")
                         ? vdUrl
                         : `${cleanBase}${vdUrl.startsWith("/") ? "" : "/"}${vdUrl}`;
-                      resolvedStreams.push(fullVdUrl);
+                      pushGnulaStream(fullVdUrl);
                     }
                   }
                 }
@@ -395,7 +497,7 @@ export class GetUrl implements StrategyGetUrl {
                 try {
                   const sfJson = JSON.parse(text) as { master?: string; error?: string };
                   if (sfJson.master && !sfJson.master.includes("aviso.mp4") && !sfJson.error) {
-                    resolvedStreams.push(sfJson.master);
+                    pushGnulaStream(sfJson.master);
                   }
                 } catch {}
               }
@@ -420,10 +522,22 @@ export class GetUrl implements StrategyGetUrl {
                 try {
                   const ttJson = JSON.parse(text) as { master?: string; error?: string };
                   if (ttJson.master && !ttJson.master.includes("aviso.mp4") && !ttJson.error) {
-                    resolvedStreams.push(ttJson.master);
+                    pushGnulaStream(ttJson.master);
                   }
                 } catch {}
               }
+            }
+          } catch {
+            // Continue to next server
+          }
+        }
+
+        // 4.4 Shared hoster extractor fallback (e.g. Vidara direct API when vdResolve fails/is absent)
+        if (resolvedStreams.length === beforeCount) {
+          try {
+            const fallbackResolved = await this.trySharedHosterFallback(server, referer);
+            if (fallbackResolved) {
+              resolvedStreams.push(fallbackResolved);
             }
           } catch {
             // Continue to next server
@@ -437,16 +551,16 @@ export class GetUrl implements StrategyGetUrl {
     }
 
     if (resolvedStreams.length > 0) {
-      const primaryM3u8 = resolvedStreams[0];
-      const secondaryM3u8 = resolvedStreams[1];
-      const proxyReferer = GNULA_BASE_URL;
+      const primary = resolvedStreams[0];
+      const secondary = resolvedStreams[1];
 
       return {
-        url: buildProxyUrl(primaryM3u8, proxyReferer, true),
-        fallbackUrl: secondaryM3u8 ? buildProxyUrl(secondaryM3u8, proxyReferer, true) : undefined,
-        directSegments: true,
+        url: primary.proxyUrl,
+        fallbackUrl: secondary?.proxyUrl,
+        directSegments: primary.directSegments,
+        referer: primary.referer,
         headers: {
-          Referer: proxyReferer,
+          Referer: primary.referer,
         },
       };
     }

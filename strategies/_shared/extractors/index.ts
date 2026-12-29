@@ -1,5 +1,9 @@
 import { DoodstreamExtractor } from "./doodstream.extractor";
+import { DroploadExtractor } from "./dropload.extractor";
+import { FastreamExtractor } from "./fastream.extractor";
 import { StreamwishExtractor } from "./streamwish.extractor";
+import { SupervideoExtractor } from "./supervideo.extractor";
+import { VidaraExtractor } from "./vidara.extractor";
 import { VidhideExtractor } from "./vidhide.extractor";
 import { VimeosExtractor } from "./vimeos.extractor";
 import { VoeExtractor } from "./voe.extractor";
@@ -64,10 +68,14 @@ export {
 } from "./fastream.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
+  new VidaraExtractor(),
+  new FastreamExtractor(),
   new StreamwishExtractor(),
   new DoodstreamExtractor(),
   new VoeExtractor(),
   new VidhideExtractor(),
+  new DroploadExtractor(),
+  new SupervideoExtractor(),
   new VimeosExtractor(),
 ];
 

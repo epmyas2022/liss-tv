@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  DEFAULT_HOSTER_EXTRACTORS,
+  findHosterExtractor,
+} from "@/strategies/_shared/extractors/index";
+import {
   GetAll,
   GetDetail,
   GetUrl,
@@ -185,5 +189,43 @@ describe("PeliPlayHD provider", () => {
     };
     const getAll = new GetAll({ fetchFn: failingFetch });
     assert.equal(await getAll.operation("jumanji"), undefined);
+  });
+
+  it("includes Vidara, Fastream, Dropload, and Supervideo in DEFAULT_HOSTER_EXTRACTORS and resolves non-fastream embeds in PeliPlayHD", async () => {
+    assert.equal(findHosterExtractor("", "https://vidara.to/e/abc123", DEFAULT_HOSTER_EXTRACTORS)?.name, "vidara");
+    assert.equal(findHosterExtractor("", "https://fastream.to/embed-abc.html", DEFAULT_HOSTER_EXTRACTORS)?.name, "fastream");
+    assert.equal(findHosterExtractor("", "https://dropload.io/e/abc", DEFAULT_HOSTER_EXTRACTORS)?.name, "dropload");
+    assert.equal(findHosterExtractor("", "https://supervideo.cc/e/abc", DEFAULT_HOSTER_EXTRACTORS)?.name, "supervideo");
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("trembed=")) {
+        return new Response(
+          `<html><body><iframe src="https://vidara.to/e/pphVidara1"></iframe></body></html>`,
+          { status: 200 },
+        );
+      }
+      if (url === "https://vidara.to/api/stream") {
+        return new Response(
+          JSON.stringify({ streaming_url: "https://cdn.vidara.test/hls/pph/master.m3u8" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("master.m3u8")) {
+        return new Response("#EXTM3U\n#EXTINF:6,\nseg1.ts\n", { status: 200 });
+      }
+      if (url.includes("seg1.ts")) {
+        return new Response(new Uint8Array(512), {
+          status: 206,
+          headers: { "content-type": "video/mp2t" },
+        });
+      }
+      return new Response(SAMPLE_PLAYER_PAGE_HTML, { status: 200 });
+    };
+
+    const getUrl = new GetUrl({ fetchFn: mockFetch });
+    const resolved = await getUrl.operation("pelicula/pph--dexter");
+    assert.ok(resolved.url?.includes(encodeURIComponent("https://cdn.vidara.test/hls/pph/master.m3u8")));
+    assert.equal(resolved.headers?.Referer, "https://vidara.to/");
   });
 });
