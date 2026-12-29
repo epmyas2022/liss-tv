@@ -14,10 +14,18 @@ import {
   saveTmdbSources,
   type CachedTmdbSourceRecord,
 } from "./tmdb-source-cache.store";
+import {
+  queryStremioAddonStreams,
+  resolvePlayableStremioStream,
+  type StremioClientDeps,
+  type StremioResolvedStreamCandidate,
+  type StremioStreamQuery,
+} from "./stremio-addon.service";
 import { getTmdbDetail, type TmdbRequestDeps } from "./tmdb.service";
 
 export const TMDB_SOURCE_CACHE_VERSION = "v2";
 const DEFAULT_DETAIL_VERIFY_TIMEOUT_MS = 4_000;
+const MAX_STREMIO_ALTERNATIVES_PER_ADDON = 3;
 
 export class TmdbNoPlayableSourceError extends Error {
   constructor(message: string) {
@@ -34,6 +42,9 @@ export interface TmdbSourceCacheAdapter {
 export interface TmdbResolverDeps extends CrossProviderDeps, TmdbRequestDeps {
   cache?: TmdbSourceCacheAdapter;
   detailVerifyTimeoutMs?: number;
+  stremio?: StremioClientDeps;
+  queryStremioStreams?: (target: StremioStreamQuery) => Promise<StremioResolvedStreamCandidate[]>;
+  resolveStremioStream?: (target: StremioStreamQuery) => Promise<Url | null>;
 }
 
 export interface ResolveTmdbSourcesTarget {
@@ -44,6 +55,8 @@ export interface ResolveTmdbSourcesTarget {
   alternativeTitles?: string[];
   year?: string;
   imdbId?: string;
+  season?: number;
+  episode?: number;
   forceRefresh?: boolean;
 }
 
@@ -222,6 +235,71 @@ async function verifyUnverifiedMatches(
   );
 }
 
+function mapStremioCandidatesToAlternatives(
+  candidates: StremioResolvedStreamCandidate[],
+  target: ResolveTmdbSourcesTarget,
+): AlternateProviderMatch[] {
+  const perAddonCounts = new Map<string, number>();
+  const mapped: AlternateProviderMatch[] = [];
+
+  for (const item of candidates) {
+    const count = perAddonCounts.get(item.addonId) ?? 0;
+    if (count >= MAX_STREMIO_ALTERNATIVES_PER_ADDON) continue;
+    perAddonCounts.set(item.addonId, count + 1);
+
+    const providerId = `stremio:${item.addonId}`;
+    mapped.push({
+      provider: providerId,
+      providerName: item.addonName,
+      title: item.label,
+      link: item.url,
+      image: null,
+      year: target.year ?? null,
+      type: target.type,
+      context: {
+        provider: providerId,
+        stremioUrl: item.url,
+        stremioHeaders: item.headers,
+        ...(item.referer ? { stremioReferer: item.referer } : {}),
+        mediaType: item.mediaType,
+      },
+      score: 1,
+      confidence: "high",
+      matchReason: "imdb_id",
+    });
+  }
+
+  return mapped;
+}
+
+async function fetchEphemeralStremioAlternatives(
+  target: ResolveTmdbSourcesTarget,
+  deps: TmdbResolverDeps,
+): Promise<AlternateProviderMatch[]> {
+  if (!target.imdbId) return [];
+  if (
+    target.type === "serie" &&
+    (target.season === undefined || target.episode === undefined)
+  ) {
+    return [];
+  }
+
+  try {
+    const queryFn =
+      deps.queryStremioStreams ??
+      ((q: StremioStreamQuery) => queryStremioAddonStreams(q, deps.stremio));
+    const candidates = await queryFn({
+      type: target.type,
+      imdbId: target.imdbId,
+      season: target.season,
+      episode: target.episode,
+    });
+    return mapStremioCandidatesToAlternatives(candidates, target);
+  } catch {
+    return [];
+  }
+}
+
 export async function resolveTmdbSources(
   target: ResolveTmdbSourcesTarget,
   deps: TmdbResolverDeps = {},
@@ -229,43 +307,52 @@ export async function resolveTmdbSources(
   const cache = deps.cache ?? DEFAULT_CACHE_ADAPTER;
   const canonicalKey = toCanonicalKey(target.type, target.tmdbId);
 
+  let localSorted: AlternateProviderMatch[] | null = null;
   if (!target.forceRefresh) {
     const cached = cache.get(canonicalKey);
     if (cached !== null) {
-      return cached.map((entry) => fromCachedRecord(entry, target.type));
+      localSorted = cached.map((entry) => fromCachedRecord(entry, target.type));
     }
   }
 
-  const queries = buildSearchQueries(target);
-  const byProvider = new Map<string, AlternateProviderMatch>();
+  if (localSorted === null) {
+    const queries = buildSearchQueries(target);
+    const byProvider = new Map<string, AlternateProviderMatch>();
 
-  for (const query of queries) {
-    const result = await findAlternateProviders(
-      {
-        title: target.title,
-        searchQuery: query,
-        originalTitle: target.originalTitle,
-        alternativeTitles: target.alternativeTitles,
-        year: target.year,
-        imdbId: target.imdbId,
-        tmdbId: target.tmdbId,
-        type: target.type,
-      },
-      deps,
-    );
-    mergeMatchMaps(byProvider, result.alternatives);
+    for (const query of queries) {
+      const result = await findAlternateProviders(
+        {
+          title: target.title,
+          searchQuery: query,
+          originalTitle: target.originalTitle,
+          alternativeTitles: target.alternativeTitles,
+          year: target.year,
+          imdbId: target.imdbId,
+          tmdbId: target.tmdbId,
+          type: target.type,
+        },
+        deps,
+      );
+      mergeMatchMaps(byProvider, result.alternatives);
+    }
+
+    await verifyUnverifiedMatches(byProvider, target, deps);
+
+    localSorted = Array.from(byProvider.values()).sort((a, b) => {
+      const priorityDiff = getMatchPriority(b) - getMatchPriority(a);
+      if (priorityDiff !== 0) return priorityDiff;
+      return b.score - a.score;
+    });
+
+    cache.set(canonicalKey, localSorted.map(toCachedRecord));
   }
 
-  await verifyUnverifiedMatches(byProvider, target, deps);
+  const stremioAlternatives = await fetchEphemeralStremioAlternatives(target, deps);
+  if (stremioAlternatives.length === 0) {
+    return localSorted;
+  }
 
-  const sorted = Array.from(byProvider.values()).sort((a, b) => {
-    const priorityDiff = getMatchPriority(b) - getMatchPriority(a);
-    if (priorityDiff !== 0) return priorityDiff;
-    return b.score - a.score;
-  });
-
-  cache.set(canonicalKey, sorted.map(toCachedRecord));
-  return sorted;
+  return [...localSorted, ...stremioAlternatives];
 }
 
 export async function resolveTmdbStream(
@@ -287,6 +374,11 @@ export async function resolveTmdbStream(
   }
 
   const detail = await getTmdbDetail(input.type, input.tmdbId, deps);
+  const imdbId =
+    typeof detail.context?.imdbId === "string" && detail.context.imdbId.trim()
+      ? detail.context.imdbId.trim()
+      : undefined;
+
   const sources = await resolveTmdbSources(
     {
       type: input.type,
@@ -297,18 +389,15 @@ export async function resolveTmdbStream(
         ? (detail.context?.alternativeTitles as string[])
         : undefined,
       year: detail.year,
-      imdbId: detail.context?.imdbId as string | undefined,
+      imdbId,
     },
     deps,
   );
 
-  // Only high-confidence matches are eligible for automatic playback.
-  const highConfidence = sources.filter((source) => source.confidence === "high");
-  if (highConfidence.length === 0) {
-    throw new TmdbNoPlayableSourceError(
-      `No se encontró una fuente verificada para "${detail.title ?? input.tmdbId}". Revisa "Otras fuentes" para confirmar manualmente.`,
-    );
-  }
+  // Only high-confidence local matches are attempted first.
+  const highConfidence = sources.filter(
+    (source) => source.confidence === "high" && !source.provider.startsWith("stremio:"),
+  );
 
   const errors: string[] = [];
   for (const source of highConfidence) {
@@ -332,6 +421,32 @@ export async function resolveTmdbStream(
     } catch (err) {
       errors.push(`${source.provider}: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  // Fallback to configured Stremio HTTP addons using canonical imdbId (+ S:E for series)
+  if (imdbId) {
+    try {
+      const resolveStremio =
+        deps.resolveStremioStream ??
+        ((q: StremioStreamQuery) => resolvePlayableStremioStream(q, deps.stremio));
+      const stremioUrl = await resolveStremio({
+        type: input.type,
+        imdbId,
+        season: input.season,
+        episode: input.episode,
+      });
+      if (stremioUrl?.url) {
+        return stremioUrl;
+      }
+    } catch (err) {
+      errors.push(`stremio: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (highConfidence.length === 0 && errors.length === 0) {
+    throw new TmdbNoPlayableSourceError(
+      `No se encontró una fuente verificada para "${detail.title ?? input.tmdbId}". Revisa "Otras fuentes" para confirmar manualmente.`,
+    );
   }
 
   throw new TmdbNoPlayableSourceError(

@@ -1,4 +1,5 @@
 import { DriverRegistry } from "@/drivers/registry";
+import { toProxiedStremioUrl } from "@/services/stremio-addon.service";
 import type {
   Episode,
   GetUrlOptions,
@@ -655,6 +656,37 @@ export async function resolveAlternateStream(
   input: ResolveAlternateStreamInput,
   deps: CrossProviderDeps = {},
 ): Promise<Url> {
+  if (input.provider.startsWith("stremio:")) {
+    const rawUrl =
+      (typeof input.detailContext?.stremioUrl === "string" && input.detailContext.stremioUrl) ||
+      (typeof input.params?.stremioUrl === "string" && input.params.stremioUrl) ||
+      input.link;
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl.trim())) {
+      throw new Error(`Enlace HTTP inválido para el addon ${input.provider}`);
+    }
+    const rawHeaders =
+      (input.detailContext?.stremioHeaders as Record<string, string> | undefined) ??
+      (input.params?.stremioHeaders as Record<string, string> | undefined) ??
+      {};
+    const referer =
+      (typeof input.detailContext?.stremioReferer === "string" && input.detailContext.stremioReferer) ||
+      (typeof input.params?.stremioReferer === "string" && input.params.stremioReferer) ||
+      rawHeaders.Referer ||
+      rawHeaders.referer ||
+      undefined;
+    const mediaType =
+      input.detailContext?.mediaType === "mp4" || input.params?.mediaType === "mp4"
+        ? "mp4"
+        : "hls";
+
+    return toProxiedStremioUrl({
+      url: rawUrl.trim(),
+      mediaType,
+      referer,
+      headers: rawHeaders,
+    });
+  }
+
   const resolvedDeps = { ...getDefaultDeps(), ...deps };
   const driver = resolvedDeps.resolveDriver(input.provider);
 

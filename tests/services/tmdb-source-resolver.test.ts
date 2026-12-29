@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 import type { MovieDriver } from "@/types/movie";
 import {
+  resolveAlternateStream,
+} from "@/services/cross-provider.service";
+import {
   getCachedTmdbSources,
   saveTmdbSources,
 } from "@/services/tmdb-source-cache.store";
@@ -570,5 +573,135 @@ describe("TMDB source cache & resolver", () => {
     assert.ok(da);
     assert.equal(da.confidence, "medium");
     assert.equal(da.matchReason, "title_unverified");
+  });
+
+  it("falls back automatically to Stremio HTTP addons when local providers fail", async () => {
+    const emptyDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return { movies: [], lastPageNumber: 1 };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        throw new Error("unavailable");
+      },
+    };
+
+    const mem = new Map<string, ReturnType<typeof getCachedTmdbSources>>();
+    const url = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: {
+          get: (k) => mem.get(k) ?? null,
+          set: (k, v) => {
+            mem.set(k, v);
+          },
+        },
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => emptyDriver,
+        resolveStremioStream: async (target) => {
+          assert.equal(target.imdbId, "tt0113497");
+          assert.equal(target.type, "movie");
+          return {
+            url: "/api/video/m3u8?url=https%3A%2F%2Fstremio.test%2Flatino.m3u8",
+            referer: "https://stremio.test/",
+          };
+        },
+      },
+    );
+
+    assert.ok(url.url?.includes("stremio.test"));
+  });
+
+  it("appends ephemeral Stremio streams to resolveTmdbSources without persisting them in 24h cache, and skips series without coords", async () => {
+    let stremioCalls = 0;
+    const savedBatches: unknown[][] = [];
+
+    const noCoordsSeries = await resolveTmdbSources(
+      {
+        type: "serie",
+        tmdbId: 1405,
+        title: "Dexter",
+        year: "2006",
+        imdbId: "tt0773262",
+        forceRefresh: true,
+      },
+      {
+        cache: {
+          get: () => null,
+          set: (_k, v) => {
+            savedBatches.push(v);
+          },
+        },
+        getAvailableProviders: () => [],
+        queryStremioStreams: async () => {
+          stremioCalls++;
+          return [];
+        },
+      },
+    );
+    assert.equal(stremioCalls, 0, "Must not query Stremio series streams without season/episode");
+    assert.equal(noCoordsSeries.length, 0);
+
+    const withCoords = await resolveTmdbSources(
+      {
+        type: "serie",
+        tmdbId: 1405,
+        title: "Dexter",
+        year: "2006",
+        imdbId: "tt0773262",
+        season: 8,
+        episode: 8,
+        forceRefresh: true,
+      },
+      {
+        cache: {
+          get: () => null,
+          set: (_k, v) => {
+            savedBatches.push(v);
+          },
+        },
+        getAvailableProviders: () => [],
+        queryStremioStreams: async (target) => {
+          stremioCalls++;
+          assert.equal(target.season, 8);
+          assert.equal(target.episode, 8);
+          return [
+            {
+              addonId: "nuvio",
+              addonName: "Nuvio HTTP",
+              url: "https://cdn.nuvio.test/dexter-8x08.m3u8",
+              label: "1080p · Latino",
+              languageScore: 40,
+              qualityScore: 10,
+              totalScore: 50,
+              mediaType: "hls",
+              referer: "https://nuvio.test/",
+              headers: { Referer: "https://nuvio.test/" },
+            },
+          ];
+        },
+      },
+    );
+
+    assert.equal(stremioCalls, 1);
+    assert.equal(withCoords.length, 1);
+    assert.equal(withCoords[0].provider, "stremio:nuvio");
+    assert.equal(withCoords[0].confidence, "high");
+    assert.equal(withCoords[0].matchReason, "imdb_id");
+    assert.equal(savedBatches[savedBatches.length - 1].length, 0, "Ephemeral Stremio streams must not be persisted in 24h SQLite cache");
+
+    const manualStream = await resolveAlternateStream({
+      provider: withCoords[0].provider,
+      link: withCoords[0].link,
+      detailContext: withCoords[0].context ?? undefined,
+    });
+    assert.ok(manualStream.url?.includes(encodeURIComponent("https://cdn.nuvio.test/dexter-8x08.m3u8")));
+    assert.equal(manualStream.referer, "https://nuvio.test/");
   });
 });

@@ -192,6 +192,19 @@ export async function findAlternateProvidersAction(
       (input.type === "movie" || input.type === "pelicula" || input.type === "serie")
     ) {
       const normalizedType = input.type === "serie" ? "serie" : "movie";
+      const parsedSeason =
+        typeof input.season === "number" && Number.isInteger(input.season) && input.season > 0
+          ? input.season
+          : typeof input.season === "string" && /^\d+$/.test(input.season)
+            ? Number.parseInt(input.season, 10)
+            : undefined;
+      const parsedEpisode =
+        typeof input.episode === "number" && Number.isInteger(input.episode) && input.episode > 0
+          ? input.episode
+          : typeof input.episode === "string" && /^\d+$/.test(input.episode)
+            ? Number.parseInt(input.episode, 10)
+            : undefined;
+
       const alternatives = await resolveTmdbSources({
         type: normalizedType,
         tmdbId: parsedTmdbId,
@@ -200,6 +213,8 @@ export async function findAlternateProvidersAction(
         alternativeTitles: input.alternativeTitles,
         year: input.year !== undefined ? String(input.year) : undefined,
         imdbId: input.imdbId,
+        ...(parsedSeason ? { season: parsedSeason } : {}),
+        ...(parsedEpisode ? { episode: parsedEpisode } : {}),
       });
       return { query: input.title, alternatives };
     }
