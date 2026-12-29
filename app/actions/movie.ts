@@ -197,6 +197,7 @@ export async function findAlternateProvidersAction(
         tmdbId: parsedTmdbId,
         title: input.title,
         originalTitle: input.originalTitle,
+        alternativeTitles: input.alternativeTitles,
         year: input.year !== undefined ? String(input.year) : undefined,
         imdbId: input.imdbId,
       });

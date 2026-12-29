@@ -1,6 +1,10 @@
+import { DriverRegistry } from "@/drivers/registry";
 import type { MediaType, Url } from "@/types/movie";
+import { withTimeout } from "@/utils/utils";
 import {
+  classifyProviderMatch,
   findAlternateProviders,
+  getMatchPriority,
   resolveAlternateStream,
   type AlternateProviderMatch,
   type CrossProviderDeps,
@@ -11,6 +15,9 @@ import {
   type CachedTmdbSourceRecord,
 } from "./tmdb-source-cache.store";
 import { getTmdbDetail, type TmdbRequestDeps } from "./tmdb.service";
+
+export const TMDB_SOURCE_CACHE_VERSION = "v2";
+const DEFAULT_DETAIL_VERIFY_TIMEOUT_MS = 4_000;
 
 export class TmdbNoPlayableSourceError extends Error {
   constructor(message: string) {
@@ -26,6 +33,7 @@ export interface TmdbSourceCacheAdapter {
 
 export interface TmdbResolverDeps extends CrossProviderDeps, TmdbRequestDeps {
   cache?: TmdbSourceCacheAdapter;
+  detailVerifyTimeoutMs?: number;
 }
 
 export interface ResolveTmdbSourcesTarget {
@@ -33,6 +41,7 @@ export interface ResolveTmdbSourcesTarget {
   tmdbId: number;
   title: string;
   originalTitle?: string;
+  alternativeTitles?: string[];
   year?: string;
   imdbId?: string;
   forceRefresh?: boolean;
@@ -55,7 +64,7 @@ const DEFAULT_CACHE_ADAPTER: TmdbSourceCacheAdapter = {
 };
 
 function toCanonicalKey(type: MediaType, tmdbId: number): string {
-  return `${type}:${tmdbId}`;
+  return `${TMDB_SOURCE_CACHE_VERSION}:${type}:${tmdbId}`;
 }
 
 function toCachedRecord(match: AlternateProviderMatch): CachedTmdbSourceRecord {
@@ -95,6 +104,7 @@ function fromCachedRecord(
 export function buildSearchQueries(target: {
   title: string;
   originalTitle?: string;
+  alternativeTitles?: string[];
 }): string[] {
   const seen = new Set<string>();
   const queries: string[] = [];
@@ -110,6 +120,7 @@ export function buildSearchQueries(target: {
 
   push(target.title);
   push(target.originalTitle);
+  push(target.alternativeTitles?.[0]);
   if (target.title.includes(":")) {
     const shortTitle = target.title.split(":")[0]?.trim();
     if (shortTitle && shortTitle.length >= 3) {
@@ -130,12 +141,85 @@ function mergeMatchMaps(
       byProvider.set(match.provider, match);
       continue;
     }
-    const existingRank = existing.confidence === "high" ? 1 : 0;
-    const incomingRank = match.confidence === "high" ? 1 : 0;
-    if (incomingRank > existingRank || (incomingRank === existingRank && match.score > existing.score)) {
+    const existingPriority = getMatchPriority(existing);
+    const incomingPriority = getMatchPriority(match);
+    if (
+      incomingPriority > existingPriority ||
+      (incomingPriority === existingPriority && match.score > existing.score)
+    ) {
       byProvider.set(match.provider, match);
     }
   }
+}
+
+async function verifyUnverifiedMatches(
+  byProvider: Map<string, AlternateProviderMatch>,
+  target: ResolveTmdbSourcesTarget,
+  deps: TmdbResolverDeps,
+): Promise<void> {
+  const candidates = Array.from(byProvider.values()).filter(
+    (match) => match.confidence === "medium" && match.matchReason === "title_unverified",
+  );
+  if (candidates.length === 0) return;
+
+  const resolveDriver =
+    deps.resolveDriver ??
+    ((providerId: string) => DriverRegistry.resolveDriverForContent(providerId));
+  const timeoutMs = deps.detailVerifyTimeoutMs ?? DEFAULT_DETAIL_VERIFY_TIMEOUT_MS;
+
+  await Promise.allSettled(
+    candidates.map(async (match) => {
+      try {
+        const driver = resolveDriver(match.provider);
+        const detail = await withTimeout(
+          driver.getDetail(match.link),
+          timeoutMs,
+          new Error(`Timeout verifying detail for ${match.provider}`),
+        );
+        if (!detail) return;
+
+        const mergedContext: Record<string, unknown> = {
+          ...(match.context ?? {}),
+          ...(detail.context ?? {}),
+        };
+        const classification = classifyProviderMatch(
+          {
+            title: target.title,
+            originalTitle: target.originalTitle,
+            alternativeTitles: target.alternativeTitles,
+            year: target.year,
+            type: target.type,
+            imdbId: target.imdbId,
+            tmdbId: target.tmdbId,
+          },
+          {
+            title: detail.title?.trim() || match.title,
+            year: detail.year || match.year || undefined,
+            type: detail.type ?? match.type ?? target.type,
+            context: mergedContext,
+          },
+        );
+
+        if (classification.confidence === "rejected") {
+          byProvider.delete(match.provider);
+          return;
+        }
+
+        if (classification.confidence === "high") {
+          byProvider.set(match.provider, {
+            ...match,
+            year: detail.year || match.year,
+            context: Object.keys(mergedContext).length > 0 ? mergedContext : match.context,
+            confidence: classification.confidence,
+            matchReason: classification.reason,
+            score: classification.score,
+          });
+        }
+      } catch {
+        // Non-fatal: keep candidate as medium (title_unverified) for manual selection
+      }
+    }),
+  );
 }
 
 export async function resolveTmdbSources(
@@ -161,6 +245,7 @@ export async function resolveTmdbSources(
         title: target.title,
         searchQuery: query,
         originalTitle: target.originalTitle,
+        alternativeTitles: target.alternativeTitles,
         year: target.year,
         imdbId: target.imdbId,
         tmdbId: target.tmdbId,
@@ -171,10 +256,11 @@ export async function resolveTmdbSources(
     mergeMatchMaps(byProvider, result.alternatives);
   }
 
+  await verifyUnverifiedMatches(byProvider, target, deps);
+
   const sorted = Array.from(byProvider.values()).sort((a, b) => {
-    const rankA = a.confidence === "high" ? 1 : 0;
-    const rankB = b.confidence === "high" ? 1 : 0;
-    if (rankB !== rankA) return rankB - rankA;
+    const priorityDiff = getMatchPriority(b) - getMatchPriority(a);
+    if (priorityDiff !== 0) return priorityDiff;
     return b.score - a.score;
   });
 
@@ -207,6 +293,9 @@ export async function resolveTmdbStream(
       tmdbId: input.tmdbId,
       title: detail.title ?? "",
       originalTitle: detail.context?.originalTitle as string | undefined,
+      alternativeTitles: Array.isArray(detail.context?.alternativeTitles)
+        ? (detail.context?.alternativeTitles as string[])
+        : undefined,
       year: detail.year,
       imdbId: detail.context?.imdbId as string | undefined,
     },

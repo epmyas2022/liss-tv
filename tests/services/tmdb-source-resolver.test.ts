@@ -297,4 +297,278 @@ describe("TMDB source cache & resolver", () => {
     assert.equal(matches.length, 1);
     assert.equal(matches[0].confidence, "high");
   });
+
+  it("resolves La venganza (1620334) accurately via tmdbId and English alternativeTitle while rejecting noise and using v2 cache key", async () => {
+    const poseidonDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              id: "399173",
+              title: "La venganza",
+              link: "/pelicula/ph-399173--la-venganza",
+              image: "",
+              rating: "",
+              year: "",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "399173" },
+            },
+            {
+              id: "1620334",
+              title: "La venganza",
+              link: "/pelicula/ph-1620334--la-venganza",
+              image: "",
+              rating: "",
+              year: "",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "1620334", originalTitle: "Zemsta" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const gnulaDriver: MovieDriver = {
+      id: "gnula",
+      name: "Gnula HD",
+      async getAll(query) {
+        if (query?.search === "Revenge") {
+          return {
+            movies: [
+              {
+                title: "Revenge",
+                link: "/pelicula/revenge-2026",
+                image: "",
+                rating: "",
+                year: "2026",
+                type: "movie",
+              },
+            ],
+            lastPageNumber: 1,
+          };
+        }
+        return {
+          movies: [
+            {
+              title: "La venganza del Charro Negro",
+              link: "/pelicula/la-venganza-del-charro-negro",
+              image: "",
+              rating: "",
+              year: "2026",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const peliplayDriver: MovieDriver = {
+      id: "peliplayhd",
+      name: "PeliPlayHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Bambi: La venganza",
+              link: "pelicula/pph--bambi-la-venganza-fx0",
+              image: "",
+              rating: "",
+              year: "2025",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const savedKeys: string[] = [];
+    const drivers: Record<string, MovieDriver> = {
+      poseidonhd: poseidonDriver,
+      gnula: gnulaDriver,
+      peliplayhd: peliplayDriver,
+    };
+
+    const matches = await resolveTmdbSources(
+      {
+        type: "movie",
+        tmdbId: 1620334,
+        title: "La venganza",
+        originalTitle: "Zemsta",
+        alternativeTitles: ["Revenge"],
+        year: "2026",
+        imdbId: "tt39384188",
+        forceRefresh: true,
+      },
+      {
+        cache: {
+          get: () => null,
+          set: (key) => {
+            savedKeys.push(key);
+          },
+        },
+        getAvailableProviders: () => [
+          { id: "poseidonhd", name: "PoseidonHD" },
+          { id: "gnula", name: "Gnula HD" },
+          { id: "peliplayhd", name: "PeliPlayHD" },
+        ],
+        resolveDriver: (id) => drivers[id],
+      },
+    );
+
+    assert.equal(savedKeys[0], "v2:movie:1620334");
+    assert.equal(matches.length, 2);
+    assert.equal(matches[0].provider, "poseidonhd");
+    assert.equal(matches[0].link, "/pelicula/ph-1620334--la-venganza");
+    assert.equal(matches[0].confidence, "high");
+    assert.equal(matches[0].matchReason, "tmdb_id");
+
+    assert.equal(matches[1].provider, "gnula");
+    assert.equal(matches[1].link, "/pelicula/revenge-2026");
+    assert.equal(matches[1].confidence, "high");
+    assert.equal(matches[1].matchReason, "title_year");
+  });
+
+  it("verifies yearless exact matches via getDetail: promotes matching year, discards mismatched year, and keeps medium on timeout", async () => {
+    const seriesflixDriver: MovieDriver = {
+      id: "seriesflix",
+      name: "SeriesFlix",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "iCarly",
+              link: "/serie/sf--icarly",
+              image: "",
+              rating: "",
+              year: "",
+              type: "serie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return { title: "iCarly", year: "2021", type: "serie" };
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const lacartoonsDriver: MovieDriver = {
+      id: "lacartoons",
+      name: "LACartoons",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "iCarly",
+              link: "/serie/lc--10",
+              image: "",
+              rating: "",
+              year: "",
+              type: "serie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return { title: "iCarly", year: "2007", type: "serie" };
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const danimadosDriver: MovieDriver = {
+      id: "danimados",
+      name: "Danimados",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "iCarly",
+              link: "serie/da--icarly",
+              image: "",
+              rating: "",
+              year: "",
+              type: "serie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return await new Promise((resolve) => setTimeout(() => resolve(undefined), 300));
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const drivers: Record<string, MovieDriver> = {
+      seriesflix: seriesflixDriver,
+      lacartoons: lacartoonsDriver,
+      danimados: danimadosDriver,
+    };
+
+    const matches = await resolveTmdbSources(
+      {
+        type: "serie",
+        tmdbId: 12345,
+        title: "iCarly",
+        year: "2021",
+        forceRefresh: true,
+      },
+      {
+        detailVerifyTimeoutMs: 40,
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [
+          { id: "seriesflix", name: "SeriesFlix" },
+          { id: "lacartoons", name: "LACartoons" },
+          { id: "danimados", name: "Danimados" },
+        ],
+        resolveDriver: (id) => drivers[id],
+      },
+    );
+
+    const sf = matches.find((m) => m.provider === "seriesflix");
+    const lc = matches.find((m) => m.provider === "lacartoons");
+    const da = matches.find((m) => m.provider === "danimados");
+
+    assert.ok(sf);
+    assert.equal(sf.confidence, "high");
+    assert.equal(sf.matchReason, "title_year");
+    assert.equal(sf.year, "2021");
+
+    assert.equal(lc, undefined, "Mismatched year in getDetail must discard candidate");
+
+    assert.ok(da);
+    assert.equal(da.confidence, "medium");
+    assert.equal(da.matchReason, "title_unverified");
+  });
 });
