@@ -96,7 +96,9 @@ export type MatchReason =
   | "imdb_id"
   | "tmdb_id"
   | "title_year"
+  | "title_unverified"
   | "fuzzy"
+  | "id_mismatch"
   | "type_mismatch"
   | "year_mismatch"
   | "low_score";
@@ -105,6 +107,18 @@ export interface MatchClassification {
   confidence: MatchConfidence;
   reason: MatchReason;
   score: number;
+}
+
+export function getMatchPriority(match: {
+  confidence?: MatchConfidence;
+  matchReason?: MatchReason;
+  reason?: MatchReason;
+}): number {
+  const reason = match.matchReason ?? match.reason;
+  if (reason === "imdb_id" || reason === "tmdb_id") return 3;
+  if (reason === "title_year" || match.confidence === "high") return 2;
+  if (reason === "title_unverified") return 1;
+  return 0;
 }
 
 export interface AlternateProviderMatch {
@@ -125,6 +139,7 @@ export interface FindAlternateProvidersInput {
   title: string;
   searchQuery?: string;
   originalTitle?: string;
+  alternativeTitles?: string[];
   year?: string | number;
   imdbId?: string;
   tmdbId?: string | number;
@@ -193,8 +208,33 @@ function normalizeForComparison(value: string): string {
     .trim();
 }
 
+const TITLE_STOPWORDS = new Set([
+  "el",
+  "la",
+  "los",
+  "las",
+  "de",
+  "del",
+  "en",
+  "al",
+  "un",
+  "una",
+  "the",
+  "of",
+  "in",
+  "to",
+  "on",
+  "at",
+]);
+
 function tokenizeNormalized(normalized: string): string[] {
   return normalized.split(" ").filter((token) => token.length > 1 || /^\d+$/.test(token));
+}
+
+function tokenizeContentWords(normalized: string): string[] {
+  const all = tokenizeNormalized(normalized);
+  const content = all.filter((token) => !TITLE_STOPWORDS.has(token));
+  return content.length > 0 ? content : all;
 }
 
 function hasWordBoundaryContainment(haystack: string, needle: string): boolean {
@@ -203,7 +243,9 @@ function hasWordBoundaryContainment(haystack: string, needle: string): boolean {
   return paddedHaystack.includes(` ${needle} `);
 }
 
-const MEDIUM_MATCH_MIN_SCORE = 0.6;
+const MEDIUM_MATCH_MIN_SCORE = 0.72;
+const UNVERIFIED_EXACT_TITLE_SCORE = 0.9;
+const CONTAINMENT_MIN_TOKEN_RATIO = 0.7;
 
 function parseYearNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isInteger(value) && value >= 1900 && value <= 2100) {
@@ -225,10 +267,17 @@ function readNormalizedId(value: unknown): string | undefined {
   return undefined;
 }
 
+function readNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
 export function classifyProviderMatch(
   target: {
     title: string;
     originalTitle?: string;
+    alternativeTitles?: string[];
     year?: string | number;
     type?: MediaType;
     imdbId?: string;
@@ -247,14 +296,20 @@ export function classifyProviderMatch(
 
   const targetImdb = readNormalizedId(target.imdbId);
   const candidateImdb = readNormalizedId(candidate.context?.imdbId ?? candidate.context?.imdb_id);
-  if (targetImdb && candidateImdb && targetImdb === candidateImdb) {
-    return { confidence: "high", reason: "imdb_id", score: 1 };
+  if (targetImdb && candidateImdb) {
+    if (targetImdb === candidateImdb) {
+      return { confidence: "high", reason: "imdb_id", score: 1 };
+    }
+    return { confidence: "rejected", reason: "id_mismatch", score: 0 };
   }
 
   const targetTmdb = readNormalizedId(target.tmdbId);
   const candidateTmdb = readNormalizedId(candidate.context?.tmdbId ?? candidate.context?.tmdb_id);
-  if (targetTmdb && candidateTmdb && targetTmdb === candidateTmdb) {
-    return { confidence: "high", reason: "tmdb_id", score: 1 };
+  if (targetTmdb && candidateTmdb) {
+    if (targetTmdb === candidateTmdb) {
+      return { confidence: "high", reason: "tmdb_id", score: 1 };
+    }
+    return { confidence: "rejected", reason: "id_mismatch", score: 0 };
   }
 
   const targetYear = parseYearNumber(target.year);
@@ -265,27 +320,49 @@ export function classifyProviderMatch(
     }
   }
 
-  const titleCandidates = [target.title, target.originalTitle].filter(
-    (t): t is string => Boolean(t && t.trim()),
-  );
+  const targetTitles = [
+    target.title,
+    target.originalTitle,
+    ...(target.alternativeTitles ?? []),
+  ].filter((t): t is string => Boolean(t && t.trim()));
+
+  const candidateTitles = [
+    candidate.title,
+    readNonEmptyString(candidate.context?.originalTitle),
+  ].filter((t): t is string => Boolean(t && t.trim()));
+
   let bestScore = 0;
   let exactMatch = false;
-  const normCandidate = normalizeForComparison(candidate.title);
-  for (const query of titleCandidates) {
+  for (const query of targetTitles) {
     const normQuery = normalizeForComparison(query);
-    if (normQuery && normCandidate && normQuery === normCandidate) {
-      exactMatch = true;
-      bestScore = 1;
-      break;
+    if (!normQuery) continue;
+    for (const candidateTitle of candidateTitles) {
+      const normCandidate = normalizeForComparison(candidateTitle);
+      if (normCandidate && normQuery === normCandidate) {
+        exactMatch = true;
+        bestScore = 1;
+        break;
+      }
+      const score = scoreTitleMatch(query, candidateTitle);
+      const reverseScore = scoreTitleMatch(candidateTitle, query);
+      const bestPair = Math.max(score, reverseScore);
+      if (bestPair > bestScore) bestScore = bestPair;
     }
-    const score = scoreTitleMatch(query, candidate.title);
-    const reverseScore = scoreTitleMatch(candidate.title, query);
-    const bestPair = Math.max(score, reverseScore);
-    if (bestPair > bestScore) bestScore = bestPair;
+    if (exactMatch) break;
   }
 
-  if (exactMatch && (targetYear === undefined || candidateYear === undefined || Math.abs(targetYear - candidateYear) <= 1)) {
-    return { confidence: "high", reason: "title_year", score: 1 };
+  if (exactMatch) {
+    if (
+      targetYear === undefined ||
+      (candidateYear !== undefined && Math.abs(targetYear - candidateYear) <= 1)
+    ) {
+      return { confidence: "high", reason: "title_year", score: 1 };
+    }
+    return {
+      confidence: "medium",
+      reason: "title_unverified",
+      score: UNVERIFIED_EXACT_TITLE_SCORE,
+    };
   }
 
   if (bestScore >= MEDIUM_MATCH_MIN_SCORE) {
@@ -301,15 +378,11 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
   if (!normQuery || !normCandidate) return 0;
 
   if (normQuery === normCandidate) return 1;
-  if (
-    hasWordBoundaryContainment(normCandidate, normQuery) ||
-    hasWordBoundaryContainment(normQuery, normCandidate)
-  ) {
-    return 0.85;
-  }
 
-  const queryTokens = new Set(tokenizeNormalized(normQuery));
-  const candidateTokens = new Set(tokenizeNormalized(normCandidate));
+  const rawQueryTokens = tokenizeNormalized(normQuery);
+  const rawCandidateTokens = tokenizeNormalized(normCandidate);
+  const queryTokens = new Set(tokenizeContentWords(normQuery));
+  const candidateTokens = new Set(tokenizeContentWords(normCandidate));
   if (queryTokens.size === 0 || candidateTokens.size === 0) return 0;
 
   let overlap = 0;
@@ -319,8 +392,25 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
 
   const union = new Set([...queryTokens, ...candidateTokens]).size;
   const jaccard = union > 0 ? overlap / union : 0;
+  const precision = overlap / candidateTokens.size;
   const recall = overlap / queryTokens.size;
-  const blended = Math.max(jaccard, recall * 0.85);
+  const f1 = overlap > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+
+  const maxRawCount = Math.max(rawQueryTokens.length, rawCandidateTokens.length);
+  const minRawCount = Math.min(rawQueryTokens.length, rawCandidateTokens.length);
+  const tokenRatio = maxRawCount > 0 ? minRawCount / maxRawCount : 0;
+
+  let blended = Math.max(jaccard, f1 * 0.9);
+  if (
+    overlap >= 2 &&
+    tokenRatio >= CONTAINMENT_MIN_TOKEN_RATIO &&
+    (hasWordBoundaryContainment(normCandidate, normQuery) ||
+      hasWordBoundaryContainment(normQuery, normCandidate))
+  ) {
+    blended = Math.max(blended, 0.8);
+  }
+
+  blended = Math.min(0.95, blended);
   return blended >= MIN_TITLE_MATCH_SCORE ? Number(blended.toFixed(3)) : 0;
 }
 
@@ -481,7 +571,8 @@ export async function findAlternateProviders(
         input.year !== undefined ||
         input.imdbId !== undefined ||
         input.tmdbId !== undefined ||
-        input.originalTitle !== undefined;
+        input.originalTitle !== undefined ||
+        (input.alternativeTitles !== undefined && input.alternativeTitles.length > 0);
 
       for (const item of movies) {
         if (!item.link || !item.title) continue;
@@ -492,6 +583,7 @@ export async function findAlternateProviders(
             {
               title: matchTitle,
               originalTitle: input.originalTitle,
+              alternativeTitles: input.alternativeTitles,
               year: input.year,
               type: expectedType,
               imdbId: input.imdbId,
@@ -505,10 +597,13 @@ export async function findAlternateProviders(
             },
           );
           if (classification.confidence === "rejected") continue;
-          const rankBonus = classification.confidence === "high" ? 1 : 0;
-          const effectiveScore = rankBonus + classification.score;
-          const bestBonus = bestClassification?.confidence === "high" ? 1 : 0;
-          if (!bestClassification || effectiveScore > bestBonus + bestScore) {
+          const incomingPriority = getMatchPriority(classification);
+          const bestPriority = bestClassification ? getMatchPriority(bestClassification) : -1;
+          if (
+            !bestClassification ||
+            incomingPriority > bestPriority ||
+            (incomingPriority === bestPriority && classification.score > bestScore)
+          ) {
             bestScore = classification.score;
             bestItem = item;
             bestClassification = classification;
