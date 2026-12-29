@@ -9,6 +9,7 @@ import Link from "next/link";
 import { ArrowLeft, Camera, Loader2, LogOut, User, Lock, X, CheckCircle } from "lucide-react";
 import NextImage from "next/image";
 import { Alert } from "./Alert";
+import { StremioAddonsCard } from "./StremioAddonsCard";
 import FocusContextProvider from "../providers/FocusContextProvider";
 import FocusElementProvider from "../providers/FocusElementProvider";
 
@@ -387,6 +388,9 @@ export default function ProfileView() {
             </div>
           </form>
         </div>
+
+        {/* Stremio HTTP Addons Manager */}
+        <StremioAddonsCard />
       </div>
 
       {/* Avatar Selection Modal (Clean flat modal, no shadows, no blur) */}
