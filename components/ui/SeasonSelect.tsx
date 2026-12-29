@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ChevronDown, Check, Layers } from "lucide-react";
+import { ChevronDown, Check, X } from "lucide-react";
 import {
   FocusContext,
   useFocusable,
@@ -16,8 +16,6 @@ interface SeasonSelectProps {
   activeSeason: string;
   onChange: (season: string) => void;
 }
-
-const MAX_INLINE_PILLS = 6;
 
 export default function SeasonSelect({
   seasons,
@@ -74,69 +72,21 @@ export default function SeasonSelect({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const isMobileViewport = window.matchMedia("(max-width: 639px)").matches;
+    if (!isMobileViewport) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isOpen]);
+
   const handleSelect = (season: string) => {
     onChange(season);
     setIsOpen(false);
   };
-
-  if (seasons.length <= MAX_INLINE_PILLS) {
-    return (
-      <div className="w-full sm:w-auto max-w-full" ref={containerRef}>
-        <FocusContext.Provider value={containerFocusKey}>
-          <div
-            ref={focusContainerRef}
-            role="tablist"
-            aria-label="Seleccionar temporada"
-            className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] backdrop-blur-md border border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] max-w-full overflow-x-auto no-scrollbar"
-          >
-            {seasons.map((s, idx) => {
-              const isSelected = s.season === activeSeason;
-              const label = formatSeasonLabel(s.season, idx);
-              const epCount = s.episodes?.length ?? 0;
-
-              return (
-                <FocusElementProvider
-                  key={s.season}
-                  className="rounded-full shrink-0"
-                  strokeSize={0}
-                  onEnterPress={() => handleSelect(s.season)}
-                  styleFocus={{
-                    outline: "2px solid #e50914",
-                    outlineOffset: "2px",
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => handleSelect(s.season)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      isSelected
-                        ? "bg-white text-[#090a0c] font-bold shadow-[0_6px_20px_rgba(255,255,255,0.18)]"
-                        : "text-gray-300 hover:text-white hover:bg-white/[0.07] font-medium"
-                    }`}
-                  >
-                    <span className="font-poppins tracking-tight">{label}</span>
-                    {epCount > 0 && (
-                      <span
-                        className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full leading-none ${
-                          isSelected
-                            ? "bg-black/10 text-black/70"
-                            : "bg-white/[0.06] text-gray-400"
-                        }`}
-                      >
-                        {epCount}
-                      </span>
-                    )}
-                  </button>
-                </FocusElementProvider>
-              );
-            })}
-          </div>
-        </FocusContext.Provider>
-      </div>
-    );
-  }
 
   const activeIndex = Math.max(
     0,
@@ -145,18 +95,17 @@ export default function SeasonSelect({
   const activeSeasonObj = seasons[activeIndex];
   const activeLabel = formatSeasonLabel(activeSeason, activeIndex);
   const activeEpCount = activeSeasonObj?.episodes?.length ?? 0;
-  const useTwoColumns = seasons.length > 10;
 
   return (
     <div
-      className="relative inline-block w-full sm:w-auto"
+      className="relative w-full sm:w-auto shrink-0"
       ref={containerRef}
     >
       <FocusContext.Provider value={containerFocusKey}>
         <div ref={focusContainerRef}>
-          {/* Premium Glass Trigger Pill */}
+          {/* Sleek Glass Trigger */}
           <FocusElementProvider
-            className="rounded-full w-full sm:w-auto"
+            className="rounded-xl w-full sm:w-auto"
             onEnterPress={() => setIsOpen((prev) => !prev)}
             strokeSize={0}
             styleFocus={{
@@ -167,22 +116,22 @@ export default function SeasonSelect({
             <button
               type="button"
               onClick={() => setIsOpen((prev) => !prev)}
-              className={`w-full sm:w-auto flex items-center justify-between gap-3 px-5 py-2.5 rounded-full backdrop-blur-xl border transition-all duration-200 cursor-pointer shadow-[0_8px_28px_rgba(0,0,0,0.45)] ${
+              className={`w-full sm:w-auto sm:min-w-[220px] sm:max-w-[280px] h-11 flex items-center justify-between gap-3 px-4 rounded-xl backdrop-blur-md border transition-all duration-200 cursor-pointer ${
                 isOpen
-                  ? "bg-white/[0.12] border-white/25 text-white"
-                  : "bg-white/[0.06] hover:bg-white/[0.1] border-white/[0.12] hover:border-white/20 text-white"
+                  ? "bg-white/[0.1] border-white/25 text-white shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+                  : "bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.1] hover:border-white/20 text-white"
               }`}
               aria-haspopup="listbox"
               aria-expanded={isOpen}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Layers size={16} className="text-[#e50914] shrink-0" />
-                <span className="font-poppins text-sm sm:text-base font-semibold tracking-tight truncate">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#e50914] shrink-0" />
+                <span className="font-poppins text-sm font-semibold tracking-tight truncate">
                   {activeLabel}
                 </span>
                 {activeEpCount > 0 && (
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.08] text-gray-300 shrink-0">
-                    {activeEpCount} eps
+                  <span className="text-xs font-medium text-gray-400 shrink-0">
+                    · {activeEpCount} {activeEpCount === 1 ? "ep" : "eps"}
                   </span>
                 )}
               </span>
@@ -190,96 +139,121 @@ export default function SeasonSelect({
                 className={`text-gray-400 transition-transform duration-200 shrink-0 ${
                   isOpen ? "rotate-180 text-white" : ""
                 }`}
-                size={18}
+                size={17}
               />
             </button>
           </FocusElementProvider>
 
-          {/* Floating Glass Popover */}
           {isOpen && (
-            <div
-              className={`absolute top-full right-0 mt-2.5 z-50 bg-[#101218]/95 backdrop-blur-2xl border border-white/[0.12] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.92)] p-2.5 animate-in fade-in zoom-in-95 duration-150 ${
-                useTwoColumns
-                  ? "w-full sm:w-[380px]"
-                  : "w-full sm:w-[260px]"
-              }`}
-            >
-              <div className="flex items-center justify-between px-2.5 pb-2 mb-1.5 border-b border-white/[0.08]">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                  Temporadas
-                </span>
-                <span className="text-[11px] font-medium text-gray-500">
-                  {seasons.length} en total
-                </span>
-              </div>
+            <>
+              {/* Mobile Backdrop */}
+              <div
+                className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm sm:hidden"
+                onClick={() => setIsOpen(false)}
+                aria-hidden="true"
+              />
 
-              <FocusContextProvider
-                condition={isOpen}
-                trackChildren
-                isFocusBoundary
+              {/* Mobile Bottom Sheet / Desktop Floating Popover */}
+              <div
+                className="fixed inset-x-0 bottom-0 z-50 rounded-t-3xl bg-[#111319] border-t border-white/[0.12] px-4 pt-3 pb-6 max-h-[70vh] flex flex-col shadow-[0_-20px_60px_rgba(0,0,0,0.92)] sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:right-0 sm:mt-2 sm:w-[272px] sm:max-w-[calc(100vw-2rem)] sm:rounded-2xl sm:border sm:border-white/[0.12] sm:bg-[#111319]/95 sm:backdrop-blur-2xl sm:p-2 sm:max-h-80 sm:shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
               >
-                <div
-                  role="listbox"
-                  className={`max-h-72 overflow-y-auto custom-scrollbar pr-0.5 ${
-                    useTwoColumns
-                      ? "grid grid-cols-2 gap-1.5"
-                      : "flex flex-col gap-1"
-                  }`}
-                >
-                  {seasons.map((s, idx) => {
-                    const isSelected = s.season === activeSeason;
-                    const label = formatSeasonLabel(s.season, idx);
-                    const epCount = s.episodes?.length ?? 0;
+                {/* Mobile Drag Handle */}
+                <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-3 sm:hidden" />
 
-                    return (
-                      <FocusElementProvider
-                        key={s.season}
-                        className="rounded-xl"
-                        strokeSize={0}
-                        onEnterPress={() => handleSelect(s.season)}
-                        styleFocus={{
-                          outline: isSelected
-                            ? "2px solid #ffffff"
-                            : "2px solid #e50914",
-                          outlineOffset: "-2px",
-                          background: isSelected
-                            ? undefined
-                            : "rgba(255, 255, 255, 0.08)",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleSelect(s.season)}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm transition-all text-left cursor-pointer ${
-                            isSelected
-                              ? "bg-white text-[#090a0c] font-bold shadow-[0_4px_16px_rgba(255,255,255,0.16)]"
-                              : "text-gray-300 hover:bg-white/[0.07] hover:text-white font-medium"
-                          }`}
-                          role="option"
-                          aria-selected={isSelected}
-                        >
-                          <span className="truncate">{label}</span>
-                          <span className="flex items-center gap-1.5 shrink-0">
-                            {epCount > 0 && (
-                              <span
-                                className={`text-[11px] font-semibold ${
-                                  isSelected ? "text-black/60" : "text-gray-500"
-                                }`}
-                              >
-                                {epCount}
-                              </span>
-                            )}
-                            {isSelected && (
-                              <Check size={14} strokeWidth={2.75} />
-                            )}
-                          </span>
-                        </button>
-                      </FocusElementProvider>
-                    );
-                  })}
+                {/* Header */}
+                <div className="flex items-center justify-between px-2 pb-2.5 mb-1.5 border-b border-white/[0.08] shrink-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-poppins text-sm sm:text-xs font-semibold sm:uppercase sm:tracking-wider text-white sm:text-gray-400">
+                      Temporadas
+                    </span>
+                    <span className="text-xs sm:text-[11px] text-gray-500">
+                      ({seasons.length})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsOpen(false)}
+                    aria-label="Cerrar selector de temporadas"
+                    className="sm:hidden p-1.5 rounded-full bg-white/[0.07] text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-              </FocusContextProvider>
-            </div>
+
+                {/* Season Options */}
+                <FocusContextProvider
+                  condition={isOpen}
+                  trackChildren
+                  isFocusBoundary
+                >
+                  <div
+                    role="listbox"
+                    className="flex flex-col gap-1 overflow-y-auto custom-scrollbar pr-0.5"
+                  >
+                    {seasons.map((s, idx) => {
+                      const isSelected = s.season === activeSeason;
+                      const label = formatSeasonLabel(s.season, idx);
+                      const epCount = s.episodes?.length ?? 0;
+
+                      return (
+                        <FocusElementProvider
+                          key={s.season}
+                          className="rounded-xl"
+                          strokeSize={0}
+                          onEnterPress={() => handleSelect(s.season)}
+                          styleFocus={{
+                            outline: "2px solid #e50914",
+                            outlineOffset: "-2px",
+                            background: "rgba(255, 255, 255, 0.08)",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelect(s.season)}
+                            className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 sm:py-2.5 rounded-xl text-sm transition-colors text-left cursor-pointer ${
+                              isSelected
+                                ? "bg-white/[0.1] text-white font-semibold border border-white/[0.1]"
+                                : "text-gray-300 hover:bg-white/[0.06] hover:text-white font-medium border border-transparent"
+                            }`}
+                            role="option"
+                            aria-selected={isSelected}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-1 h-4 rounded-full shrink-0 transition-opacity ${
+                                  isSelected
+                                    ? "bg-[#e50914] opacity-100"
+                                    : "bg-transparent opacity-0"
+                                }`}
+                              />
+                              <span className="truncate">{label}</span>
+                            </span>
+                            <span className="flex items-center gap-2 shrink-0">
+                              {epCount > 0 && (
+                                <span
+                                  className={`text-xs ${
+                                    isSelected ? "text-gray-300" : "text-gray-500"
+                                  }`}
+                                >
+                                  {epCount} {epCount === 1 ? "ep" : "eps"}
+                                </span>
+                              )}
+                              {isSelected && (
+                                <Check
+                                  size={15}
+                                  strokeWidth={2.5}
+                                  className="text-[#e50914]"
+                                />
+                              )}
+                            </span>
+                          </button>
+                        </FocusElementProvider>
+                      );
+                    })}
+                  </div>
+                </FocusContextProvider>
+              </div>
+            </>
           )}
         </div>
       </FocusContext.Provider>
