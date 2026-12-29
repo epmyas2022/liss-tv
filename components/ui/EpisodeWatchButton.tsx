@@ -6,18 +6,21 @@ import FocusElementProvider from "../providers/FocusElementProvider";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Play } from "lucide-react";
+import { formatEpisodeNumber } from "@/utils/episode-format";
 
 export default function EpisodeWatchButton({
   ep,
   onClick,
   href,
+  episodeIndex = 0,
 }: {
   ep: Episode;
   onClick: VoidFunction;
   href: string;
+  episodeIndex?: number;
 }) {
   const router = useRouter();
-  const episodeNumber = ep.numberEpisode?.replace(/[^0-9]/g, "") || "1";
+  const episodeNumber = formatEpisodeNumber(ep, episodeIndex);
 
   return (
     <FocusElementProvider
@@ -39,8 +42,8 @@ export default function EpisodeWatchButton({
         className="group w-full flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-5 p-3 sm:p-4 rounded-2xl hover:bg-white/[0.05] border border-transparent hover:border-white/[0.08] transition-all duration-200 cursor-pointer"
       >
         {/* Episode Number */}
-        <span className="hidden sm:block shrink-0 w-8 text-center text-xl lg:text-2xl font-black text-gray-500 group-hover:text-white transition-colors">
-          {episodeNumber.padStart(2, "0")}
+        <span className="hidden sm:block shrink-0 w-9 text-center text-xl lg:text-2xl font-black tabular-nums text-gray-500 group-hover:text-white transition-colors">
+          {episodeNumber}
         </span>
 
         {/* Thumbnail (16:9) */}
@@ -60,8 +63,8 @@ export default function EpisodeWatchButton({
           )}
 
           {/* Episode number tag on mobile */}
-          <span className="sm:hidden absolute top-2 left-2 bg-black/85 px-2 py-0.5 rounded text-xs font-bold text-white border border-white/10">
-            EP {episodeNumber}
+          <span className="sm:hidden absolute top-2 left-2 bg-black/80 backdrop-blur-sm px-2 py-0.5 rounded-md text-xs font-bold tabular-nums text-white border border-white/15">
+            E{episodeNumber}
           </span>
 
           {/* Hover Play Button Overlay */}

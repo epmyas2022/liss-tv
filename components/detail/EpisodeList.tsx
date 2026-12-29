@@ -63,11 +63,12 @@ export function EpisodeList({
     <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pb-24 sm:pb-20 pt-8 border-t border-white/[0.08]">
       {/* Header: Season selection + Episode count */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <span className="w-1 h-7 rounded-full bg-[#e50914] shadow-[0_0_12px_rgba(229,9,20,0.65)]" />
           <h2 className="font-poppins text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Episodios
           </h2>
-          <span className="text-xs sm:text-sm font-semibold px-3 py-1 rounded-full bg-white/[0.08] text-gray-300">
+          <span className="text-xs sm:text-sm font-semibold px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.08] text-gray-300">
             {episodeCount} {episodeCount === 1 ? "episodio" : "episodios"}
           </span>
         </div>
@@ -84,14 +85,15 @@ export function EpisodeList({
       {/* Episode list */}
       {current?.episodes && current.episodes.length > 0 ? (
         <ol className="flex flex-col gap-2.5">
-          {current.episodes.map((ep) => {
+          {current.episodes.map((ep, idx) => {
             const targetHref = `/serie/${slug}/player`;
 
             return (
-              <li key={`${ep.link}-${ep.numberEpisode}`}>
+              <li key={`${ep.link}-${ep.numberEpisode}-${idx}`}>
                 <EpisodeWatchButton
                   ep={ep}
                   href={targetHref}
+                  episodeIndex={idx}
                   onClick={() => handleEpisodeInteraction(ep)}
                 />
               </li>
