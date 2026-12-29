@@ -33,6 +33,7 @@ export const TMDB_SOURCE_CACHE_VERSION = "v2";
 const DEFAULT_DETAIL_VERIFY_TIMEOUT_MS = 4_000;
 const DEFAULT_PER_PROVIDER_STREAM_TIMEOUT_MS = 10_000;
 const MAX_STREMIO_ALTERNATIVES_PER_ADDON = 3;
+const DEFAULT_STREMIO_POSTER_FALLBACK = "/logo-with-background.png";
 
 export class TmdbNoPlayableSourceError extends Error {
   constructor(message: string) {
@@ -63,6 +64,7 @@ export interface ResolveTmdbSourcesTarget {
   alternativeTitles?: string[];
   year?: string;
   imdbId?: string;
+  image?: string;
   season?: number;
   episode?: number;
   includeStremio?: boolean;
@@ -247,9 +249,14 @@ async function verifyUnverifiedMatches(
 function mapStremioCandidatesToAlternatives(
   candidates: StremioResolvedStreamCandidate[],
   target: ResolveTmdbSourcesTarget,
+  fallbackImage?: string | null,
 ): AlternateProviderMatch[] {
   const perAddonCounts = new Map<string, number>();
   const mapped: AlternateProviderMatch[] = [];
+  const resolvedImage =
+    readStringField(target.image) ??
+    readStringField(fallbackImage) ??
+    DEFAULT_STREMIO_POSTER_FALLBACK;
 
   for (const item of candidates) {
     const count = perAddonCounts.get(item.addonId) ?? 0;
@@ -262,7 +269,7 @@ function mapStremioCandidatesToAlternatives(
       providerName: item.addonName,
       title: item.label,
       link: item.url,
-      image: null,
+      image: resolvedImage,
       year: target.year ?? null,
       type: target.type,
       context: {
@@ -284,6 +291,7 @@ function mapStremioCandidatesToAlternatives(
 async function fetchEphemeralStremioAlternatives(
   target: ResolveTmdbSourcesTarget,
   deps: TmdbResolverDeps,
+  fallbackImage?: string | null,
 ): Promise<AlternateProviderMatch[]> {
   if (!target.imdbId) return [];
   if (
@@ -303,7 +311,7 @@ async function fetchEphemeralStremioAlternatives(
       season: target.season,
       episode: target.episode,
     });
-    return mapStremioCandidatesToAlternatives(candidates, target);
+    return mapStremioCandidatesToAlternatives(candidates, target, fallbackImage);
   } catch {
     return [];
   }
@@ -360,7 +368,8 @@ export async function resolveTmdbSources(
     return localSorted;
   }
 
-  const stremioAlternatives = await fetchEphemeralStremioAlternatives(target, deps);
+  const localPoster = localSorted.find((entry) => Boolean(entry.image))?.image ?? null;
+  const stremioAlternatives = await fetchEphemeralStremioAlternatives(target, deps, localPoster);
   if (stremioAlternatives.length === 0) {
     return localSorted;
   }
@@ -515,6 +524,7 @@ async function hydrateTmdbMetadata(
   alternativeTitles?: string[];
   year?: string;
   imdbId?: string;
+  image?: string;
 } | null> {
   if (!deps.fetchFn && !isTmdbConfigured()) return null;
   try {
@@ -525,6 +535,7 @@ async function hydrateTmdbMetadata(
       alternativeTitles: readStringArrayField(detail.context?.alternativeTitles),
       year: readStringField(detail.year),
       imdbId: readStringField(detail.context?.imdbId),
+      image: readStringField(detail.image) ?? readStringField(detail.backgroundImage),
     };
   } catch {
     return null;
@@ -549,6 +560,7 @@ export async function resolveAlternateProvidersForAction(
     let originalTitle = readStringField(input.originalTitle);
     let alternativeTitles = input.alternativeTitles;
     let title = input.title;
+    let image: string | undefined;
 
     if (!imdbId || !year) {
       const hydrated = await hydrateTmdbMetadata(normalizedType, parsedTmdbId, deps);
@@ -560,6 +572,7 @@ export async function resolveAlternateProvidersForAction(
           alternativeTitles && alternativeTitles.length > 0
             ? alternativeTitles
             : hydrated.alternativeTitles;
+        image = hydrated.image;
         if (!title.trim() && hydrated.title) {
           title = hydrated.title;
         }
@@ -575,6 +588,7 @@ export async function resolveAlternateProvidersForAction(
         alternativeTitles,
         year,
         imdbId,
+        ...(image ? { image } : {}),
         ...(parsedSeason ? { season: parsedSeason } : {}),
         ...(parsedEpisode ? { episode: parsedEpisode } : {}),
       },
@@ -598,6 +612,7 @@ export async function resolveAlternateProvidersForAction(
 
   let imdbId = readStringField(input.imdbId);
   let year = input.year !== undefined ? String(input.year).trim() || undefined : undefined;
+  let hydratedImage: string | undefined;
   let discoveredTmdbId: number | undefined;
 
   if (!imdbId) {
@@ -610,6 +625,7 @@ export async function resolveAlternateProvidersForAction(
       if (hydrated) {
         imdbId = hydrated.imdbId;
         year = year ?? hydrated.year;
+        hydratedImage = hydrated.image;
       }
     }
   }
@@ -618,6 +634,11 @@ export async function resolveAlternateProvidersForAction(
     return localResult;
   }
 
+  const localPoster =
+    hydratedImage ??
+    localResult.alternatives.find((alt) => Boolean(alt.image))?.image ??
+    null;
+
   const stremioAlternatives = await fetchEphemeralStremioAlternatives(
     {
       type: normalizedType,
@@ -625,10 +646,12 @@ export async function resolveAlternateProvidersForAction(
       title: input.title,
       year,
       imdbId,
+      ...(localPoster ? { image: localPoster } : {}),
       ...(parsedSeason ? { season: parsedSeason } : {}),
       ...(parsedEpisode ? { episode: parsedEpisode } : {}),
     },
     deps,
+    localPoster,
   );
 
   if (stremioAlternatives.length === 0) {

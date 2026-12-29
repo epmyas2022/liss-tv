@@ -962,7 +962,12 @@ describe("TMDB source cache & resolver", () => {
 
     assert.equal(seenImdbId, "tt0773262");
     assert.ok(result.alternatives.some((a) => a.provider === "gnula"));
-    assert.ok(result.alternatives.some((a) => a.provider === "stremio:notorrent:1"));
+    const stremioAlt = result.alternatives.find((a) => a.provider === "stremio:notorrent:1");
+    assert.ok(stremioAlt);
+    assert.ok(
+      stremioAlt.image && stremioAlt.image.length > 0,
+      `Expected Stremio alternative to include a poster/fallback image, got: ${String(stremioAlt.image)}`,
+    );
   });
 
   it("resolveAlternateProvidersForAction enriches legacy non-TMDB searches with Stremio streams when a matched provider exposes tmdbId", async () => {
