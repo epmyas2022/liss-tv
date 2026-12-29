@@ -1,6 +1,10 @@
 import { BROWSER_UA, createStickySession } from "@/utils/browser";
 import { isProxyEnabled } from "@/utils/proxy";
-import { isManifestUri, rewriteManifest } from "@/utils/m3u8";
+import {
+  isManifestUri,
+  resolveManifestRewriteContext,
+  rewriteManifest,
+} from "@/utils/m3u8";
 import {
   buildSegmentResponseInit,
   fetchValidatedSegment,
@@ -102,6 +106,7 @@ export async function GET(req: NextRequest) {
     // ------------------------------------------------------------------
     if (isManifestUrl) {
       let body: string | null = null;
+      let resolvedManifestUrl = url;
 
       // 1. First attempt with native fetch (modern Undici TLS fingerprint to bypass CDN TLS blocks like Fastream/Acek)
       try {
@@ -116,6 +121,9 @@ export async function GET(req: NextRequest) {
         });
         if (fetchRes.ok) {
           body = await fetchRes.text();
+          if (fetchRes.url) {
+            resolvedManifestUrl = fetchRes.url;
+          }
         }
       } catch {
         // Fallback to got if native fetch threw a network error or timed out
@@ -149,6 +157,9 @@ export async function GET(req: NextRequest) {
           }
 
           body = manifestRes.body;
+          if (manifestRes.url) {
+            resolvedManifestUrl = manifestRes.url;
+          }
         } catch {
           return NextResponse.json(
             { error: "Upstream manifest timeout or connection error" },
@@ -170,10 +181,15 @@ export async function GET(req: NextRequest) {
 
       const origin = process.env.APP_URL;
       const appOrigin = origin || (req.nextUrl.origin.includes("0.0.0.0") ? "" : req.nextUrl.origin);
-      const rewrittenBody = rewriteManifest(body, url, {
+      const rewriteCtx = resolveManifestRewriteContext({
+        requestedUrl: url,
+        finalUrl: resolvedManifestUrl,
+        explicitReferer: refererParam,
+      });
+      const rewrittenBody = rewriteManifest(body, rewriteCtx.manifestUrl, {
         baseOrigin: appOrigin,
         directSegments: directSegmentsParam,
-        referer: effectiveReferer,
+        referer: rewriteCtx.referer,
       });
 
       // Si viene el pathParam, guardar la versión reescrita en MinIO en background y actualizar SQLite

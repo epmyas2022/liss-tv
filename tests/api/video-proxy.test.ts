@@ -57,3 +57,75 @@ test("handleDirectVideoProxy validates URL, forwards custom referer and Range he
   assert.equal(headRes.status, 206);
   assert.equal(seenMethod, "HEAD");
 });
+
+test("GET /api/video/m3u8 resolves relative segments and fallback referer against final redirected manifest URL", async () => {
+  const { GET } = await import("../../app/api/video/m3u8/route.ts");
+
+  const originalFetch = globalThis.fetch;
+  const finalCdnUrl =
+    "https://vod-limit-stream.dramasfree.com/5af627f0/playlist-sd.m3u8?hdnts=exp=123";
+  const manifestBody = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:3",
+    "#EXTINF:10.0,",
+    "seg-00001.ts?hdntl=abc",
+  ].join("\n");
+
+  globalThis.fetch = (async () => {
+    const response = new Response(manifestBody, {
+      status: 200,
+      headers: { "content-type": "application/x-mpegURL" },
+    });
+    Object.defineProperty(response, "url", { value: finalCdnUrl });
+    return response;
+  }) as typeof fetch;
+
+  try {
+    const req = new NextRequest(
+      `http://localhost:3000/api/video/m3u8?url=${encodeURIComponent(
+        "https://addon.notorrent2.workers.dev/redirect?p=abc123",
+      )}&referer=&manifest=true`,
+    );
+    const res = await GET(req);
+    assert.equal(res.status, 200);
+    const rewritten = await res.text();
+
+    assert.match(
+      rewritten,
+      new RegExp(
+        encodeURIComponent(
+          "https://vod-limit-stream.dramasfree.com/5af627f0/seg-00001.ts?hdntl=abc",
+        ).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      ),
+      `Expected segment resolved against final redirected CDN directory, got:\n${rewritten}`,
+    );
+    assert.match(
+      rewritten,
+      new RegExp(
+        `referer=${encodeURIComponent("https://vod-limit-stream.dramasfree.com/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+      ),
+      `Expected fallback referer derived from final redirected CDN origin, got:\n${rewritten}`,
+    );
+    assert.doesNotMatch(
+      rewritten,
+      /addon\.notorrent2\.workers\.dev/,
+      "Redirector host must not leak into rewritten segment URLs or referer",
+    );
+
+    // Explicit referer must be preserved even when the manifest redirects to another CDN
+    const reqWithExplicitRef = new NextRequest(
+      `http://localhost:3000/api/video/m3u8?url=${encodeURIComponent(
+        "https://addon.notorrent2.workers.dev/redirect?p=abc123",
+      )}&referer=${encodeURIComponent("https://vidara.to/")}&manifest=true`,
+    );
+    const resExplicit = await GET(reqWithExplicitRef);
+    assert.equal(resExplicit.status, 200);
+    const rewrittenExplicit = await resExplicit.text();
+    assert.match(
+      rewrittenExplicit,
+      new RegExp(`referer=${encodeURIComponent("https://vidara.to/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -6,6 +6,29 @@ export interface RewriteManifestOptions {
   referer?: string;
 }
 
+export function resolveManifestRewriteContext(params: {
+  requestedUrl: string;
+  finalUrl?: string | null;
+  explicitReferer?: string | null;
+}): { manifestUrl: string; referer?: string } {
+  const candidateFinal = params.finalUrl?.trim();
+  const manifestUrl =
+    candidateFinal && /^https?:\/\//i.test(candidateFinal)
+      ? candidateFinal
+      : params.requestedUrl;
+
+  const explicit = params.explicitReferer?.trim();
+  if (explicit) {
+    return { manifestUrl, referer: explicit };
+  }
+
+  try {
+    return { manifestUrl, referer: `${new URL(manifestUrl).origin}/` };
+  } catch {
+    return { manifestUrl };
+  }
+}
+
 export function resolveUrl(uri: string, manifestUrl: string): string {
   if (/^https?:\/\//i.test(uri)) return uri;
   const base = new URL(manifestUrl);
