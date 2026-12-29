@@ -1089,3 +1089,142 @@ test("POST /api/v1/stream resolves episode from detail when resolveEpisodeFromDe
     });
   });
 });
+
+test("POST /api/v1/stream resolves stremio:* alternate sources and rejects private SSRF URLs", async () => {
+  await withMockedPocketBase(200, async () => {
+    const okReq = new NextRequest("http://localhost:3000/api/v1/stream", {
+      method: "POST",
+      headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
+      body: JSON.stringify({
+        link: "https://addon.example.com/redirect?p=abc",
+        provider: "stremio:env-addon-example:1",
+        season: 8,
+        episode: 8,
+        resolveEpisodeFromDetail: true,
+        detailContext: {
+          provider: "stremio:env-addon-example:1",
+          stremioUrl: "https://addon.example.com/redirect?p=abc",
+          stremioHeaders: { Referer: "https://addon.example.com/" },
+          stremioReferer: "https://addon.example.com/",
+          mediaType: "hls",
+        },
+      }),
+    });
+
+    const okRes = await postStreamRoute(okReq);
+    assert.equal(okRes.status, 200);
+    const body = (await okRes.json()) as { url: string; referer: string | null };
+    assert.ok(body.url.startsWith("/api/video/m3u8?"));
+    assert.ok(body.url.includes(encodeURIComponent("https://addon.example.com/redirect?p=abc")));
+    assert.equal(body.referer, "https://addon.example.com/");
+
+    const ssrfReq = new NextRequest("http://localhost:3000/api/v1/stream", {
+      method: "POST",
+      headers: buildAuthHeaders("valid_pb_token", { "content-type": "application/json" }),
+      body: JSON.stringify({
+        link: "http://127.0.0.1:8090/internal.m3u8",
+        provider: "stremio:evil:1",
+        detailContext: {
+          stremioUrl: "http://127.0.0.1:8090/internal.m3u8",
+          mediaType: "hls",
+        },
+      }),
+    });
+
+    const ssrfRes = await postStreamRoute(ssrfReq);
+    assert.ok(ssrfRes.status === 400 || ssrfRes.status === 422, `Expected 400/422 for SSRF URL, got ${ssrfRes.status}`);
+  });
+});
+
+test("GET /api/v1/alternatives includes healthy Stremio HTTP addon streams when imdbId is available", async () => {
+  const prevEnv = process.env.STREMIO_ADDON_URLS;
+  process.env.STREMIO_ADDON_URLS = "https://stremio-test.example.com/manifest.json";
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/api/collections/users/auth-refresh")) {
+      return new Response(
+        JSON.stringify({ token: "tok_alt", record: { id: "u1", email: "u@test.com" } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("stremio-test.example.com/stream/movie/tt0113497.json")) {
+      return new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: "🇲🇽 720p",
+              title: "Audio Latino",
+              url: "https://cdn.stremio-test.example.com/jumanji.m3u8",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url === "https://cdn.stremio-test.example.com/jumanji.m3u8") {
+      return new Response("#EXTM3U\n#EXTINF:10.0,\nseg1.ts\n", {
+        status: 200,
+        headers: { "content-type": "application/x-mpegURL" },
+      });
+    }
+    if (url === "https://cdn.stremio-test.example.com/seg1.ts") {
+      const ts = new Uint8Array(376);
+      ts[0] = 0x47;
+      ts[188] = 0x47;
+      return new Response(ts, { status: 200, headers: { "content-type": "video/MP2T" } });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const makeEmpty = (id: string, name: string): MovieDriver => ({
+    id,
+    name,
+    async getAll() {
+      return { movies: [], lastPageNumber: 1 };
+    },
+    async getDetail() {
+      return undefined;
+    },
+    async getUrl() {
+      return {};
+    },
+  });
+
+  try {
+    await withMockedDrivers(
+      {
+        poseidonhd: makeEmpty("poseidonhd", "PoseidonHD"),
+        pelis182: makeEmpty("pelis182", "Pelis182"),
+        peliplayhd: makeEmpty("peliplayhd", "PeliPlayHD"),
+        gnula: makeEmpty("gnula", "Gnula HD"),
+        seriesflix: makeEmpty("seriesflix", "SeriesFlix"),
+        lacartoons: makeEmpty("lacartoons", "LACartoons"),
+        latanime: makeEmpty("latanime", "Latanime"),
+        danimados: makeEmpty("danimados", "Danimados"),
+      },
+      async () => {
+      const req = new NextRequest(
+        "http://localhost:3000/api/v1/alternatives?title=Jumanji&type=movie&imdbId=tt0113497",
+        { headers: buildAuthHeaders("tok_alt_stremio") },
+      );
+      const res = await getAlternativesRoute(req);
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        alternatives: { provider: string; title: string; context: Record<string, unknown> | null }[];
+      };
+      const stremioItem = body.alternatives.find((a) => a.provider.startsWith("stremio:"));
+      assert.ok(stremioItem, `Expected Stremio alternative in v1 response, got: ${JSON.stringify(body.alternatives)}`);
+      assert.equal(stremioItem.title, "720p · Latino");
+      assert.equal(stremioItem.context?.stremioUrl, "https://cdn.stremio-test.example.com/jumanji.m3u8");
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevEnv === undefined) {
+      delete process.env.STREMIO_ADDON_URLS;
+    } else {
+      process.env.STREMIO_ADDON_URLS = prevEnv;
+    }
+  }
+});

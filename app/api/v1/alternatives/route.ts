@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireV1Auth } from "@/services/v1-auth.service";
-import {
-  findAlternateProviders,
-  type AlternateContentTypeInput,
-} from "@/services/cross-provider.service";
+import type { AlternateContentTypeInput } from "@/services/cross-provider.service";
+import { resolveAlternateProvidersForAction } from "@/services/tmdb-source-resolver.service";
 import {
   asNonEmptyString,
   handleV1Error,
@@ -60,14 +58,22 @@ export async function GET(req: NextRequest) {
   const excludeProvider = asNonEmptyString(searchParams.get("excludeProvider"));
   const season = asNonEmptyString(searchParams.get("season"));
   const episode = asNonEmptyString(searchParams.get("episode"));
+  const tmdbId = asNonEmptyString(searchParams.get("tmdbId"));
+  const imdbId = asNonEmptyString(searchParams.get("imdbId"));
+  const year = asNonEmptyString(searchParams.get("year"));
+  const originalTitle = asNonEmptyString(searchParams.get("originalTitle"));
 
   try {
-    const result = await findAlternateProviders({
+    const result = await resolveAlternateProvidersForAction({
       title,
       type: parsedType.value,
       excludeProvider,
       season,
       episode,
+      ...(tmdbId ? { tmdbId } : {}),
+      ...(imdbId ? { imdbId } : {}),
+      ...(year ? { year } : {}),
+      ...(originalTitle ? { originalTitle } : {}),
     });
 
     const payload: V1AlternativesResponse = {

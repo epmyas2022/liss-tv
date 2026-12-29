@@ -1,5 +1,6 @@
 import { DriverRegistry } from "@/drivers/registry";
 import { toProxiedStremioUrl } from "@/services/stremio-addon.service";
+import { validatePublicAddonUrl } from "@/services/stremio-addon.store";
 import type {
   Episode,
   GetUrlOptions,
@@ -668,6 +669,10 @@ export async function resolveAlternateStream(
       input.link;
     if (!rawUrl || !/^https?:\/\//i.test(rawUrl.trim())) {
       throw new Error(`Enlace HTTP inválido para el addon ${input.provider}`);
+    }
+    const validation = validatePublicAddonUrl(rawUrl.trim());
+    if (!validation.ok) {
+      throw new Error(`Enlace bloqueado para el addon ${input.provider}: ${validation.error}`);
     }
     const rawHeaders =
       (input.detailContext?.stremioHeaders as Record<string, string> | undefined) ??

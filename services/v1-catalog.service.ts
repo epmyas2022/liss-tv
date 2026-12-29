@@ -16,7 +16,7 @@ import {
   TmdbNoPlayableSourceError,
 } from "@/services/tmdb-source-resolver.service";
 import { findProviderBySlugOrLink, get, getAny } from "@/services/movie.store";
-import type { GetUrlOptions, MovieDriver, StoredMovie } from "@/types/movie";
+import type { GetUrlOptions, MovieDriver, StoredMovie, Url } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/utils";
 import {
   asNonEmptyString,
@@ -587,6 +587,55 @@ export async function getStreamPayload(
     asNonEmptyString(input.provider) ??
     asNonEmptyString(input.params?.provider) ??
     asNonEmptyString(input.detailContext?.provider);
+
+  if (explicitProviderHint?.startsWith("stremio:")) {
+    let streamResult: Url;
+    try {
+      streamResult = await resolveAlternateStream({
+        provider: explicitProviderHint,
+        link: input.link,
+        season: input.season,
+        episode: input.episode,
+        detailContext: input.detailContext,
+        params: input.params,
+        language: input.language,
+        serverId: input.serverId,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Enlace de addon Stremio inválido";
+      throw new V1ApiError(400, "INVALID_REQUEST", message);
+    }
+
+    const primaryUrl = asNonEmptyString(streamResult.url);
+    if (!primaryUrl) {
+      throw new V1ApiError(
+        422,
+        "STREAM_UNAVAILABLE",
+        "No se pudo resolver ninguna fuente reproducible",
+      );
+    }
+
+    const headers: Record<string, string> = {};
+    if (streamResult.headers && typeof streamResult.headers === "object") {
+      for (const [key, value] of Object.entries(streamResult.headers)) {
+        if (typeof value === "string" && value.trim().length > 0) {
+          headers[key] = value;
+        }
+      }
+    }
+
+    const headerReferer = Object.entries(headers).find(
+      ([key]) => key.toLowerCase() === "referer",
+    )?.[1];
+
+    return {
+      url: primaryUrl,
+      fallbackUrl: asNonEmptyString(streamResult.fallbackUrl) ?? null,
+      headers,
+      directSegments: Boolean(streamResult.directSegments),
+      referer: asNonEmptyString(streamResult.referer) ?? asNonEmptyString(headerReferer) ?? null,
+    };
+  }
 
   const validatedExplicitProvider = assertKnownProviderIfExplicit(
     explicitProviderHint,
