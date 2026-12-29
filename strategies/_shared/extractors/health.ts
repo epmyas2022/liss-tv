@@ -346,7 +346,10 @@ async function verifyManifestMediaSegments(
         return { status: "healthy" };
       }
       mediaBody = variantText;
-      mediaUrl = variantUrl;
+      mediaUrl =
+        variantRes.url && /^https?:\/\//i.test(variantRes.url)
+          ? variantRes.url
+          : variantUrl;
     } catch (err) {
       const reason = err instanceof Error ? err.name || "variant-network-error" : "variant-network-error";
       return { status: "transient_failure", reason };
@@ -400,10 +403,12 @@ async function probeManifestOnce(
         return { status: "dead", reason: "aviso-or-empty", httpStatus: res.status };
       }
       if (body.includes("#EXTM3U") || body.includes("#EXT-X-")) {
+        const resolvedManifestUrl =
+          res.url && /^https?:\/\//i.test(res.url) ? res.url : m3u8Url;
         if (verifySegments) {
           const segmentCheck = await verifyManifestMediaSegments(
             body,
-            m3u8Url,
+            resolvedManifestUrl,
             referer,
             fetchFn,
             segmentTimeoutMs,

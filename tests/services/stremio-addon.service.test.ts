@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import {
   StremioAddonError,
   fetchAndValidateAddonManifest,
+  queryPlayableStremioAddonStreams,
   queryStremioAddonStreams,
   resolvePlayableStremioStream,
   toProxiedStremioUrl,
 } from "@/services/stremio-addon.service";
+import { checkHlsManifestHealth } from "@/strategies/_shared/extractors/index";
 import type { StremioAddonRecord } from "@/services/stremio-addon.store";
 
 function makeAddon(id: string, name: string, baseUrl: string): StremioAddonRecord {
@@ -230,5 +232,124 @@ describe("stremio-addon.service", () => {
     assert.ok(seenStreamUrls[0].endsWith("/stream/movie/tt0113497.json?lang=lat&key=abc"));
     assert.equal(results.length, 1);
     assert.equal(results[0].url, "https://cdn.public.example/movie.m3u8");
+  });
+
+  it("labels Original/English and foreign dubs clearly and ranks Original above foreign dubs", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          streams: [
+            {
+              name: "🇹🇷 720p - MPV Player",
+              title: "Türkçe Ses [FREE TRIAL]\nVidPlay - Notorrent",
+              url: "https://cdn.example.com/tr-720p.m3u8",
+            },
+            {
+              name: "🇵🇹 720p - MPV Player",
+              title: "Áudio Português [FREE TRIAL]",
+              url: "https://cdn.example.com/pt-720p.m3u8",
+            },
+            {
+              name: "🌐 720p - MVP Player",
+              title: "Original Audio [FREE TRIAL]",
+              url: "https://cdn.example.com/orig-720p.m3u8",
+            },
+            {
+              name: "🇺🇸 1080p",
+              title: "English Audio",
+              url: "https://cdn.example.com/en-1080p.m3u8",
+            },
+            {
+              name: "🇲🇽 720p - MPV Player",
+              title: "Audio Latino [FREE TRIAL]",
+              url: "https://cdn.example.com/lat-720p.m3u8",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const results = await queryStremioAddonStreams(
+      { type: "movie", imdbId: "tt0126029" },
+      { fetchFn: mockFetch, addons: [makeAddon("nt", "NoTorrent", "https://nt.example.com")] },
+    );
+
+    assert.deepEqual(
+      results.map((r) => r.label),
+      ["720p · Latino", "1080p · Inglés", "720p · Original", "720p · Turco", "720p · Portugués"],
+    );
+  });
+
+  it("queryPlayableStremioAddonStreams probes candidates in parallel and drops dead 403/502 streams", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          streams: [
+            { name: "🌐 4K", title: "Original Audio", url: "https://blocked.example.com/4k.m3u8" },
+            { name: "🌐 1080p", title: "Original Audio", url: "https://blocked.example.com/1080.m3u8" },
+            { name: "🇹🇷 720p", title: "Türkçe Ses", url: "https://working.example.com/720.m3u8" },
+            { name: "🇲🇽 720p", title: "Audio Latino", url: "https://working.example.com/lat.m3u8" },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const playable = await queryPlayableStremioAddonStreams(
+      { type: "movie", imdbId: "tt0126029" },
+      {
+        fetchFn: mockFetch,
+        addons: [makeAddon("nt", "NoTorrent", "https://nt.example.com")],
+        healthChecker: async (streamUrl) =>
+          streamUrl.includes("working.example.com")
+            ? { status: "healthy", effectiveReferer: "https://working.example.com/" }
+            : { status: "dead", reason: "http-403" },
+      },
+    );
+
+    assert.equal(playable.length, 2);
+    assert.equal(playable[0].label, "720p · Latino");
+    assert.equal(playable[0].referer, "https://working.example.com/");
+    assert.equal(playable[1].label, "720p · Turco");
+  });
+
+  it("checkHlsManifestHealth resolves relative sample segments against redirected final response URL", async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("redirector.example.com")) {
+        const res = new Response("#EXTM3U\n#EXTINF:10.0,\nseg-001.ts?tok=1\n", {
+          status: 200,
+          headers: { "content-type": "application/x-mpegURL" },
+        });
+        Object.defineProperty(res, "url", {
+          value: "https://cdn.real.example/video/dir/playlist.m3u8?hdnts=1",
+        });
+        return res;
+      }
+      if (url === "https://cdn.real.example/video/dir/seg-001.ts?tok=1") {
+        const tsBytes = new Uint8Array(376);
+        tsBytes[0] = 0x47;
+        tsBytes[188] = 0x47;
+        return new Response(tsBytes, {
+          status: 200,
+          headers: { "content-type": "video/MP2T" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await checkHlsManifestHealth(
+      "https://redirector.example.com/redirect?p=123",
+      "",
+      mockFetch,
+      { allowRefererFallback: false, verifySegments: true },
+    );
+
+    assert.equal(result.status, "healthy");
+    assert.ok(
+      requestedUrls.includes("https://cdn.real.example/video/dir/seg-001.ts?tok=1"),
+      `Expected segment fetch against redirected URL, got: ${JSON.stringify(requestedUrls)}`,
+    );
   });
 });

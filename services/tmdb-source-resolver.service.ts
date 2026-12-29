@@ -17,7 +17,7 @@ import {
   type CachedTmdbSourceRecord,
 } from "./tmdb-source-cache.store";
 import {
-  queryStremioAddonStreams,
+  queryPlayableStremioAddonStreams,
   resolvePlayableStremioStream,
   type StremioClientDeps,
   type StremioResolvedStreamCandidate,
@@ -296,7 +296,7 @@ async function fetchEphemeralStremioAlternatives(
   try {
     const queryFn =
       deps.queryStremioStreams ??
-      ((q: StremioStreamQuery) => queryStremioAddonStreams(q, deps.stremio));
+      ((q: StremioStreamQuery) => queryPlayableStremioAddonStreams(q, deps.stremio));
     const candidates = await queryFn({
       type: target.type,
       imdbId: target.imdbId,

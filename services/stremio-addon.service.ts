@@ -18,7 +18,7 @@ import {
 
 const MANIFEST_TIMEOUT_MS = 6_000;
 const STREAM_QUERY_TIMEOUT_MS = 5_000;
-const MAX_HEALTH_CHECKS = 6;
+const MAX_HEALTH_CHECKS = 8;
 const MAX_REDIRECT_HOPS = 3;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -236,7 +236,7 @@ export async function fetchAndValidateAddonManifest(
 
 function scoreLanguage(metaText: string): { score: number; tag?: string } {
   const lower = metaText.toLowerCase();
-  if (/\b(latino|latin|lat|es-mx|es-419|audio latino)\b|🇲🇽|🇦🇷|🇨🇴/.test(lower)) {
+  if (/\b(latino|latin|lat|es-mx|es-419|audio latino)\b|🇲🇽|🇦🇷|🇨🇴|🇨🇱|🇵🇪|🇻🇪/.test(lower)) {
     return { score: 40, tag: "Latino" };
   }
   if (/\b(castellano|español|espanol|spanish|esp|es-es)\b|🇪🇸/.test(lower)) {
@@ -244,6 +244,36 @@ function scoreLanguage(metaText: string): { score: number; tag?: string } {
   }
   if (/\b(sub|subtitulado|subbed|vose)\b/.test(lower)) {
     return { score: 15, tag: "Sub" };
+  }
+  if (/\b(english|eng|en-us|en-gb)\b|🇺🇸|🇬🇧/.test(lower)) {
+    return { score: 5, tag: "Inglés" };
+  }
+  if (/\b(original audio|original)\b|🌐/.test(lower)) {
+    return { score: 5, tag: "Original" };
+  }
+  if (/\b(portugu[eê]s|portuguese|dublado)\b|🇧🇷|🇵🇹/.test(lower)) {
+    return { score: -10, tag: "Portugués" };
+  }
+  if (/\b(t[uü]rk[cç]e|turkish)\b|🇹🇷/.test(lower)) {
+    return { score: -10, tag: "Turco" };
+  }
+  if (/\b(fran[cç]ais|french|vff?)\b|🇫🇷/.test(lower)) {
+    return { score: -10, tag: "Francés" };
+  }
+  if (/\b(italiano|italian)\b|🇮🇹/.test(lower)) {
+    return { score: -10, tag: "Italiano" };
+  }
+  if (/\b(deutsch|german)\b|🇩🇪/.test(lower)) {
+    return { score: -10, tag: "Alemán" };
+  }
+  if (/\b(russian|ruso)\b|русский|🇷🇺/.test(lower)) {
+    return { score: -10, tag: "Ruso" };
+  }
+  if (/\b(hindi)\b|हिन्दी|🇮🇳/.test(lower)) {
+    return { score: -10, tag: "Hindi" };
+  }
+  if (/\b(arabic|[aá]rabe)\b|العربية|🇸🇦/.test(lower)) {
+    return { score: -10, tag: "Árabe" };
   }
   return { score: 0 };
 }
@@ -431,6 +461,47 @@ export function toProxiedStremioUrl(
   };
 }
 
+function buildCandidateHealthChecker(
+  candidate: StremioResolvedStreamCandidate,
+  deps: StremioClientDeps,
+): DetailedStreamHealthChecker {
+  if (deps.healthChecker) return deps.healthChecker;
+  const fetchImpl = deps.fetchFn ?? fetch;
+  return candidate.mediaType === "mp4"
+    ? (videoUrl, ref) => checkDirectVideoHealth(videoUrl, ref, fetchImpl)
+    : (m3u8Url, ref) => checkHlsManifestHealth(m3u8Url, ref, fetchImpl);
+}
+
+export async function queryPlayableStremioAddonStreams(
+  target: StremioStreamQuery,
+  deps: StremioClientDeps = {},
+): Promise<StremioResolvedStreamCandidate[]> {
+  const candidates = await queryStremioAddonStreams(target, deps);
+  if (candidates.length === 0) return [];
+
+  const toCheck = candidates.slice(0, MAX_HEALTH_CHECKS);
+  const settled = await Promise.allSettled(
+    toCheck.map(async (candidate): Promise<StremioResolvedStreamCandidate | null> => {
+      const checker = buildCandidateHealthChecker(candidate, deps);
+      const health = await checker(candidate.url, candidate.referer ?? "");
+      if (health.status !== "healthy") return null;
+      const effectiveReferer = health.effectiveReferer || candidate.referer;
+      return {
+        ...candidate,
+        ...(effectiveReferer ? { referer: effectiveReferer } : {}),
+      };
+    }),
+  );
+
+  const healthy: StremioResolvedStreamCandidate[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === "fulfilled" && outcome.value) {
+      healthy.push(outcome.value);
+    }
+  }
+  return healthy;
+}
+
 export async function resolvePlayableStremioStream(
   target: StremioStreamQuery,
   deps: StremioClientDeps = {},
@@ -438,17 +509,12 @@ export async function resolvePlayableStremioStream(
   const candidates = await queryStremioAddonStreams(target, deps);
   if (candidates.length === 0) return null;
 
-  const fetchImpl = deps.fetchFn ?? fetch;
   const healthy: Url[] = [];
   let transientFallback: Url | null = null;
 
   for (const candidate of candidates.slice(0, MAX_HEALTH_CHECKS)) {
     if (healthy.length >= 2) break;
-    const checker: DetailedStreamHealthChecker =
-      deps.healthChecker ??
-      (candidate.mediaType === "mp4"
-        ? (videoUrl, ref) => checkDirectVideoHealth(videoUrl, ref, fetchImpl)
-        : (m3u8Url, ref) => checkHlsManifestHealth(m3u8Url, ref, fetchImpl));
+    const checker = buildCandidateHealthChecker(candidate, deps);
 
     const checkReferer = candidate.referer ?? "";
     const health = await checker(candidate.url, checkReferer);
