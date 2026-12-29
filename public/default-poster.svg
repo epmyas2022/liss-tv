@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" width="200" height="300" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="200" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c2029" />
+      <stop offset="100%" stop-color="#0d0f14" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#e50914" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#e50914" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="200" height="300" rx="16" fill="url(#bg)" />
+  <rect width="200" height="300" rx="16" fill="url(#glow)" />
+  <rect x="1" y="1" width="198" height="298" rx="15" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2" />
+  <circle cx="100" cy="126" r="36" fill="#e50914" fill-opacity="0.18" stroke="#e50914" stroke-opacity="0.55" stroke-width="2.5" />
+  <path d="M92 111L116 126L92 141V111Z" fill="#ffffff" fill-opacity="0.92" />
+  <text x="100" y="206" text-anchor="middle" fill="#ffffff" fill-opacity="0.88" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" letter-spacing="2">LISS TV</text>
+  <rect x="74" y="220" width="52" height="3" rx="1.5" fill="#e50914" fill-opacity="0.85" />
+</svg>

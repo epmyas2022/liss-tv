@@ -1,14 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import { Check, Film, Layers, Play, RefreshCw, X } from "lucide-react";
+import { Check, Layers, Play, RefreshCw, X } from "lucide-react";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { Spinner } from "./Spinner";
 
+const DEFAULT_PROVIDER_CARD_IMAGE = "/default-poster.svg";
+
 export interface AlternateProvidersPanelProps {
   mode: "overlay" | "inline";
   contentTitle?: string;
+  fallbackImage?: string;
   alternatives: AlternateProviderMatch[];
   loading: boolean;
   searchError?: string | null;
@@ -39,6 +42,7 @@ function OverlaySkeletonRow() {
 export function AlternateProvidersPanel({
   mode,
   contentTitle,
+  fallbackImage,
   alternatives,
   loading,
   searchError,
@@ -96,11 +100,12 @@ export function AlternateProvidersPanel({
               const isActive = activeProvider === item.provider;
               const itemError = itemErrors[item.provider];
               const isDisabled = Boolean(resolvingProvider);
+              const cardImage = item.image || fallbackImage || DEFAULT_PROVIDER_CARD_IMAGE;
 
               return (
-                <li key={`${item.provider}:${item.link}`}>
+                <li key={`${item.provider}:${item.link}`} className="min-w-0">
                   <FocusElementProvider
-                    className="rounded-xl"
+                    className="rounded-xl w-full min-w-0"
                     strokeSize={0}
                     styleFocus={{ outline: "2px solid #e50914", outlineOffset: "2px" }}
                     onEnterPress={() => {
@@ -111,7 +116,7 @@ export function AlternateProvidersPanel({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onSelect(item)}
-                      className={`group w-full text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3 ${
+                      className={`group w-full overflow-hidden text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3 ${
                         isActive
                           ? "bg-white/[0.09] border-[#e50914]/60"
                           : "bg-[#131519] hover:bg-[#1c1f26] border-white/[0.08] hover:border-white/20"
@@ -122,27 +127,26 @@ export function AlternateProvidersPanel({
                       }`}
                     >
                       <div className="relative w-11 h-16 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
-                        {item.image ? (
-                          <Image
-                            src={item.image}
-                            alt={item.title}
-                            fill
-                            sizes="44px"
-                            unoptimized
-                            className="object-cover transition-transform duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <Film className="w-4 h-4 text-gray-500" />
-                        )}
+                        <Image
+                          src={cardImage}
+                          alt={item.title}
+                          fill
+                          sizes="44px"
+                          unoptimized
+                          className="object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#e50914] text-white">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            title={item.providerName}
+                            className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#e50914] text-white truncate min-w-0"
+                          >
                             {item.providerName}
                           </span>
                           {item.year && (
-                            <span className="text-[11px] text-gray-400">
+                            <span className="text-[11px] text-gray-400 shrink-0">
                               {item.year}
                             </span>
                           )}
@@ -262,11 +266,12 @@ export function AlternateProvidersPanel({
               const isActive = activeProvider === item.provider;
               const itemError = itemErrors[item.provider];
               const isDisabled = Boolean(resolvingProvider);
+              const cardImage = item.image || fallbackImage || DEFAULT_PROVIDER_CARD_IMAGE;
 
               return (
-                <li key={`${item.provider}:${item.link}`}>
+                <li key={`${item.provider}:${item.link}`} className="min-w-0">
                   <FocusElementProvider
-                    className="rounded-xl"
+                    className="rounded-xl w-full min-w-0"
                     strokeSize={0}
                     styleFocus={{
                       outline: "2px solid #e50914",
@@ -280,7 +285,7 @@ export function AlternateProvidersPanel({
                       type="button"
                       disabled={isDisabled}
                       onClick={() => onSelect(item)}
-                      className={`group w-full text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3.5 ${
+                      className={`group w-full overflow-hidden text-left p-2.5 rounded-xl border transition-all duration-200 flex items-center gap-3.5 ${
                         isActive
                           ? "bg-white/[0.09] border-[#e50914]/60"
                           : "bg-white/[0.03] hover:bg-[#1c1f26] border-white/[0.06] hover:border-white/20"
@@ -291,27 +296,26 @@ export function AlternateProvidersPanel({
                       }`}
                     >
                       <div className="relative w-11 h-16 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
-                        {item.image ? (
-                          <Image
-                            src={item.image}
-                            alt={item.title}
-                            fill
-                            sizes="44px"
-                            unoptimized
-                            className="object-cover"
-                          />
-                        ) : (
-                          <Film className="w-4 h-4 text-gray-500" />
-                        )}
+                        <Image
+                          src={cardImage}
+                          alt={item.title}
+                          fill
+                          sizes="44px"
+                          unoptimized
+                          className="object-cover"
+                        />
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold px-2 py-0.5 rounded bg-[#e50914] text-white">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            title={item.providerName}
+                            className="text-xs font-bold px-2 py-0.5 rounded bg-[#e50914] text-white truncate min-w-0"
+                          >
                             {item.providerName}
                           </span>
                           {item.year && (
-                            <span className="text-xs text-gray-400">{item.year}</span>
+                            <span className="text-xs text-gray-400 shrink-0">{item.year}</span>
                           )}
                         </div>
                         <p className="text-sm font-medium text-white truncate mt-1">

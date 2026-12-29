@@ -582,6 +582,7 @@ export function PlayerView() {
               <AlternateProvidersPanel
                 mode="inline"
                 contentTitle={moviePreview.title}
+                fallbackImage={moviePreview.image || moviePreview.backgroundImage}
                 alternatives={alternatives}
                 loading={loadingAlternatives}
                 searchError={alternativesError}
@@ -684,6 +685,7 @@ export function PlayerView() {
           <AlternateProvidersPanel
             mode="overlay"
             contentTitle={moviePreview.title}
+            fallbackImage={moviePreview.image || moviePreview.backgroundImage}
             alternatives={alternatives}
             loading={loadingAlternatives}
             searchError={alternativesError}
