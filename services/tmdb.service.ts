@@ -282,11 +282,19 @@ export async function getTmdbCatalog(
   };
 }
 
+export interface TmdbSeasonEpisodeMeta {
+  imdbId?: string;
+  year?: string;
+  originalTitle?: string;
+  alternativeTitles?: string[];
+}
+
 export async function getTmdbSeasonEpisodes(
   tmdbId: number,
   seasonNumber: number,
   seriesTitle?: string,
   deps?: TmdbRequestDeps,
+  showMeta?: TmdbSeasonEpisodeMeta,
 ): Promise<Season> {
   const data = await tmdbFetchJson<TmdbSeasonResponse>(
     `/tv/${tmdbId}/season/${seasonNumber}`,
@@ -310,6 +318,12 @@ export async function getTmdbSeasonEpisodes(
         type: "serie",
         season: seasonNumber,
         episode: episodeNumber,
+        ...(showMeta?.originalTitle ? { originalTitle: showMeta.originalTitle } : {}),
+        ...(showMeta?.alternativeTitles && showMeta.alternativeTitles.length > 0
+          ? { alternativeTitles: showMeta.alternativeTitles }
+          : {}),
+        ...(showMeta?.imdbId ? { imdbId: showMeta.imdbId } : {}),
+        ...(showMeta?.year ? { year: showMeta.year } : {}),
       },
     };
   });
@@ -407,12 +421,18 @@ export async function getTmdbDetail(
 
   let episodes: Season[] = [];
   if (type === "serie") {
+    const showMeta: TmdbSeasonEpisodeMeta = {
+      imdbId,
+      year,
+      originalTitle,
+      alternativeTitles,
+    };
     const validSeasons = (data.seasons ?? []).filter(
       (s) => typeof s.season_number === "number" && s.season_number > 0 && (s.episode_count ?? 0) > 0,
     );
     const settled = await Promise.allSettled(
       validSeasons.map((s) =>
-        getTmdbSeasonEpisodes(tmdbId, s.season_number as number, title, deps),
+        getTmdbSeasonEpisodes(tmdbId, s.season_number as number, title, deps, showMeta),
       ),
     );
     episodes = settled

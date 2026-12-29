@@ -391,6 +391,11 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
     if (candidateTokens.has(token)) overlap++;
   }
 
+  // Reject single-word collisions against multi-word titles (e.g. "Dexter" vs "Dexter: Resurrección" / "El Laboratorio de Dexter")
+  if (overlap === 1 && Math.max(queryTokens.size, candidateTokens.size) > 1) {
+    return 0;
+  }
+
   const union = new Set([...queryTokens, ...candidateTokens]).size;
   const jaccard = union > 0 ? overlap / union : 0;
   const precision = overlap / candidateTokens.size;

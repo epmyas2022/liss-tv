@@ -8,6 +8,8 @@ import {
   resolveAlternateStream,
   type AlternateProviderMatch,
   type CrossProviderDeps,
+  type FindAlternateProvidersInput,
+  type FindAlternateProvidersResult,
 } from "./cross-provider.service";
 import {
   getCachedTmdbSources,
@@ -21,10 +23,15 @@ import {
   type StremioResolvedStreamCandidate,
   type StremioStreamQuery,
 } from "./stremio-addon.service";
-import { getTmdbDetail, type TmdbRequestDeps } from "./tmdb.service";
+import {
+  getTmdbDetail,
+  isTmdbConfigured,
+  type TmdbRequestDeps,
+} from "./tmdb.service";
 
 export const TMDB_SOURCE_CACHE_VERSION = "v2";
 const DEFAULT_DETAIL_VERIFY_TIMEOUT_MS = 4_000;
+const DEFAULT_PER_PROVIDER_STREAM_TIMEOUT_MS = 10_000;
 const MAX_STREMIO_ALTERNATIVES_PER_ADDON = 3;
 
 export class TmdbNoPlayableSourceError extends Error {
@@ -42,6 +49,7 @@ export interface TmdbSourceCacheAdapter {
 export interface TmdbResolverDeps extends CrossProviderDeps, TmdbRequestDeps {
   cache?: TmdbSourceCacheAdapter;
   detailVerifyTimeoutMs?: number;
+  perProviderStreamTimeoutMs?: number;
   stremio?: StremioClientDeps;
   queryStremioStreams?: (target: StremioStreamQuery) => Promise<StremioResolvedStreamCandidate[]>;
   resolveStremioStream?: (target: StremioStreamQuery) => Promise<Url | null>;
@@ -405,10 +413,14 @@ export async function resolveTmdbStream(
     (source) => source.confidence === "high" && !source.provider.startsWith("stremio:"),
   );
 
+  const perProviderTimeoutMs =
+    deps.perProviderStreamTimeoutMs ?? DEFAULT_PER_PROVIDER_STREAM_TIMEOUT_MS;
   const errors: string[] = [];
-  for (const source of highConfidence) {
+  for (let i = 0; i < highConfidence.length; i++) {
+    const source = highConfidence[i];
+    const hasRemainingFallback = i < highConfidence.length - 1 || Boolean(imdbId);
     try {
-      const url = await resolveAlternateStream(
+      const resolvePromise = resolveAlternateStream(
         {
           provider: source.provider,
           link: source.link,
@@ -420,6 +432,14 @@ export async function resolveTmdbStream(
         },
         deps,
       );
+      const url =
+        hasRemainingFallback || deps.perProviderStreamTimeoutMs !== undefined
+          ? await withTimeout(
+              resolvePromise,
+              perProviderTimeoutMs,
+              new Error(`timeout after ${perProviderTimeoutMs}ms`),
+            )
+          : await resolvePromise;
       if (url?.url) {
         return url;
       }
@@ -458,4 +478,165 @@ export async function resolveTmdbStream(
   throw new TmdbNoPlayableSourceError(
     `Ninguna fuente verificada pudo reproducir "${detail.title ?? input.tmdbId}" (${errors.join("; ")})`,
   );
+}
+
+function parsePositiveIntValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number.parseInt(value.trim(), 10);
+    return parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function readStringField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function readStringArrayField(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.trim());
+  return items.length > 0 ? items : undefined;
+}
+
+async function hydrateTmdbMetadata(
+  type: MediaType,
+  tmdbId: number,
+  deps: TmdbResolverDeps,
+): Promise<{
+  title?: string;
+  originalTitle?: string;
+  alternativeTitles?: string[];
+  year?: string;
+  imdbId?: string;
+} | null> {
+  if (!deps.fetchFn && !isTmdbConfigured()) return null;
+  try {
+    const detail = await getTmdbDetail(type, tmdbId, deps);
+    return {
+      title: readStringField(detail.title),
+      originalTitle: readStringField(detail.context?.originalTitle),
+      alternativeTitles: readStringArrayField(detail.context?.alternativeTitles),
+      year: readStringField(detail.year),
+      imdbId: readStringField(detail.context?.imdbId),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveAlternateProvidersForAction(
+  input: FindAlternateProvidersInput,
+  deps: TmdbResolverDeps = {},
+): Promise<FindAlternateProvidersResult> {
+  const parsedTmdbId = parsePositiveIntValue(input.tmdbId);
+  const parsedSeason = parsePositiveIntValue(input.season);
+  const parsedEpisode = parsePositiveIntValue(input.episode);
+
+  if (
+    parsedTmdbId &&
+    (input.type === "movie" || input.type === "pelicula" || input.type === "serie")
+  ) {
+    const normalizedType: MediaType = input.type === "serie" ? "serie" : "movie";
+    let imdbId = readStringField(input.imdbId);
+    let year = input.year !== undefined ? String(input.year).trim() || undefined : undefined;
+    let originalTitle = readStringField(input.originalTitle);
+    let alternativeTitles = input.alternativeTitles;
+    let title = input.title;
+
+    if (!imdbId || !year) {
+      const hydrated = await hydrateTmdbMetadata(normalizedType, parsedTmdbId, deps);
+      if (hydrated) {
+        imdbId = imdbId ?? hydrated.imdbId;
+        year = year ?? hydrated.year;
+        originalTitle = originalTitle ?? hydrated.originalTitle;
+        alternativeTitles =
+          alternativeTitles && alternativeTitles.length > 0
+            ? alternativeTitles
+            : hydrated.alternativeTitles;
+        if (!title.trim() && hydrated.title) {
+          title = hydrated.title;
+        }
+      }
+    }
+
+    const alternatives = await resolveTmdbSources(
+      {
+        type: normalizedType,
+        tmdbId: parsedTmdbId,
+        title,
+        originalTitle,
+        alternativeTitles,
+        year,
+        imdbId,
+        ...(parsedSeason ? { season: parsedSeason } : {}),
+        ...(parsedEpisode ? { episode: parsedEpisode } : {}),
+      },
+      deps,
+    );
+    return { query: input.title, alternatives };
+  }
+
+  const localResult = await findAlternateProviders(input, deps);
+
+  const normalizedType: MediaType | undefined =
+    input.type === "serie" || parsedSeason !== undefined || parsedEpisode !== undefined
+      ? "serie"
+      : input.type === "movie" || input.type === "pelicula"
+        ? "movie"
+        : undefined;
+
+  if (!normalizedType) {
+    return localResult;
+  }
+
+  let imdbId = readStringField(input.imdbId);
+  let year = input.year !== undefined ? String(input.year).trim() || undefined : undefined;
+  let discoveredTmdbId: number | undefined;
+
+  if (!imdbId) {
+    const exactWithTmdbId = localResult.alternatives.find(
+      (alt) => alt.score >= 0.9 && parsePositiveIntValue(alt.context?.tmdbId) !== undefined,
+    );
+    discoveredTmdbId = parsePositiveIntValue(exactWithTmdbId?.context?.tmdbId);
+    if (discoveredTmdbId) {
+      const hydrated = await hydrateTmdbMetadata(normalizedType, discoveredTmdbId, deps);
+      if (hydrated) {
+        imdbId = hydrated.imdbId;
+        year = year ?? hydrated.year;
+      }
+    }
+  }
+
+  if (!imdbId) {
+    return localResult;
+  }
+
+  const stremioAlternatives = await fetchEphemeralStremioAlternatives(
+    {
+      type: normalizedType,
+      tmdbId: discoveredTmdbId ?? 0,
+      title: input.title,
+      year,
+      imdbId,
+      ...(parsedSeason ? { season: parsedSeason } : {}),
+      ...(parsedEpisode ? { episode: parsedEpisode } : {}),
+    },
+    deps,
+  );
+
+  if (stremioAlternatives.length === 0) {
+    return localResult;
+  }
+
+  return {
+    query: localResult.query,
+    alternatives: [...localResult.alternatives, ...stremioAlternatives],
+  };
 }

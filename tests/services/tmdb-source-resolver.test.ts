@@ -11,6 +11,7 @@ import {
 } from "@/services/tmdb-source-cache.store";
 import {
   TmdbNoPlayableSourceError,
+  resolveAlternateProvidersForAction,
   resolveTmdbSources,
   resolveTmdbStream,
 } from "@/services/tmdb-source-resolver.service";
@@ -804,5 +805,248 @@ describe("TMDB source cache & resolver", () => {
     );
     assert.equal(multi.length, 2);
     assert.notEqual(multi[0].provider, multi[1].provider, "Each Stremio stream must have a distinct provider key for UI state isolation");
+  });
+
+  it("caps slow failing local provider with perProviderStreamTimeoutMs so fallback provider or Stremio still resolves", async () => {
+    const slowDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-8844--jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "8844" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return { url: "/too-slow" };
+      },
+    };
+
+    const fastFallbackDriver: MovieDriver = {
+      id: "gnula",
+      name: "Gnula HD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "/pelicula/jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Fgnula.ok%2Fmaster.m3u8" };
+      },
+    };
+
+    const drivers: Record<string, MovieDriver> = {
+      poseidonhd: slowDriver,
+      gnula: fastFallbackDriver,
+    };
+    const mem = new Map<string, ReturnType<typeof getCachedTmdbSources>>();
+    const startedAt = Date.now();
+    const url = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        perProviderStreamTimeoutMs: 50,
+        cache: {
+          get: (k) => mem.get(k) ?? null,
+          set: (k, v) => {
+            mem.set(k, v);
+          },
+        },
+        getAvailableProviders: () => [
+          { id: "poseidonhd", name: "PoseidonHD" },
+          { id: "gnula", name: "Gnula HD" },
+        ],
+        resolveDriver: (id) => drivers[id],
+      },
+    );
+
+    assert.ok(url.url?.includes("gnula.ok"));
+    assert.ok(Date.now() - startedAt < 350, "Slow provider must time out before stalling the stream resolution");
+  });
+
+  it("resolveAlternateProvidersForAction hydrates missing imdbId/year on TMDB series episodes so Stremio addons appear", async () => {
+    const dexterFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/season/")) {
+        return new Response(JSON.stringify({ name: "Temporada 8", episodes: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 1405,
+          name: "Dexter",
+          original_name: "Dexter",
+          first_air_date: "2006-10-01",
+          overview: "Sinopsis",
+          external_ids: { imdb_id: "tt0773262" },
+          seasons: [],
+        }),
+        { status: 200 },
+      );
+    };
+
+    let seenImdbId: string | undefined;
+    const result = await resolveAlternateProvidersForAction(
+      {
+        title: "Dexter - ¿Ya llegamos?",
+        type: "serie",
+        tmdbId: 1405,
+        season: 8,
+        episode: 8,
+      },
+      {
+        fetchFn: dexterFetch,
+        token: "fake",
+        cache: {
+          get: () => [
+            {
+              provider: "gnula",
+              providerName: "Gnula HD",
+              link: "/serie/dexter",
+              title: "Dexter",
+              year: "2006",
+              image: null,
+              confidence: "high",
+              matchReason: "title_year",
+              score: 1,
+              context: null,
+            },
+          ],
+          set: () => {},
+        },
+        queryStremioStreams: async (q) => {
+          seenImdbId = q.imdbId;
+          return [
+            {
+              addonId: "notorrent",
+              addonName: "NoTorrent",
+              url: "https://addon.notorrent.test/dexter-8x08.m3u8",
+              label: "720p · Latino",
+              languageScore: 40,
+              qualityScore: 6,
+              totalScore: 46,
+              mediaType: "hls",
+              headers: {},
+            },
+          ];
+        },
+      },
+    );
+
+    assert.equal(seenImdbId, "tt0773262");
+    assert.ok(result.alternatives.some((a) => a.provider === "gnula"));
+    assert.ok(result.alternatives.some((a) => a.provider === "stremio:notorrent:1"));
+  });
+
+  it("resolveAlternateProvidersForAction enriches legacy non-TMDB searches with Stremio streams when a matched provider exposes tmdbId", async () => {
+    const dexterFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/season/")) {
+        return new Response(JSON.stringify({ name: "Temporada 8", episodes: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 1405,
+          name: "Dexter",
+          original_name: "Dexter",
+          first_air_date: "2006-10-01",
+          overview: "Sinopsis",
+          external_ids: { imdb_id: "tt0773262" },
+          seasons: [],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const poseidonDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Dexter",
+              link: "/serie/ph-1405--dexter",
+              image: "",
+              rating: "",
+              year: "",
+              type: "serie",
+              context: { provider: "poseidonhd", tmdbId: "1405" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const result = await resolveAlternateProvidersForAction(
+      {
+        title: "Dexter - ¿Cuándo llegamos?",
+        type: "serie",
+        excludeProvider: "gnula",
+        season: 8,
+        episode: 8,
+      },
+      {
+        fetchFn: dexterFetch,
+        token: "fake",
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => poseidonDriver,
+        queryStremioStreams: async (q) => {
+          assert.equal(q.imdbId, "tt0773262");
+          assert.equal(q.season, 8);
+          assert.equal(q.episode, 8);
+          return [
+            {
+              addonId: "notorrent",
+              addonName: "NoTorrent",
+              url: "https://addon.notorrent.test/dexter-8x08.m3u8",
+              label: "720p · Latino",
+              languageScore: 40,
+              qualityScore: 6,
+              totalScore: 46,
+              mediaType: "hls",
+              headers: {},
+            },
+          ];
+        },
+      },
+    );
+
+    assert.ok(result.alternatives.some((a) => a.provider === "poseidonhd"));
+    assert.ok(result.alternatives.some((a) => a.provider === "stremio:notorrent:1"));
   });
 });

@@ -224,4 +224,55 @@ describe("TMDB service", () => {
     });
     assert.equal(detail.context?.alternativeTitles, undefined);
   });
+
+  it("propagates show imdbId, year, originalTitle, and alternativeTitles into series episode context", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/season/8")) {
+        return new Response(
+          JSON.stringify({
+            name: "Temporada 8",
+            episodes: [
+              {
+                episode_number: 8,
+                name: "¿Ya llegamos?",
+                overview: "Episodio 8",
+                still_path: "/ep8.jpg",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: 1405,
+          name: "Dexter",
+          original_name: "Dexter",
+          overview: "Sinopsis",
+          first_air_date: "2006-10-01",
+          external_ids: { imdb_id: "tt0773262" },
+          seasons: [{ season_number: 8, episode_count: 12 }],
+          translations: {
+            translations: [
+              { iso_639_1: "en", iso_3166_1: "US", data: { name: "Dexter (US)" } },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const detail = await getTmdbDetail("serie", 1405, {
+      fetchFn: mockFetch,
+      token: "fake-token",
+    });
+
+    const ep = detail.episodes?.[0]?.episodes?.[0];
+    assert.ok(ep);
+    assert.equal(ep.context?.imdbId, "tt0773262");
+    assert.equal(ep.context?.year, "2006");
+    assert.equal(ep.context?.originalTitle, "Dexter");
+    assert.deepEqual(ep.context?.alternativeTitles, ["Dexter (US)"]);
+  });
 });

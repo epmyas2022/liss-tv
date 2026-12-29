@@ -5,7 +5,6 @@ import { withTimeout, attempts, inferProviderFromLink } from "@/utils/utils";
 import { DriverRegistry } from "@/drivers/registry";
 import {
   AlternateEpisodeNotFoundError,
-  findAlternateProviders,
   resolveAlternateStream,
   type FindAlternateProvidersInput,
   type FindAlternateProvidersResult,
@@ -18,7 +17,7 @@ import {
   parseTmdbLink,
 } from "@/services/tmdb.service";
 import {
-  resolveTmdbSources,
+  resolveAlternateProvidersForAction,
   resolveTmdbStream,
 } from "@/services/tmdb-source-resolver.service";
 import type { GetUrlOptions, MovieDriver, Url } from "@/types/movie";
@@ -181,44 +180,7 @@ export async function findAlternateProvidersAction(
   input: FindAlternateProvidersInput,
 ): Promise<FindAlternateProvidersResult | { error: string }> {
   try {
-    const parsedTmdbId =
-      typeof input.tmdbId === "number"
-        ? input.tmdbId
-        : typeof input.tmdbId === "string" && /^\d+$/.test(input.tmdbId)
-          ? Number.parseInt(input.tmdbId, 10)
-          : undefined;
-    if (
-      parsedTmdbId &&
-      (input.type === "movie" || input.type === "pelicula" || input.type === "serie")
-    ) {
-      const normalizedType = input.type === "serie" ? "serie" : "movie";
-      const parsedSeason =
-        typeof input.season === "number" && Number.isInteger(input.season) && input.season > 0
-          ? input.season
-          : typeof input.season === "string" && /^\d+$/.test(input.season)
-            ? Number.parseInt(input.season, 10)
-            : undefined;
-      const parsedEpisode =
-        typeof input.episode === "number" && Number.isInteger(input.episode) && input.episode > 0
-          ? input.episode
-          : typeof input.episode === "string" && /^\d+$/.test(input.episode)
-            ? Number.parseInt(input.episode, 10)
-            : undefined;
-
-      const alternatives = await resolveTmdbSources({
-        type: normalizedType,
-        tmdbId: parsedTmdbId,
-        title: input.title,
-        originalTitle: input.originalTitle,
-        alternativeTitles: input.alternativeTitles,
-        year: input.year !== undefined ? String(input.year) : undefined,
-        imdbId: input.imdbId,
-        ...(parsedSeason ? { season: parsedSeason } : {}),
-        ...(parsedEpisode ? { episode: parsedEpisode } : {}),
-      });
-      return { query: input.title, alternatives };
-    }
-    return await findAlternateProviders(input);
+    return await resolveAlternateProvidersForAction(input);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(

@@ -50,6 +50,9 @@ test("cleanSearchTitle strips year, season, and episode markers and scoreTitleMa
   assert.equal(scoreTitleMatch("DC's Legends of Tomorrow", "El Padrino"), 0);
   assert.equal(scoreTitleMatch("It", "Titanic"), 0);
   assert.equal(scoreTitleMatch("Up", "Supernatural"), 0);
+  assert.equal(scoreTitleMatch("Dexter", "Dexter: Resurrección"), 0);
+  assert.equal(scoreTitleMatch("Dexter", "El Laboratorio de Dexter"), 0);
+  assert.equal(scoreTitleMatch("Dexter", "Dexter: Sangre Nueva"), 0);
   assert.ok(scoreTitleMatch("Toy Story 2", "Toy Story 3") < 1);
 });
 
