@@ -68,6 +68,11 @@ export function normalizeMoviePath(rawPath: string): string {
     cleaned = decodeURIComponent(cleaned);
   } catch (_) {}
 
+  const episodeHashMatch = cleaned.match(/#s(\d+)-e(\d+)\b/i);
+  const episodeSuffix = episodeHashMatch
+    ? `/s${Number.parseInt(episodeHashMatch[1], 10)}-e${Number.parseInt(episodeHashMatch[2], 10)}`
+    : "";
+
   // Remove query string and hash
   cleaned = cleaned.split("?")[0].split("#")[0];
   // Remove full domain/protocol if present (e.g. https://sololatino.net/...)
@@ -78,6 +83,9 @@ export function normalizeMoviePath(rawPath: string): string {
   cleaned = cleaned.replace(/^movies\//i, "");
   // Remove .m3u8 or index.m3u8 if present at the end
   cleaned = cleaned.replace(/\/index\.m3u8$/i, "").replace(/\.m3u8$/i, "");
+  if (episodeSuffix && cleaned && !cleaned.toLowerCase().endsWith(episodeSuffix)) {
+    cleaned = `${cleaned}${episodeSuffix}`;
+  }
   return cleaned;
 }
 

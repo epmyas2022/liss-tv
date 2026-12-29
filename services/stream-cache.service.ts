@@ -11,6 +11,42 @@ import { rewriteManifest } from "@/utils/m3u8";
 import type { Url } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/utils";
 
+const EPISODE_SUFFIX_PATTERN = /\/s\d+-e\d+$/i;
+
+export function buildScopedStreamPath(path: string, providerId?: string): string {
+  const cleanPath = normalizeMoviePath(path);
+  if (!cleanPath) return "";
+  const normalizedProvider = providerId?.trim().toLowerCase();
+  if (!normalizedProvider) return cleanPath;
+  if (cleanPath.toLowerCase().startsWith(`${normalizedProvider}/`)) {
+    return cleanPath;
+  }
+  return `${normalizedProvider}/${cleanPath}`;
+}
+
+function persistStoreKeys(
+  provider: string,
+  rawPath: string,
+  cleanPath: string,
+  movieUrl: string,
+): void {
+  upsert(provider, cleanPath, { movieUrl });
+  if (!EPISODE_SUFFIX_PATTERN.test(cleanPath) && cleanPath !== rawPath) {
+    upsert(provider, rawPath, { movieUrl });
+  }
+}
+
+function removeStoreKeys(
+  provider: string,
+  rawPath: string,
+  cleanPath: string,
+): void {
+  remove(provider, cleanPath);
+  if (!EPISODE_SUFFIX_PATTERN.test(cleanPath) && cleanPath !== rawPath) {
+    remove(provider, rawPath);
+  }
+}
+
 /**
  * Resolves a cached stream URL from either MinIO bucket or persistent store.
  * Returns null if no valid, non-expired stream is cached.
@@ -18,18 +54,17 @@ import { inferProviderFromLink } from "@/utils/utils";
 export async function resolveCachedStream(path: string, providerId?: string): Promise<Url | null> {
   const cleanPath = normalizeMoviePath(path);
   if (!cleanPath) return null;
-  const targetProvider = providerId || inferProviderFromLink(path) || "sololatino";
+  const targetProvider = providerId?.trim() || inferProviderFromLink(path) || "sololatino";
+  const minioPath = buildScopedStreamPath(path, providerId);
+  const hasEpisodeSuffix = EPISODE_SUFFIX_PATTERN.test(cleanPath);
 
   // 1. Check if the manifest exists in MinIO bucket
   try {
-    const inMinio = await hasManifest(cleanPath);
+    const inMinio = await hasManifest(minioPath);
     if (inMinio) {
-      const appUrl = getManifestPublicUrl(cleanPath);
+      const appUrl = getManifestPublicUrl(minioPath);
       try {
-        upsert(targetProvider, path, { movieUrl: appUrl });
-        if (cleanPath !== path) {
-          upsert(targetProvider, cleanPath, { movieUrl: appUrl });
-        }
+        persistStoreKeys(targetProvider, path, cleanPath, appUrl);
       } catch {
         // Ignore store upsert failure
       }
@@ -40,13 +75,15 @@ export async function resolveCachedStream(path: string, providerId?: string): Pr
       };
     }
   } catch (err) {
-    console.warn(`[StreamCache] MinIO check failed for ${cleanPath}:`, err);
+    console.warn(`[StreamCache] MinIO check failed for ${minioPath}:`, err);
   }
 
   // 2. Check SQLite persistent store for clean, non-expired manifest URLs
   const cached = providerId
-    ? get(providerId, path) || (cleanPath !== path ? get(providerId, cleanPath) : undefined)
-    : getAny(path) || (cleanPath !== path ? getAny(cleanPath) : undefined);
+    ? get(providerId, cleanPath) ||
+      (!hasEpisodeSuffix && cleanPath !== path ? get(providerId, path) : undefined)
+    : getAny(cleanPath) ||
+      (!hasEpisodeSuffix && cleanPath !== path ? getAny(path) : undefined);
 
   if (cached?.movieUrl) {
     const movieUrl = cached.movieUrl;
@@ -54,8 +91,7 @@ export async function resolveCachedStream(path: string, providerId?: string): Pr
 
     // Purge corrupted legacy paths
     if (movieUrl.includes("path=https") || movieUrl.includes("sololatino.net")) {
-      remove(cacheProvider, path);
-      if (cleanPath !== path) remove(cacheProvider, cleanPath);
+      removeStoreKeys(cacheProvider, path, cleanPath);
       return null;
     }
 
@@ -78,8 +114,7 @@ export async function resolveCachedStream(path: string, providerId?: string): Pr
       movieUrl.includes("&url=") ||
       movieUrl.includes("?url=")
     ) {
-      remove(cacheProvider, path);
-      if (cleanPath !== path) remove(cacheProvider, cleanPath);
+      removeStoreKeys(cacheProvider, path, cleanPath);
       return null;
     }
 
@@ -108,22 +143,20 @@ export async function persistUpstreamManifest(
   providerId?: string,
 ): Promise<string | null> {
   const cleanPath = normalizeMoviePath(path);
-  const targetProvider = providerId || inferProviderFromLink(path) || "sololatino";
+  const targetProvider = providerId?.trim() || inferProviderFromLink(path) || "sololatino";
+  const minioPath = buildScopedStreamPath(path, targetProvider);
 
   try {
-    console.info(`[StreamCache] Uploading M3U8 to MinIO bucket for: ${cleanPath}...`);
-    const minioAppUrl = await saveManifestFromUpstream(cleanPath, rawM3u8Url, options);
+    console.info(`[StreamCache] Uploading M3U8 to MinIO bucket for: ${minioPath}...`);
+    const minioAppUrl = await saveManifestFromUpstream(minioPath, rawM3u8Url, options);
 
     try {
-      upsert(targetProvider, path, { movieUrl: minioAppUrl });
-      if (cleanPath !== path) {
-        upsert(targetProvider, cleanPath, { movieUrl: minioAppUrl });
-      }
+      persistStoreKeys(targetProvider, path, cleanPath, minioAppUrl);
     } catch {
       // Ignore store upsert failure
     }
 
-    console.info(`[StreamCache] Successfully saved in MinIO bucket: ${cleanPath}`);
+    console.info(`[StreamCache] Successfully saved in MinIO bucket: ${minioPath}`);
     return minioAppUrl;
   } catch (err) {
     if (
@@ -131,19 +164,16 @@ export async function persistUpstreamManifest(
       err.message.includes("player.pelisserieshoy.com")
     ) {
       console.warn(
-        `[StreamCache] Skipping StreamCache for ${cleanPath}: manifest is host-bound (player.pelisserieshoy.com).`,
+        `[StreamCache] Skipping StreamCache for ${minioPath}: manifest is host-bound (player.pelisserieshoy.com).`,
       );
       return null;
     }
 
-    console.warn(`[StreamCache] Failed to save manifest in MinIO for ${cleanPath}:`, err);
-    const fallbackUrl = `/api/video/m3u8?path=${encodeURIComponent(cleanPath)}&url=${encodeURIComponent(rawM3u8Url)}`;
+    console.warn(`[StreamCache] Failed to save manifest in MinIO for ${minioPath}:`, err);
+    const fallbackUrl = `/api/video/m3u8?path=${encodeURIComponent(minioPath)}&url=${encodeURIComponent(rawM3u8Url)}`;
 
     try {
-      upsert(targetProvider, path, { movieUrl: fallbackUrl });
-      if (cleanPath !== path) {
-        upsert(targetProvider, cleanPath, { movieUrl: fallbackUrl });
-      }
+      persistStoreKeys(targetProvider, path, cleanPath, fallbackUrl);
     } catch {
       // Ignore store upsert failure
     }
@@ -165,7 +195,8 @@ export async function persistManifestContent(
 ): Promise<string | null> {
   const cleanPath = normalizeMoviePath(path);
   if (!cleanPath) return null;
-  const targetProvider = providerId || inferProviderFromLink(path) || "sololatino";
+  const targetProvider = providerId?.trim() || inferProviderFromLink(path) || "sololatino";
+  const minioPath = buildScopedStreamPath(path, targetProvider);
 
   try {
     const origin =
@@ -177,19 +208,16 @@ export async function persistManifestContent(
       referer: referer,
     });
 
-    const appUrl = await saveManifest(cleanPath, rewritten);
+    const appUrl = await saveManifest(minioPath, rewritten);
     try {
-      upsert(targetProvider, path, { movieUrl: appUrl });
-      if (cleanPath !== path) {
-        upsert(targetProvider, cleanPath, { movieUrl: appUrl });
-      }
+      persistStoreKeys(targetProvider, path, cleanPath, appUrl);
     } catch {
       // Ignore store upsert failure
     }
 
     return appUrl;
   } catch (err) {
-    console.warn(`[StreamCache] Failed to save in-memory manifest for ${cleanPath}:`, err);
+    console.warn(`[StreamCache] Failed to save in-memory manifest for ${minioPath}:`, err);
     return null;
   }
 }
@@ -199,12 +227,10 @@ export async function persistManifestContent(
  */
 export function persistStreamUrl(path: string, streamUrl: string, providerId?: string): void {
   const cleanPath = normalizeMoviePath(path);
-  const targetProvider = providerId || inferProviderFromLink(path) || "sololatino";
+  if (!cleanPath) return;
+  const targetProvider = providerId?.trim() || inferProviderFromLink(path) || "sololatino";
   try {
-    upsert(targetProvider, path, { movieUrl: streamUrl });
-    if (cleanPath !== path) {
-      upsert(targetProvider, cleanPath, { movieUrl: streamUrl });
-    }
+    persistStoreKeys(targetProvider, path, cleanPath, streamUrl);
   } catch (err) {
     console.warn(`[StreamCache] Failed to persist stream url for ${path}:`, err);
   }

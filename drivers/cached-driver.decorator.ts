@@ -127,8 +127,28 @@ export class CachedDriverDecorator implements MovieDriver {
     return fresh;
   }
 
+  private buildStreamCachePath(path: string, options?: GetUrlOptions): string {
+    if (/#s\d+-e\d+\b/i.test(path)) {
+      return path;
+    }
+    const rawSeason = options?.season ?? options?.detailContext?.season ?? options?.params?.season;
+    const rawEpisode = options?.episode ?? options?.detailContext?.episode ?? options?.params?.episode;
+    const season = Number(rawSeason);
+    const episode = Number(rawEpisode);
+    if (
+      Number.isInteger(season) &&
+      season > 0 &&
+      Number.isInteger(episode) &&
+      episode > 0
+    ) {
+      return `${path}#s${season}-e${episode}`;
+    }
+    return path;
+  }
+
   async getUrl(path: string, options?: GetUrlOptions): Promise<Url> {
-    const cached = await resolveCachedStream(path);
+    const cachePath = this.buildStreamCachePath(path, options);
+    const cached = await resolveCachedStream(cachePath, this.id);
     if (cached) {
       return cached;
     }

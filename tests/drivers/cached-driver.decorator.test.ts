@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { CachedDriverDecorator } from "@/drivers/cached-driver.decorator";
 import type { MovieDriver } from "@/types/movie";
 import { get, upsert, clearProvider } from "@/services/movie.store";
+import { normalizeMoviePath } from "@/services/minio.service";
+import { buildScopedStreamPath, persistStreamUrl } from "@/services/stream-cache.service";
 
 test("CachedDriverDecorator stores and retrieves details scoped to its own provider ID", async () => {
   clearProvider("test-provider-a");
@@ -151,5 +153,73 @@ test("CachedDriverDecorator invalidates corrupt cached title 'Sinopsis' and refr
     assert.equal(get("sinopsis-cache-provider", "/serie/la--onyx-equinox")?.title, "Onyx Equinox");
   } finally {
     clearProvider("sinopsis-cache-provider");
+  }
+});
+
+test("normalizeMoviePath preserves episode #sN-eM suffix and buildScopedStreamPath isolates providers", () => {
+  assert.equal(normalizeMoviePath("/serie/ph-1--show#s1-e2"), "serie/ph-1--show/s1-e2");
+  assert.equal(normalizeMoviePath("/serie/ph-1--show#s1-e1"), "serie/ph-1--show/s1-e1");
+  assert.equal(normalizeMoviePath("/pelicula/revenge-2026#player"), "pelicula/revenge-2026");
+
+  assert.equal(
+    buildScopedStreamPath("/pelicula/revenge-2026", "gnula"),
+    "gnula/pelicula/revenge-2026",
+  );
+  assert.equal(
+    buildScopedStreamPath("/pelicula/revenge-2026", "pelis182"),
+    "pelis182/pelicula/revenge-2026",
+  );
+});
+
+test("CachedDriverDecorator.getUrl isolates cached streams across providers and episodes", async () => {
+  const providerA = "stream-iso-gnula";
+  const providerB = "stream-iso-pelis182";
+  clearProvider(providerA);
+  clearProvider(providerB);
+
+  try {
+    persistStreamUrl("/pelicula/revenge-2026", "/api/video/m3u8?path=stream-iso-gnula%2Fpelicula%2Frevenge-2026", providerA);
+    persistStreamUrl("/serie/shared-show#s1-e1", "/api/video/m3u8?path=stream-iso-gnula%2Fserie%2Fshared-show%2Fs1-e1", providerA);
+
+    let pelisCalls = 0;
+    const pelisDriver: MovieDriver = {
+      id: providerB,
+      name: "Pelis182 Test",
+      async getAll() { return undefined; },
+      async getDetail() { return undefined; },
+      async getUrl() {
+        pelisCalls++;
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Fpelis182.test%2Ffresh.m3u8" };
+      },
+    };
+
+    const pelisDecorator = new CachedDriverDecorator(pelisDriver);
+    const crossProviderRes = await pelisDecorator.getUrl("/pelicula/revenge-2026");
+    assert.equal(pelisCalls, 1, "Must not read cached stream from another provider");
+    assert.ok(crossProviderRes.url?.includes("pelis182.test"));
+
+    let gnulaEpCalls = 0;
+    const gnulaDriver: MovieDriver = {
+      id: providerA,
+      name: "Gnula Test",
+      async getAll() { return undefined; },
+      async getDetail() { return undefined; },
+      async getUrl() {
+        gnulaEpCalls++;
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Fgnula.test%2Fep2.m3u8" };
+      },
+    };
+
+    const gnulaDecorator = new CachedDriverDecorator(gnulaDriver);
+    const ep1Res = await gnulaDecorator.getUrl("/serie/shared-show#s1-e1");
+    assert.equal(gnulaEpCalls, 0, "Episode 1 should hit its own cached stream");
+    assert.ok(ep1Res.url?.includes("s1-e1"));
+
+    const ep2Res = await gnulaDecorator.getUrl("/serie/shared-show", { season: 1, episode: 2 });
+    assert.equal(gnulaEpCalls, 1, "Episode 2 must not collide with Episode 1 cached stream");
+    assert.ok(ep2Res.url?.includes("ep2.m3u8"));
+  } finally {
+    clearProvider(providerA);
+    clearProvider(providerB);
   }
 });
