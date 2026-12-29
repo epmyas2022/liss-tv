@@ -67,6 +67,15 @@ interface TmdbSeasonSummary {
   episode_count?: number;
 }
 
+interface TmdbTranslationEntry {
+  iso_639_1?: string;
+  iso_3166_1?: string;
+  data?: {
+    title?: string;
+    name?: string;
+  };
+}
+
 interface TmdbDetailResponse {
   id?: number;
   title?: string;
@@ -83,6 +92,7 @@ interface TmdbDetailResponse {
   backdrop_path?: string | null;
   genres?: TmdbGenre[];
   external_ids?: { imdb_id?: string | null };
+  translations?: { translations?: TmdbTranslationEntry[] };
   seasons?: TmdbSeasonSummary[];
 }
 
@@ -310,6 +320,41 @@ export async function getTmdbSeasonEpisodes(
   };
 }
 
+function extractAlternativeTitles(
+  translations: TmdbTranslationEntry[] | undefined,
+  primaryTitle: string,
+  originalTitle?: string,
+): string[] {
+  if (!Array.isArray(translations) || translations.length === 0) return [];
+
+  const englishEntries = translations.filter(
+    (entry) => entry.iso_639_1?.toLowerCase() === "en",
+  );
+  if (englishEntries.length === 0) return [];
+
+  englishEntries.sort((a, b) => {
+    const aIsUs = a.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
+    const bIsUs = b.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
+    return aIsUs - bIsUs;
+  });
+
+  const known = new Set(
+    [primaryTitle, originalTitle]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase()),
+  );
+
+  for (const entry of englishEntries) {
+    const candidate = (entry.data?.title ?? entry.data?.name ?? "").trim();
+    if (!candidate) continue;
+    const lower = candidate.toLowerCase();
+    if (known.has(lower)) continue;
+    return [candidate];
+  }
+
+  return [];
+}
+
 export async function getTmdbDetail(
   type: MediaType,
   tmdbId: number,
@@ -318,7 +363,7 @@ export async function getTmdbDetail(
   const endpoint = type === "serie" ? `/tv/${tmdbId}` : `/movie/${tmdbId}`;
   const data = await tmdbFetchJson<TmdbDetailResponse>(
     endpoint,
-    { language: "es-MX", append_to_response: "external_ids" },
+    { language: "es-MX", append_to_response: "external_ids,translations" },
     TMDB_DETAIL_REVALIDATE_SECONDS,
     deps,
   );
@@ -340,6 +385,11 @@ export async function getTmdbDetail(
 
   const title = (data.title ?? data.name ?? data.original_title ?? data.original_name ?? "").trim();
   const originalTitle = (data.original_title ?? data.original_name ?? "").trim() || undefined;
+  const alternativeTitles = extractAlternativeTitles(
+    data.translations?.translations,
+    title,
+    originalTitle,
+  );
   const year = extractYear(data.release_date ?? data.first_air_date);
   const imdbId = data.external_ids?.imdb_id?.trim() || undefined;
   const image = toTmdbImageUrl(data.poster_path, TMDB_POSTER_SIZE);
@@ -388,6 +438,7 @@ export async function getTmdbDetail(
       tmdbId,
       type,
       ...(originalTitle ? { originalTitle } : {}),
+      ...(alternativeTitles.length > 0 ? { alternativeTitles } : {}),
       ...(imdbId ? { imdbId } : {}),
       ...(year ? { year } : {}),
     },

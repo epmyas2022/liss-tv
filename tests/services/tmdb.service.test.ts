@@ -165,4 +165,63 @@ describe("TMDB service", () => {
     assert.equal(season.episodes[0].context?.season, 1);
     assert.equal(season.episodes[0].context?.episode, 1);
   });
+
+  it("extracts English alternativeTitles from TMDB translations without extra requests", async () => {
+    const seenUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      seenUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          id: 1620334,
+          title: "La venganza",
+          original_title: "Zemsta",
+          overview: "Una mujer y la examante...",
+          release_date: "2026-04-01",
+          external_ids: { imdb_id: "tt39384188" },
+          translations: {
+            translations: [
+              { iso_639_1: "fr", iso_3166_1: "FR", data: { title: "La Vengeance" } },
+              { iso_639_1: "en", iso_3166_1: "GB", data: { title: "Payback" } },
+              { iso_639_1: "en", iso_3166_1: "US", data: { title: "Revenge" } },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    };
+
+    const detail = await getTmdbDetail("movie", 1620334, {
+      fetchFn: mockFetch,
+      token: "fake-token",
+    });
+    assert.equal(seenUrls.length, 1);
+    assert.ok(seenUrls[0].includes("append_to_response=external_ids%2Ctranslations"));
+    assert.deepEqual(detail.context?.alternativeTitles, ["Revenge"]);
+  });
+
+  it("omits alternativeTitles cleanly when translations are missing, empty, or duplicate", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: 550,
+          title: "El club de la pelea",
+          original_title: "Fight Club",
+          overview: "Sinopsis",
+          release_date: "1999-10-15",
+          translations: {
+            translations: [
+              { iso_639_1: "en", iso_3166_1: "US", data: { title: "Fight Club" } },
+              { iso_639_1: "en", iso_3166_1: "GB", data: { title: "   " } },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+
+    const detail = await getTmdbDetail("movie", 550, {
+      fetchFn: mockFetch,
+      token: "fake-token",
+    });
+    assert.equal(detail.context?.alternativeTitles, undefined);
+  });
 });
