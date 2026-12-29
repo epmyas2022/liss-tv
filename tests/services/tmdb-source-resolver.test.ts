@@ -691,7 +691,7 @@ describe("TMDB source cache & resolver", () => {
 
     assert.equal(stremioCalls, 1);
     assert.equal(withCoords.length, 1);
-    assert.equal(withCoords[0].provider, "stremio:nuvio");
+    assert.ok(withCoords[0].provider.startsWith("stremio:nuvio:"));
     assert.equal(withCoords[0].confidence, "high");
     assert.equal(withCoords[0].matchReason, "imdb_id");
     assert.equal(savedBatches[savedBatches.length - 1].length, 0, "Ephemeral Stremio streams must not be persisted in 24h SQLite cache");
@@ -703,5 +703,106 @@ describe("TMDB source cache & resolver", () => {
     });
     assert.ok(manualStream.url?.includes(encodeURIComponent("https://cdn.nuvio.test/dexter-8x08.m3u8")));
     assert.equal(manualStream.referer, "https://nuvio.test/");
+  });
+
+  it("does not query Stremio addons when local movie provider succeeds and gives unique provider IDs per Stremio stream", async () => {
+    let queryCalls = 0;
+    let resolveCalls = 0;
+    const localOkDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-8844--jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "8844" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Flocal.ok%2Fmaster.m3u8" };
+      },
+    };
+
+    const mem = new Map<string, ReturnType<typeof getCachedTmdbSources>>();
+    const url = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: {
+          get: (k) => mem.get(k) ?? null,
+          set: (k, v) => {
+            mem.set(k, v);
+          },
+        },
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => localOkDriver,
+        queryStremioStreams: async () => {
+          queryCalls++;
+          return [];
+        },
+        resolveStremioStream: async () => {
+          resolveCalls++;
+          return null;
+        },
+      },
+    );
+
+    assert.ok(url.url?.includes("local.ok"));
+    assert.equal(queryCalls, 0, "resolveTmdbStream must not double-query Stremio before local playback");
+    assert.equal(resolveCalls, 0);
+
+    const multi = await resolveTmdbSources(
+      {
+        type: "movie",
+        tmdbId: 8844,
+        title: "Jumanji",
+        year: "1995",
+        imdbId: "tt0113497",
+        forceRefresh: true,
+      },
+      {
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [],
+        queryStremioStreams: async () => [
+          {
+            addonId: "nuvio",
+            addonName: "Nuvio",
+            url: "https://cdn.nuvio.test/1080p.m3u8",
+            label: "1080p · Latino",
+            languageScore: 40,
+            qualityScore: 10,
+            totalScore: 50,
+            mediaType: "hls",
+            headers: {},
+          },
+          {
+            addonId: "nuvio",
+            addonName: "Nuvio",
+            url: "https://cdn.nuvio.test/720p.m3u8",
+            label: "720p · Latino",
+            languageScore: 40,
+            qualityScore: 6,
+            totalScore: 46,
+            mediaType: "hls",
+            headers: {},
+          },
+        ],
+      },
+    );
+    assert.equal(multi.length, 2);
+    assert.notEqual(multi[0].provider, multi[1].provider, "Each Stremio stream must have a distinct provider key for UI state isolation");
   });
 });

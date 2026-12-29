@@ -60,11 +60,23 @@ describe("stremio-addon.manager", () => {
     assert.ok("addon" in okRes);
     assert.equal(okRes.addon.id, "org.latino.streams");
 
-    const listed = listStremioAddonsCore({
+    const unauthList = await listStremioAddonsCore({
+      isAuthenticated: async () => false,
       db,
       envUrls: "http://nuvio:7000/manifest.json",
     });
+    assert.deepEqual(unauthList, [], "Unauthenticated list must not expose addons or env URLs");
+
+    const listed = await listStremioAddonsCore({
+      isAuthenticated: authed,
+      db,
+      envUrls: "http://nuvio:7000/manifest.json?secret=xyz",
+    });
     assert.equal(listed.length, 2);
+    const envItem = listed.find((a) => a.source === "env");
+    assert.ok(envItem);
+    assert.equal(envItem.manifestUrl, "", "Env addon manifestUrl must be redacted from client");
+    assert.equal(envItem.baseUrl, "", "Env addon baseUrl must be redacted from client");
 
     const toggled = await toggleStremioAddonCore("org.latino.streams", false, {
       isAuthenticated: authed,

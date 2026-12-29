@@ -10,12 +10,16 @@ import {
 import {
   getEffectiveStremioAddons,
   normalizeAddonUrls,
+  validatePublicAddonUrl,
+  validatePublicAddonUrlWithDns,
+  type DnsLookupFn,
   type StremioAddonRecord,
 } from "./stremio-addon.store";
 
 const MANIFEST_TIMEOUT_MS = 6_000;
 const STREAM_QUERY_TIMEOUT_MS = 5_000;
 const MAX_HEALTH_CHECKS = 6;
+const MAX_REDIRECT_HOPS = 3;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -62,6 +66,7 @@ export interface StremioResolvedStreamCandidate {
 
 export interface StremioClientDeps {
   fetchFn?: typeof fetch;
+  lookupFn?: DnsLookupFn;
   addons?: StremioAddonRecord[];
   timeoutMs?: number;
   healthChecker?: DetailedStreamHealthChecker;
@@ -108,24 +113,82 @@ function manifestSupportsStreamResource(resources: unknown): boolean {
   return false;
 }
 
+async function assertPublicTarget(
+  url: string,
+  deps: StremioClientDeps,
+  allowHttp = false,
+): Promise<boolean> {
+  const shouldRunDns = !deps.fetchFn || Boolean(deps.lookupFn);
+  if (shouldRunDns) {
+    const check = await validatePublicAddonUrlWithDns(url, {
+      lookupFn: deps.lookupFn,
+      allowHttp,
+    });
+    return check.ok;
+  }
+  return validatePublicAddonUrl(url, { allowHttp }).ok;
+}
+
+async function safePublicFetch(
+  initialUrl: string,
+  init: RequestInit,
+  deps: StremioClientDeps,
+  allowHttp = false,
+): Promise<Response> {
+  const fetchImpl = deps.fetchFn ?? fetch;
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const ok = await assertPublicTarget(currentUrl, deps, allowHttp);
+    if (!ok) {
+      throw new StremioAddonError(
+        "Solicitud bloqueada: destino privado, local o no permitido.",
+        403,
+      );
+    }
+
+    const res = await fetchImpl(currentUrl, {
+      ...init,
+      redirect: "manual",
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location || hop === MAX_REDIRECT_HOPS) {
+        throw new StremioAddonError("Redirección inválida o demasiados saltos.", 400);
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return res;
+  }
+
+  throw new StremioAddonError("Demasiadas redirecciones al consultar el addon.", 400);
+}
+
 export async function fetchAndValidateAddonManifest(
   rawUrl: string,
   deps: StremioClientDeps = {},
 ): Promise<StremioAddonManifestSummary> {
   const { manifestUrl, baseUrl } = normalizeAddonUrls(rawUrl);
-  const fetchImpl = deps.fetchFn ?? fetch;
 
   let res: Response;
   try {
-    res = await fetchImpl(manifestUrl, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": USER_AGENT,
+    res = await safePublicFetch(
+      manifestUrl,
+      {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": USER_AGENT,
+        },
+        signal: AbortSignal.timeout(deps.timeoutMs ?? MANIFEST_TIMEOUT_MS),
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(deps.timeoutMs ?? MANIFEST_TIMEOUT_MS),
-    });
+      deps,
+      false,
+    );
   } catch (err) {
+    if (err instanceof StremioAddonError) throw err;
     throw new StremioAddonError(
       `No se pudo conectar con el manifest del addon: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -221,10 +284,19 @@ function extractRequestHeaders(stream: RawStremioStream): {
   return { headers, referer };
 }
 
+function extractQuerySuffix(manifestUrl: string): string {
+  try {
+    return new URL(manifestUrl).search;
+  } catch {
+    return "";
+  }
+}
+
 function buildStreamEndpoint(addon: StremioAddonRecord, target: StremioStreamQuery): string | null {
   const stremioType = target.type === "serie" ? "series" : "movie";
   const cleanImdb = target.imdbId.trim();
   if (!cleanImdb) return null;
+  const querySuffix = extractQuerySuffix(addon.manifestUrl);
 
   if (stremioType === "series") {
     if (
@@ -238,10 +310,10 @@ function buildStreamEndpoint(addon: StremioAddonRecord, target: StremioStreamQue
       return null;
     }
     const resourceId = `${cleanImdb}:${target.season}:${target.episode}`;
-    return `${addon.baseUrl.replace(/\/+$/, "")}/stream/series/${encodeURIComponent(resourceId)}.json`;
+    return `${addon.baseUrl.replace(/\/+$/, "")}/stream/series/${encodeURIComponent(resourceId)}.json${querySuffix}`;
   }
 
-  return `${addon.baseUrl.replace(/\/+$/, "")}/stream/movie/${encodeURIComponent(cleanImdb)}.json`;
+  return `${addon.baseUrl.replace(/\/+$/, "")}/stream/movie/${encodeURIComponent(cleanImdb)}.json${querySuffix}`;
 }
 
 export async function queryStremioAddonStreams(
@@ -265,13 +337,18 @@ export async function queryStremioAddonStreams(
       const endpoint = buildStreamEndpoint(addon, target);
       if (!endpoint) return [];
 
-      const res = await fetchImpl(endpoint, {
+      const reqInit: RequestInit = {
         headers: {
           Accept: "application/json",
           "User-Agent": USER_AGENT,
         },
         signal: AbortSignal.timeout(timeoutMs),
-      });
+      };
+
+      const res =
+        addon.source === "db"
+          ? await safePublicFetch(endpoint, reqInit, deps, false)
+          : await fetchImpl(endpoint, reqInit);
       if (!res.ok) return [];
 
       const payload = (await res.json()) as { streams?: unknown };
@@ -283,6 +360,11 @@ export async function queryStremioAddonStreams(
         const stream = raw as RawStremioStream;
         const rawUrl = typeof stream.url === "string" ? stream.url.trim() : "";
         if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) continue;
+
+        if (addon.source === "db") {
+          const isPublicStream = await assertPublicTarget(rawUrl, deps, true);
+          if (!isPublicStream) continue;
+        }
 
         const namePart = typeof stream.name === "string" ? stream.name.trim() : "";
         const titlePart = typeof stream.title === "string" ? stream.title.trim() : "";

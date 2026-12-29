@@ -57,6 +57,7 @@ export interface ResolveTmdbSourcesTarget {
   imdbId?: string;
   season?: number;
   episode?: number;
+  includeStremio?: boolean;
   forceRefresh?: boolean;
 }
 
@@ -247,7 +248,7 @@ function mapStremioCandidatesToAlternatives(
     if (count >= MAX_STREMIO_ALTERNATIVES_PER_ADDON) continue;
     perAddonCounts.set(item.addonId, count + 1);
 
-    const providerId = `stremio:${item.addonId}`;
+    const providerId = `stremio:${item.addonId}:${count + 1}`;
     mapped.push({
       provider: providerId,
       providerName: item.addonName,
@@ -347,6 +348,10 @@ export async function resolveTmdbSources(
     cache.set(canonicalKey, localSorted.map(toCachedRecord));
   }
 
+  if (target.includeStremio === false) {
+    return localSorted;
+  }
+
   const stremioAlternatives = await fetchEphemeralStremioAlternatives(target, deps);
   if (stremioAlternatives.length === 0) {
     return localSorted;
@@ -390,6 +395,7 @@ export async function resolveTmdbStream(
         : undefined,
       year: detail.year,
       imdbId,
+      includeStremio: false,
     },
     deps,
   );

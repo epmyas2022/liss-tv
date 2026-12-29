@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -80,10 +81,6 @@ export function normalizeAddonUrls(rawUrl: string): {
     ? cleanPathname.replace(/\/manifest\.json$/i, "")
     : cleanPathname;
 
-  const baseUrlObj = new URL(parsed.origin);
-  baseUrlObj.pathname = basePath || "/";
-  baseUrlObj.search = parsed.search;
-
   const baseUrl = `${parsed.origin}${basePath}`.replace(/\/+$/, "");
   const manifestUrl = `${baseUrl}/manifest.json${parsed.search}`;
 
@@ -95,32 +92,106 @@ function isPrivateIpv4(ip: string): boolean {
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
     return true;
   }
-  const [a, b] = parts;
+  const [a, b, c] = parts;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
   return false;
+}
+
+function expandIpv6Hextets(rawIp: string): number[] | null {
+  let ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "");
+  const zoneIdx = ip.indexOf("%");
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+
+  // Convert trailing embedded IPv4 (e.g. ::ffff:127.0.0.1 or 64:ff9b::127.0.0.1) to two hex groups
+  const lastColon = ip.lastIndexOf(":");
+  if (lastColon !== -1 && ip.slice(lastColon + 1).includes(".")) {
+    const ipv4Part = ip.slice(lastColon + 1);
+    const octets = ipv4Part.split(".").map((s) => Number.parseInt(s, 10));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    ip = `${ip.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+
+  const parseGroups = (part: string): number[] | null => {
+    if (!part) return [];
+    const groups = part.split(":");
+    const nums: number[] = [];
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      nums.push(Number.parseInt(g, 16));
+    }
+    return nums;
+  };
+
+  const left = parseGroups(halves[0]);
+  const right = halves.length === 2 ? parseGroups(halves[1]) : [];
+  if (!left || !right) return null;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
 }
 
 function isPrivateIpv6(rawIp: string): boolean {
-  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "");
-  if (ip === "::1" || ip === "::") return true;
-  if (ip.startsWith("fc") || ip.startsWith("fd")) return true;
-  if (ip.startsWith("fe8") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb")) {
+  const hextets = expandIpv6Hextets(rawIp);
+  if (!hextets) return true;
+
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
+  const allZeroPrefix6 = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0;
+  // Unspecified ::, loopback ::1, and IPv4-compatible ::/96 (e.g. ::7f00:1)
+  if (allZeroPrefix6) return true;
+  // IPv4-mapped ::ffff:0:0/96
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    const ipv4 = `${h6 >> 8}.${h6 & 0xff}.${h7 >> 8}.${h7 & 0xff}`;
+    return isPrivateIpv4(ipv4);
+  }
+  // NAT64 64:ff9b::/96 (well-known prefix)
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
     return true;
   }
-  if (ip.startsWith("::ffff:")) {
-    const mapped = ip.slice("::ffff:".length);
-    if (net.isIPv4(mapped)) return isPrivateIpv4(mapped);
-    return true;
-  }
+  // 6to4 2002::/16 (embeds IPv4 in h1:h2)
+  if (h0 === 0x2002) return true;
+  // Unique local fc00::/7
+  if ((h0 & 0xfe00) === 0xfc00) return true;
+  // Link-local fe80::/10
+  if ((h0 & 0xffc0) === 0xfe80) return true;
+  // Multicast ff00::/8
+  if ((h0 & 0xff00) === 0xff00) return true;
+
   return false;
 }
 
+export function isPrivateIpAddress(rawIp: string): boolean {
+  const clean = rawIp.trim().replace(/^\[|\]$/g, "");
+  const ipKind = net.isIP(clean);
+  if (ipKind === 4) return isPrivateIpv4(clean);
+  if (ipKind === 6) return isPrivateIpv6(clean);
+  return true;
+}
+
 function isBlockedHostname(rawHostname: string): boolean {
-  const hostname = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const hostname = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (!hostname) return true;
   if (
     hostname === "localhost" ||
@@ -138,8 +209,13 @@ function isBlockedHostname(rawHostname: string): boolean {
   return false;
 }
 
+export type DnsLookupFn = (
+  hostname: string,
+) => Promise<readonly { address: string; family: number }[]>;
+
 export function validatePublicAddonUrl(
   rawUrl: string,
+  options: { allowHttp?: boolean } = {},
 ): { ok: true; manifestUrl: string; baseUrl: string } | { ok: false; error: string } {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
@@ -153,7 +229,8 @@ export function validatePublicAddonUrl(
     return { ok: false, error: "La URL del addon no tiene un formato válido." };
   }
 
-  if (parsed.protocol !== "https:") {
+  const allowedProtocols = options.allowHttp ? ["https:", "http:"] : ["https:"];
+  if (!allowedProtocols.includes(parsed.protocol)) {
     return { ok: false, error: "Solo se permiten URLs públicas con HTTPS." };
   }
 
@@ -170,6 +247,47 @@ export function validatePublicAddonUrl(
 
   const normalized = normalizeAddonUrls(trimmed);
   return { ok: true, ...normalized };
+}
+
+export async function validatePublicAddonUrlWithDns(
+  rawUrl: string,
+  options: { lookupFn?: DnsLookupFn; allowHttp?: boolean } = {},
+): Promise<{ ok: true; manifestUrl: string; baseUrl: string } | { ok: false; error: string }> {
+  const basic = validatePublicAddonUrl(rawUrl, { allowHttp: options.allowHttp });
+  if (!basic.ok) return basic;
+
+  const hostname = new URL(rawUrl.trim()).hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+
+  if (net.isIP(hostname) !== 0) {
+    return basic;
+  }
+
+  const lookup: DnsLookupFn =
+    options.lookupFn ??
+    ((host: string) => dns.lookup(host, { all: true }));
+
+  try {
+    const records = await lookup(hostname);
+    if (!Array.isArray(records) || records.length === 0) {
+      return { ok: false, error: "No se pudo resolver el dominio del addon." };
+    }
+    for (const record of records) {
+      if (isPrivateIpAddress(record.address)) {
+        return {
+          ok: false,
+          error: "El dominio del addon resuelve a una IP local o privada y fue bloqueado.",
+        };
+      }
+    }
+  } catch {
+    return { ok: false, error: "No se pudo resolver el DNS del dominio del addon." };
+  }
+
+  return basic;
 }
 
 function mapRow(row: RawAddonRow): StremioAddonRecord {
@@ -311,20 +429,20 @@ export function getEffectiveStremioAddons(
     options.envUrls !== undefined ? options.envUrls : process.env.STREMIO_ADDON_URLS;
   const envAddons = parseEnvStremioAddons(envRaw);
 
-  const seenBaseUrls = new Set<string>();
+  const seenManifestUrls = new Set<string>();
   const effective: StremioAddonRecord[] = [];
 
   for (const addon of stored) {
-    seenBaseUrls.add(addon.baseUrl.toLowerCase());
+    seenManifestUrls.add(addon.manifestUrl.toLowerCase());
     if (addon.enabled) {
       effective.push(addon);
     }
   }
 
   for (const envAddon of envAddons) {
-    const key = envAddon.baseUrl.toLowerCase();
-    if (seenBaseUrls.has(key)) continue;
-    seenBaseUrls.add(key);
+    const key = envAddon.manifestUrl.toLowerCase();
+    if (seenManifestUrls.has(key)) continue;
+    seenManifestUrls.add(key);
     effective.push(envAddon);
   }
 

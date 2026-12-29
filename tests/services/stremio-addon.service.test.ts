@@ -179,4 +179,56 @@ describe("stremio-addon.service", () => {
     });
     assert.ok(hlsUrl.url?.startsWith("/api/video/m3u8?"));
   });
+
+  it("blocks SSRF redirects on manifest and drops private stream.url from DB addons while preserving query params", async () => {
+    const redirectFetch: typeof fetch = async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://169.254.169.254/latest/meta-data/" },
+      });
+
+    await assert.rejects(
+      () =>
+        fetchAndValidateAddonManifest("https://redir.example.com/manifest.json", {
+          fetchFn: redirectFetch,
+        }),
+      (err) => err instanceof StremioAddonError,
+    );
+
+    const seenStreamUrls: string[] = [];
+    const dbAddonWithQuery: StremioAddonRecord = {
+      id: "org.query.addon",
+      name: "Query Addon",
+      description: "",
+      manifestUrl: "https://query.example.com/manifest.json?lang=lat&key=abc",
+      baseUrl: "https://query.example.com",
+      types: ["movie"],
+      enabled: true,
+      source: "db",
+      createdAt: 1,
+    };
+
+    const streamFetch: typeof fetch = async (input) => {
+      seenStreamUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          streams: [
+            { name: "SSRF Loopback", url: "http://127.0.0.1:8090/internal.m3u8" },
+            { name: "SSRF Metadata", url: "http://169.254.169.254/latest/meta-data" },
+            { name: "Public Latino 1080p", url: "https://cdn.public.example/movie.m3u8" },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const results = await queryStremioAddonStreams(
+      { type: "movie", imdbId: "tt0113497" },
+      { fetchFn: streamFetch, addons: [dbAddonWithQuery] },
+    );
+
+    assert.ok(seenStreamUrls[0].endsWith("/stream/movie/tt0113497.json?lang=lat&key=abc"));
+    assert.equal(results.length, 1);
+    assert.equal(results[0].url, "https://cdn.public.example/movie.m3u8");
+  });
 });

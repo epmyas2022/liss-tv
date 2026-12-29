@@ -21,7 +21,7 @@ function buildPackedJwPlayerHtml(streamUrl: string): string {
 }
 
 describe("Shared DroploadExtractor and SupervideoExtractor", () => {
-  it("matches Dropload and Supervideo domains and preserves DEFAULT_HOSTER_EXTRACTORS untouched", () => {
+  it("matches Dropload and Supervideo domains and includes them in DEFAULT_HOSTER_EXTRACTORS", () => {
     const dropload = new DroploadExtractor();
     const supervideo = new SupervideoExtractor();
 
@@ -41,7 +41,17 @@ describe("Shared DroploadExtractor and SupervideoExtractor", () => {
 
     assert.deepEqual(
       DEFAULT_HOSTER_EXTRACTORS.map((ext) => ext.name),
-      ["streamwish", "doodstream", "voe", "vidhide", "vimeos"],
+      [
+        "vidara",
+        "fastream",
+        "streamwish",
+        "doodstream",
+        "voe",
+        "vidhide",
+        "dropload",
+        "supervideo",
+        "vimeos",
+      ],
     );
   });
 

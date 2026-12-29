@@ -23,16 +23,26 @@ export interface StremioAddonManagerDeps {
   fetchManifest?: (manifestUrl: string) => Promise<StremioAddonManifestSummary>;
 }
 
-export function listStremioAddonsCore(
-  deps: Pick<StremioAddonManagerDeps, "db" | "envUrls"> = {},
-): StremioAddonRecord[] {
+export async function listStremioAddonsCore(
+  deps: Pick<StremioAddonManagerDeps, "isAuthenticated" | "db" | "envUrls"> = {},
+): Promise<StremioAddonRecord[]> {
+  if (deps.isAuthenticated && !(await deps.isAuthenticated())) {
+    return [];
+  }
+
   const stored = listStoredStremioAddons({ db: deps.db });
   const effective = getEffectiveStremioAddons({
     db: deps.db,
     envUrls: deps.envUrls,
   });
 
-  const envOnly = effective.filter((addon) => addon.source === "env");
+  const envOnly = effective
+    .filter((addon) => addon.source === "env")
+    .map((addon) => ({
+      ...addon,
+      manifestUrl: "",
+      baseUrl: "",
+    }));
   return [...stored, ...envOnly];
 }
 

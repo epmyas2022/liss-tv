@@ -9,6 +9,7 @@ import {
   setStremioAddonEnabled,
   upsertStremioAddon,
   validatePublicAddonUrl,
+  validatePublicAddonUrlWithDns,
 } from "@/services/stremio-addon.store";
 
 describe("stremio-addon.store", () => {
@@ -41,6 +42,11 @@ describe("stremio-addon.store", () => {
       "https://169.254.169.254/latest/meta-data",
       "https://[::1]/manifest.json",
       "https://[fe80::1]/manifest.json",
+      "https://[::7f00:1]/manifest.json",
+      "https://[64:ff9b::127.0.0.1]/manifest.json",
+      "https://[2002:7f00:1::]/manifest.json",
+      "https://localhost./manifest.json",
+      "https://service.local./manifest.json",
       "https://service.local/manifest.json",
       "https://addon.internal/manifest.json",
       "https://user:pass@addon.example.com/manifest.json",
@@ -51,6 +57,35 @@ describe("stremio-addon.store", () => {
       const res = validatePublicAddonUrl(candidate);
       assert.equal(res.ok, false, `Expected SSRF/validation block for ${candidate}`);
     }
+  });
+
+  it("blocks domains whose DNS resolves to private/loopback/metadata IPs via validatePublicAddonUrlWithDns", async () => {
+    const blockedDns = await validatePublicAddonUrlWithDns(
+      "https://127.0.0.1.nip.io/manifest.json",
+      {
+        lookupFn: async () => [{ address: "127.0.0.1", family: 4 }],
+      },
+    );
+    assert.equal(blockedDns.ok, false);
+
+    const blockedMeta = await validatePublicAddonUrlWithDns(
+      "https://evil.example.com/manifest.json",
+      {
+        lookupFn: async () => [
+          { address: "93.184.216.34", family: 4 },
+          { address: "169.254.169.254", family: 4 },
+        ],
+      },
+    );
+    assert.equal(blockedMeta.ok, false);
+
+    const okPublic = await validatePublicAddonUrlWithDns(
+      "https://addon.example.com/manifest.json",
+      {
+        lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+      },
+    );
+    assert.equal(okPublic.ok, true);
   });
 
   it("supports SQLite CRUD and merges enabled DB addons with STREMIO_ADDON_URLS deduplicating by baseUrl", () => {

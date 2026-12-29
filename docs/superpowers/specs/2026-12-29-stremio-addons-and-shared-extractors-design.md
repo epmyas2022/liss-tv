@@ -158,7 +158,8 @@ El diagnóstico en vivo sobre `Dexter 8x08` reveló dos problemas estructurales:
 - **Orden de prioridad en auto-play:** probar primero tus proveedores locales `high` (ya rescatados con `VidaraExtractor` y pool compartido) y usar los addons Stremio como respaldo automático inmediato (y disponibles en todo momento en *"Otras fuentes"*).
 - **Seguridad SSRF:** desde `/profile` solo se permiten URLs `https://` públicas; los addons en `localhost` o red Docker interna se configuran vía `STREMIO_ADDON_URLS` en el servidor.
 - **Sin caché de 24 h para URLs efímeras de addons Stremio:** los tokens de streams HTTP de addons suelen expirar en horas, así que `queryStremioAddonStreams` se consulta bajo demanda con timeout de `5 s` (no se persisten URLs efímeras en `tmdb_source_matches`).
-- **Sin verificación de sesión compleja nueva:** reutilizar el estado de sesión existente de PocketBase / cookie `pb_auth` en las Server Actions de gestión de addons.
+- **Sin verificación de sesión compleja nueva:** reutilizar el estado de sesión existente de PocketBase / cookie `pb_auth` en todas las Server Actions de gestión y listado de addons, redactando las URLs privadas de `STREMIO_ADDON_URLS` antes de enviarlas al cliente.
+- **Alcance de `behaviorHints.proxyHeaders.request`:** se reenvía `Referer` a través de los parámetros existentes del proxy; no se reenvían `Cookie` ni `Authorization` arbitrarios por query params para evitar ampliar la superficie del proxy.
 
 ---
 

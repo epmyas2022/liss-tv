@@ -45,7 +45,9 @@ async function isCurrentUserAuthenticated(): Promise<boolean> {
 }
 
 export async function listStremioAddonsAction(): Promise<StremioAddonRecord[]> {
-  return listStremioAddonsCore();
+  return listStremioAddonsCore({
+    isAuthenticated: isCurrentUserAuthenticated,
+  });
 }
 
 export async function addStremioAddonAction(
