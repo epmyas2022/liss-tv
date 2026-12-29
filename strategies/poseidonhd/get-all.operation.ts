@@ -129,8 +129,18 @@ function mapListItem(
   if (!rawSlug || !title) return null;
 
   const { link, type } = buildPoseidonCanonicalLink(rawSlug, isSeriesRoute);
+  const tmdbId =
+    item.TMDbId !== undefined && item.TMDbId !== null && String(item.TMDbId).trim() !== ""
+      ? String(item.TMDbId).trim()
+      : undefined;
+  const originalTitle = item.titles?.original?.name?.trim();
+  const distinctOriginalTitle =
+    originalTitle && originalTitle.toLowerCase() !== title.toLowerCase()
+      ? originalTitle
+      : undefined;
+
   return {
-    id: item.TMDbId !== undefined ? String(item.TMDbId) : undefined,
+    id: tmdbId,
     title,
     link,
     image: item.images?.poster?.trim() ?? "",
@@ -138,6 +148,11 @@ function mapListItem(
     year: extractYear(item.releaseDate),
     type,
     provider: POSEIDONHD_PROVIDER_ID,
+    context: {
+      provider: POSEIDONHD_PROVIDER_ID,
+      ...(tmdbId ? { tmdbId } : {}),
+      ...(distinctOriginalTitle ? { originalTitle: distinctOriginalTitle } : {}),
+    },
   };
 }
 

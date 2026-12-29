@@ -122,6 +122,39 @@ describe("PoseidonHD provider strategies", () => {
     assert.equal(result.movies[1]?.type, "serie");
   });
 
+  it("GetAll populates context.tmdbId and context.originalTitle when available", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        wrapNextData({
+          pages: 1,
+          movies: [
+            {
+              TMDbId: 1620334,
+              titles: { name: "La venganza", original: { name: "Zemsta" } },
+              images: { poster: "https://image.tmdb.org/t/p/w342/z.jpg" },
+              url: { slug: "movies/1620334/la-venganza" },
+            },
+            {
+              TMDbId: 399173,
+              titles: { name: "La venganza", original: { name: "La venganza" } },
+              url: { slug: "movies/399173/la-venganza" },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const strategy = new GetAll({ fetchFn: fakeFetch });
+    const result = await strategy.operation("La venganza", undefined, 1);
+
+    assert.ok(result);
+    assert.equal(result.movies[0]?.context?.provider, "poseidonhd");
+    assert.equal(result.movies[0]?.context?.tmdbId, "1620334");
+    assert.equal(result.movies[0]?.context?.originalTitle, "Zemsta");
+    assert.equal(result.movies[1]?.context?.tmdbId, "399173");
+    assert.equal(result.movies[1]?.context?.originalTitle, undefined);
+  });
+
   it("GetDetail maps both movie detail and series seasons/episodes", async () => {
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
