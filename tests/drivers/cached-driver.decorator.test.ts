@@ -4,7 +4,12 @@ import { CachedDriverDecorator } from "@/drivers/cached-driver.decorator";
 import type { MovieDriver } from "@/types/movie";
 import { get, upsert, clearProvider } from "@/services/movie.store";
 import { normalizeMoviePath } from "@/services/minio.service";
-import { buildScopedStreamPath, persistStreamUrl } from "@/services/stream-cache.service";
+import {
+  buildScopedStreamPath,
+  parseScopedStreamPath,
+  persistManifestStoreEntry,
+  persistStreamUrl,
+} from "@/services/stream-cache.service";
 
 test("CachedDriverDecorator stores and retrieves details scoped to its own provider ID", async () => {
   clearProvider("test-provider-a");
@@ -221,5 +226,70 @@ test("CachedDriverDecorator.getUrl isolates cached streams across providers and 
   } finally {
     clearProvider(providerA);
     clearProvider(providerB);
+  }
+});
+
+test("parseScopedStreamPath and persistManifestStoreEntry attribute scoped MinIO paths to the real provider instead of sololatino", () => {
+  const scopedProvider = "stream-scoped-gnula";
+  clearProvider(scopedProvider);
+  clearProvider("sololatino");
+
+  try {
+    assert.deepEqual(
+      parseScopedStreamPath(`${scopedProvider}/pelicula/revenge-2026`),
+      { provider: scopedProvider, cleanPath: "pelicula/revenge-2026" },
+    );
+    assert.deepEqual(
+      parseScopedStreamPath(`${scopedProvider}/serie/shared-show/s1-e2`),
+      { provider: scopedProvider, cleanPath: "serie/shared-show/s1-e2" },
+    );
+    assert.deepEqual(
+      parseScopedStreamPath("pelicula/unscoped-only"),
+      { provider: null, cleanPath: "pelicula/unscoped-only" },
+    );
+
+    const appUrl = `/api/video/m3u8?path=${encodeURIComponent(`${scopedProvider}/pelicula/revenge-2026`)}`;
+    persistManifestStoreEntry(`${scopedProvider}/pelicula/revenge-2026`, appUrl);
+
+    assert.equal(get(scopedProvider, "/pelicula/revenge-2026")?.movieUrl, appUrl);
+    assert.equal(
+      get("sololatino", `/${scopedProvider}/pelicula/revenge-2026`),
+      undefined,
+      "Must not write misattributed sololatino row for scoped MinIO path",
+    );
+  } finally {
+    clearProvider(scopedProvider);
+  }
+});
+
+test("resolveCachedStream rejects and purges legacy unscoped /api/video/m3u8?path= SQLite entries when providerId is set", async () => {
+  const provider = "stream-legacy-gnula";
+  clearProvider(provider);
+
+  try {
+    upsert(provider, "/pelicula/legacy-revenge", {
+      title: "Legacy Revenge",
+      movieUrl: "/api/video/m3u8?path=pelicula%2Flegacy-revenge",
+    });
+
+    let freshCalls = 0;
+    const driver: MovieDriver = {
+      id: provider,
+      name: "Legacy Gnula",
+      async getAll() { return undefined; },
+      async getDetail() { return undefined; },
+      async getUrl() {
+        freshCalls++;
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Ffresh.test%2Fmaster.m3u8" };
+      },
+    };
+
+    const decorator = new CachedDriverDecorator(driver);
+    const result = await decorator.getUrl("/pelicula/legacy-revenge");
+    assert.equal(freshCalls, 1, "Must re-resolve instead of serving legacy unscoped path");
+    assert.ok(result.url?.includes("fresh.test"));
+    assert.equal(get(provider, "/pelicula/legacy-revenge"), undefined, "Legacy unscoped row must be purged");
+  } finally {
+    clearProvider(provider);
   }
 });

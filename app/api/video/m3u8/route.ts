@@ -11,7 +11,7 @@ import {
   saveManifest,
   getManifestAppUrl,
 } from "@/services/minio.service";
-import { getAny, upsert } from "@/services/movie.store";
+import { persistManifestStoreEntry } from "@/services/stream-cache.service";
 import got from "got";
 import { NextRequest, NextResponse } from "next/server";
 import { Agent } from "undici";
@@ -37,9 +37,7 @@ export async function GET(req: NextRequest) {
       const storedManifest = await getManifest(pathParam);
       if (storedManifest) {
         try {
-          const existing = getAny(pathParam);
-          const provider = existing?.provider || "sololatino";
-          upsert(provider, pathParam, { movieUrl: getManifestAppUrl(pathParam) });
+          persistManifestStoreEntry(pathParam, getManifestAppUrl(pathParam));
         } catch {}
 
         return new NextResponse(storedManifest, {
@@ -183,9 +181,7 @@ export async function GET(req: NextRequest) {
         void saveManifest(pathParam, rewrittenBody)
           .then((savedAppUrl) => {
             try {
-              const existing = getAny(pathParam);
-              const provider = existing?.provider || "sololatino";
-              upsert(provider, pathParam, { movieUrl: savedAppUrl });
+              persistManifestStoreEntry(pathParam, savedAppUrl);
             } catch {}
           })
           .catch((err) => {

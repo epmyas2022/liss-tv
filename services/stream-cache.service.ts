@@ -12,6 +12,8 @@ import type { Url } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/utils";
 
 const EPISODE_SUFFIX_PATTERN = /\/s\d+-e\d+$/i;
+const SCOPED_PROVIDER_PATH_PATTERN =
+  /^([a-z0-9_-]+)\/((?:pelicula|serie|ver|anime|movies|series)\/.+)$/i;
 
 export function buildScopedStreamPath(path: string, providerId?: string): string {
   const cleanPath = normalizeMoviePath(path);
@@ -22,6 +24,36 @@ export function buildScopedStreamPath(path: string, providerId?: string): string
     return cleanPath;
   }
   return `${normalizedProvider}/${cleanPath}`;
+}
+
+export function parseScopedStreamPath(rawPath: string): {
+  provider: string | null;
+  cleanPath: string;
+} {
+  const cleanPath = normalizeMoviePath(rawPath);
+  if (!cleanPath) {
+    return { provider: null, cleanPath: "" };
+  }
+  const match = cleanPath.match(SCOPED_PROVIDER_PATH_PATTERN);
+  if (!match) {
+    return { provider: null, cleanPath };
+  }
+  return {
+    provider: match[1].toLowerCase(),
+    cleanPath: match[2],
+  };
+}
+
+export function persistManifestStoreEntry(pathParam: string, appUrl: string): void {
+  const parsed = parseScopedStreamPath(pathParam);
+  if (parsed.provider) {
+    persistStoreKeys(parsed.provider, parsed.cleanPath, parsed.cleanPath, appUrl);
+    return;
+  }
+  if (!parsed.cleanPath) return;
+  const existing = getAny(pathParam);
+  const provider = existing?.provider || "sololatino";
+  persistStoreKeys(provider, pathParam, parsed.cleanPath, appUrl);
 }
 
 function persistStoreKeys(
@@ -100,6 +132,14 @@ export async function resolveCachedStream(path: string, providerId?: string): Pr
       movieUrl.startsWith("/api/video/m3u8?path=") &&
       !movieUrl.includes("&url=")
     ) {
+      if (providerId) {
+        const expectedPrefix = `${providerId.trim().toLowerCase()}/`;
+        const storedMinioPath = normalizeMoviePath(movieUrl).toLowerCase();
+        if (!storedMinioPath.startsWith(expectedPrefix)) {
+          removeStoreKeys(cacheProvider, path, cleanPath);
+          return null;
+        }
+      }
       return {
         url: movieUrl,
         fallbackUrl: movieUrl,

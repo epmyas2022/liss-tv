@@ -21,6 +21,7 @@ import FocusElementProvider from "./providers/FocusElementProvider";
 import FocusContextProvider from "./providers/FocusContextProvider";
 import { MoviePreview, Url } from "@/types/movie";
 import { inferProviderFromLink } from "@/utils/navigation";
+import { buildAlternateProvidersInputFromPreview } from "@/utils/player-alternatives";
 
 function extractPlaybackCoords(preview: MoviePreview | null): {
   season?: number;
@@ -175,37 +176,14 @@ export function PlayerView() {
           (preview.context?.provider as string | undefined) ||
           inferProviderFromLink(preview.link, preview.context);
 
-        const inferredType =
-          season !== undefined || episode !== undefined || preview.link.includes("/serie/")
-            ? "serie"
-            : "movie";
-
-        const tmdbIdRaw =
-          preview.context?.tmdbId ?? preview.link.match(/tmdb--(\d+)/i)?.[1];
-        const tmdbId =
-          typeof tmdbIdRaw === "number"
-            ? tmdbIdRaw
-            : typeof tmdbIdRaw === "string" && /^\d+$/.test(tmdbIdRaw)
-              ? Number.parseInt(tmdbIdRaw, 10)
-              : undefined;
-
-        const result = await findAlternateProvidersAction({
-          title: preview.title,
-          type: inferredType,
-          excludeProvider: currentProvider,
-          season,
-          episode,
-          ...(tmdbId !== undefined ? { tmdbId } : {}),
-          ...(typeof preview.context?.originalTitle === "string"
-            ? { originalTitle: preview.context.originalTitle }
-            : {}),
-          ...(typeof preview.context?.year === "string" || typeof preview.context?.year === "number"
-            ? { year: preview.context.year }
-            : {}),
-          ...(typeof preview.context?.imdbId === "string"
-            ? { imdbId: preview.context.imdbId }
-            : {}),
-        });
+        const result = await findAlternateProvidersAction(
+          buildAlternateProvidersInputFromPreview({
+            preview,
+            currentProvider,
+            season,
+            episode,
+          }),
+        );
 
         if (searchRequestIdRef.current !== requestId) return;
 
