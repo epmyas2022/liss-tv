@@ -11,9 +11,6 @@ const QUICK_KEY_REGEX = /^[a-z0-9]{10,32}$/i;
 const DOWNLOAD_HOST_REGEX = /^download\d*\.mediafire\.com$/i;
 const MAIN_HOST_REGEX = /^(?:www\.)?mediafire\.com$/i;
 
-const CHALLENGE_REGEX =
-  /cf-challenge|challenge-platform|just a moment|confirm you(?:'|&#0*39;)?re human/i;
-
 export interface MediaFireMetadata {
   quickKey: string;
   fileUrl: string;
@@ -108,7 +105,7 @@ export function parseMediaFireMetadataFromHtml(
   quickKey = "",
   fileUrl = "",
 ): MediaFireMetadata | null {
-  if (!html || CHALLENGE_REGEX.test(html)) return null;
+  if (!html) return null;
 
   let downloadUrl = "";
 

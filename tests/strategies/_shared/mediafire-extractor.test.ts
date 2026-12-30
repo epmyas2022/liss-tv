@@ -91,6 +91,24 @@ describe("Shared MediaFireExtractor", () => {
       parseMediaFireMetadataFromHtml("<html><body>File removed</body></html>"),
       null,
     );
+
+    // Regression: real MediaFire 200 pages embed Cloudflare's passive /cdn-cgi/challenge-platform beacon
+    const htmlWithCfBeacon = `
+      <html>
+        <body>
+          <div class="filename">u70gcr71crqc.bin</div>
+          <a aria-label="Download file" href="${directUrl}" id="downloadButton" rel="nofollow">Download</a>
+          <script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>
+        </body>
+      </html>
+    `;
+    const parsedWithBeacon = parseMediaFireMetadataFromHtml(
+      htmlWithCfBeacon,
+      "lxr3gquptgv1did",
+      "https://www.mediafire.com/file/lxr3gquptgv1did",
+    );
+    assert.ok(parsedWithBeacon);
+    assert.equal(parsedWithBeacon.downloadUrl, directUrl);
   });
 
   it("fetches durable file page even when given a temporary download URL and registers in DEFAULT_HOSTER_EXTRACTORS", async () => {
