@@ -4,10 +4,15 @@ import Database from "better-sqlite3";
 import {
   addCustomSourceForManager,
   canManageCustomSources,
+  getCustomSourceEpisodeCountsForManager,
+  getTmdbTargetForCustomSourcesManager,
   isCustomSourceAdminEmail,
+  listAllCustomSourcesForManager,
   listCustomSourcesForManager,
+  previewCustomSourceForManager,
   removeCustomSourceForManager,
   searchOkRuForManager,
+  searchTmdbForCustomSourcesManager,
 } from "@/services/custom-source.manager";
 
 describe("custom-source.manager", () => {
@@ -109,6 +114,8 @@ describe("custom-source.manager", () => {
         mediaType: "hls" as const,
         videoTitle: "El diario de un chico en apuros (2010)",
         durationSeconds: 5580,
+        maxQualityHeight: 1080,
+        availableQualities: ["480p", "720p", "1080p"],
       }),
       searchOkRu: async () => ({
         suggestions: [
@@ -118,6 +125,8 @@ describe("custom-source.manager", () => {
             title: "El diario de un chico en apuros (2010)",
             durationSeconds: 5580,
             hasHls: true,
+            maxQualityHeight: 1080,
+            availableQualities: ["480p", "720p", "1080p"],
           },
         ],
       }),
@@ -196,6 +205,164 @@ describe("custom-source.manager", () => {
       },
     );
     assert.ok("error" in res);
+    db.close();
+  });
+
+  it("gates preview, listAll, episodeCounts, searchTmdb, and getTmdbTarget and merges episode counts cleanly", async () => {
+    const db = new Database(":memory:");
+
+    const nonAdminDeps = {
+      db,
+      verifySession: async () => ({ valid: true, email: "viewer@liss.tv" }),
+      adminEmailsEnv: "admin@liss.tv",
+    };
+
+    assert.ok("error" in (await previewCustomSourceForManager("tok", "https://ok.ru/video/1", nonAdminDeps)));
+    assert.ok("error" in (await listAllCustomSourcesForManager("tok", {}, nonAdminDeps)));
+    assert.ok("error" in (await getCustomSourceEpisodeCountsForManager("tok", 1405, nonAdminDeps)));
+    assert.ok("error" in (await searchTmdbForCustomSourcesManager("tok", "Dexter", nonAdminDeps)));
+    assert.ok("error" in (await getTmdbTargetForCustomSourcesManager("tok", "serie", 1405, nonAdminDeps)));
+
+    const adminDeps = {
+      db,
+      verifySession: async () => ({ valid: true, email: "admin@liss.tv" }),
+      adminEmailsEnv: "admin@liss.tv",
+      validateAndProbe: async () => ({
+        normalizedUrl: "https://ok.ru/videoembed/4736989530741",
+        hostName: "OK.ru",
+        mediaType: "hls" as const,
+        videoTitle: "Dexter 8x08 Latino",
+        durationSeconds: 3120,
+        maxQualityHeight: 720,
+        availableQualities: ["480p", "720p"],
+      }),
+      previewSource: async () => ({
+        normalizedUrl: "https://ok.ru/videoembed/4736989530741",
+        hostName: "OK.ru",
+        mediaType: "hls" as const,
+        videoTitle: "Dexter 8x08 Latino",
+        durationSeconds: 3120,
+        maxQualityHeight: 720,
+        availableQualities: ["480p", "720p"],
+        streamUrl: "/api/video/m3u8?url=https%3A%2F%2Fvd1.okcdn.ru%2Fvideo.m3u8&referer=https%3A%2F%2Fok.ru%2F",
+        referer: "https://ok.ru/",
+        okRuEmbedUrl: "https://ok.ru/videoembed/4736989530741",
+      }),
+      searchTmdbCatalog: async () => ({
+        movies: [
+          {
+            id: "1405",
+            title: "Dexter",
+            link: "serie/tmdb--1405",
+            image: "https://image.tmdb.org/t/p/w500/dexter.jpg",
+            rating: "8.2",
+            year: "2006",
+            type: "serie" as const,
+          },
+        ],
+        lastPageNumber: 1,
+      }),
+      fetchTmdbDetail: async () => ({
+        title: "Dexter",
+        year: "2006",
+        image: "https://image.tmdb.org/t/p/w500/dexter.jpg",
+        duration: "52 min",
+        type: "serie" as const,
+        episodes: [
+          {
+            season: "Temporada 8",
+            episodes: [
+              {
+                link: "serie/tmdb--1405#s8-e8",
+                title: "¿Cuándo llegamos?",
+                image: "",
+                numberEpisode: "8x08",
+                caption: "",
+                context: { season: 8, episode: 8 },
+              },
+              {
+                link: "serie/tmdb--1405#s8-e9",
+                title: "Haz tu propia música",
+                image: "",
+                numberEpisode: "8x09",
+                caption: "",
+                context: { season: 8, episode: 9 },
+              },
+            ],
+          },
+        ],
+      }),
+    };
+
+    // Preview does not mutate SQLite
+    const prev = await previewCustomSourceForManager(
+      "admin-tok",
+      "https://ok.ru/video/4736989530741",
+      adminDeps,
+    );
+    assert.ok("preview" in prev);
+    assert.equal(prev.preview.maxQualityHeight, 720);
+    assert.equal(prev.preview.okRuEmbedUrl, "https://ok.ru/videoembed/4736989530741");
+
+    const beforeAdd = await listAllCustomSourcesForManager("admin-tok", {}, adminDeps);
+    assert.ok("sources" in beforeAdd);
+    assert.equal(beforeAdd.sources.length, 0);
+
+    // Save with media metadata snapshot
+    const saved = await addCustomSourceForManager(
+      "admin-tok",
+      {
+        mediaType: "serie",
+        tmdbId: 1405,
+        season: 8,
+        episode: 8,
+        rawInput: "https://ok.ru/video/4736989530741",
+        language: "Latino",
+        mediaTitle: "Dexter",
+        mediaYear: "2006",
+        posterUrl: "https://image.tmdb.org/t/p/w500/dexter.jpg",
+      },
+      adminDeps,
+    );
+    assert.ok("source" in saved);
+    assert.equal(saved.source.maxQualityHeight, 720);
+    assert.equal(saved.source.mediaTitle, "Dexter");
+
+    // Global library filter
+    const listedAll = await listAllCustomSourcesForManager(
+      "admin-tok",
+      { search: "dexter", minQualityHeight: 720 },
+      adminDeps,
+    );
+    assert.ok("sources" in listedAll);
+    assert.equal(listedAll.sources.length, 1);
+
+    // TMDB search & target detail merged with saved episode counts
+    const tmdbSearch = await searchTmdbForCustomSourcesManager("admin-tok", "Dexter", adminDeps);
+    assert.ok("items" in tmdbSearch);
+    assert.equal(tmdbSearch.items.length, 1);
+    assert.equal(tmdbSearch.items[0].tmdbId, 1405);
+
+    const tmdbTarget = await getTmdbTargetForCustomSourcesManager(
+      "admin-tok",
+      "serie",
+      1405,
+      adminDeps,
+    );
+    assert.ok("target" in tmdbTarget);
+    assert.equal(tmdbTarget.target.runtimeMinutes, 52);
+    assert.equal(tmdbTarget.target.seasons[0].episodes[0].savedCount, 1);
+    assert.equal(tmdbTarget.target.seasons[0].episodes[1].savedCount, 0);
+    assert.deepEqual(tmdbTarget.target.episodeCounts, { "8:8": 1 });
+
+    // Non-string runtime guard
+    const badRuntime = await previewCustomSourceForManager(
+      "admin-tok",
+      null as unknown as string,
+      adminDeps,
+    );
+    assert.ok("error" in badRuntime);
+
     db.close();
   });
 });

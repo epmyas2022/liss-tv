@@ -1,17 +1,27 @@
 "use server";
 
 import { cookies } from "next/headers";
+import type { MediaType } from "@/types/movie";
 import {
   addCustomSourceForManager,
   canManageCustomSources,
+  getCustomSourceEpisodeCountsForManager,
+  getTmdbTargetForCustomSourcesManager,
+  listAllCustomSourcesForManager,
   listCustomSourcesForManager,
+  previewCustomSourceForManager,
   removeCustomSourceForManager,
   searchOkRuForManager,
+  searchTmdbForCustomSourcesManager,
   type AddCustomSourceManagerInput,
+  type TmdbAdminSearchItem,
+  type TmdbAdminTargetDetail,
 } from "@/services/custom-source.manager";
+import type { CustomSourcePreview } from "@/services/custom-source.service";
 import type {
   CustomSourceRecord,
   CustomSourceTarget,
+  ListAllCustomSourcesFilters,
 } from "@/services/custom-source.store";
 import type {
   SearchOkRuInput,
@@ -65,6 +75,27 @@ export async function listCustomSourcesAction(
   return listCustomSourcesForManager(token, target);
 }
 
+export async function listAllCustomSourcesAction(
+  filters: ListAllCustomSourcesFilters = {},
+): Promise<{ sources: CustomSourceRecord[] } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return listAllCustomSourcesForManager(token, filters);
+}
+
+export async function getCustomSourceEpisodeCountsAction(
+  tmdbId: number,
+): Promise<{ counts: Record<string, number> } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return getCustomSourceEpisodeCountsForManager(token, tmdbId);
+}
+
+export async function previewCustomSourceAction(
+  rawInput: string,
+): Promise<{ preview: CustomSourcePreview } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return previewCustomSourceForManager(token, rawInput);
+}
+
 export async function addCustomSourceAction(
   input: AddCustomSourceManagerInput,
 ): Promise<{ source: CustomSourceRecord } | { error: string }> {
@@ -84,4 +115,19 @@ export async function searchOkRuSuggestionsAction(
 ): Promise<SearchOkRuResult | { error: string }> {
   const token = await readCurrentPbToken();
   return searchOkRuForManager(token, input);
+}
+
+export async function searchTmdbForCustomSourcesAction(
+  query: string,
+): Promise<{ items: TmdbAdminSearchItem[] } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return searchTmdbForCustomSourcesManager(token, query);
+}
+
+export async function getTmdbTargetForCustomSourcesAction(
+  mediaType: MediaType,
+  tmdbId: number,
+): Promise<{ target: TmdbAdminTargetDetail } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return getTmdbTargetForCustomSourcesManager(token, mediaType, tmdbId);
 }
