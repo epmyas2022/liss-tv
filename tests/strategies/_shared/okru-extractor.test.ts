@@ -42,6 +42,15 @@ describe("Shared OkRuExtractor", () => {
         embedUrl: "https://ok.ru/videoembed/3552498158184",
       },
     );
+    assert.deepEqual(
+      normalizeOkRuUrl(
+        '<iframe src="//ok.ru/videoembed/9390937999998?nochat=1&amp;autoplay=1" data-src="https://tracker.example/lazy" allowfullscreen></iframe>',
+      ),
+      {
+        videoId: "9390937999998",
+        embedUrl: "https://ok.ru/videoembed/9390937999998",
+      },
+    );
     assert.equal(normalizeOkRuUrl("https://voe.sx/e/abc123"), null);
     assert.equal(normalizeOkRuUrl("https://ok.ru/profile/12345"), null);
   });

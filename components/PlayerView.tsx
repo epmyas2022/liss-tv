@@ -342,7 +342,16 @@ export function PlayerView() {
           season !== undefined && episode !== undefined
             ? `${altBaseLink}#s${season}-e${episode}`
             : match.link;
+        const prevCtx = moviePreview.context ?? {};
         const updatedContext: Record<string, unknown> = {
+          ...(prevCtx.tmdbId !== undefined ? { tmdbId: prevCtx.tmdbId } : {}),
+          ...(prevCtx.imdbId !== undefined ? { imdbId: prevCtx.imdbId } : {}),
+          ...(prevCtx.year !== undefined ? { year: prevCtx.year } : {}),
+          ...(prevCtx.type !== undefined ? { type: prevCtx.type } : {}),
+          ...(prevCtx.originalTitle !== undefined ? { originalTitle: prevCtx.originalTitle } : {}),
+          ...(prevCtx.alternativeTitles !== undefined
+            ? { alternativeTitles: prevCtx.alternativeTitles }
+            : {}),
           ...(match.context ?? {}),
           provider: match.provider,
           ...(season !== undefined ? { season } : {}),

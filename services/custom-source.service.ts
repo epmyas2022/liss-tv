@@ -5,6 +5,7 @@ import {
   checkDirectVideoHealth,
   checkHlsManifestHealth,
   extractHosterCandidateUrls,
+  extractIframeSrc,
   fetchOkRuMetadata,
   findHosterExtractor,
   formatDirectVideoProxyUrl,
@@ -19,9 +20,7 @@ import {
 } from "./stremio-addon.store";
 import { getCustomSourceById } from "./custom-source.store";
 
-const IFRAME_SRC_DOUBLE_REGEX = /<iframe\b[^>]*\bsrc\s*=\s*"([^"]+)"/i;
-const IFRAME_SRC_SINGLE_REGEX = /<iframe\b[^>]*\bsrc\s*=\s*'([^']+)'/i;
-const IFRAME_SRC_UNQUOTED_REGEX = /<iframe\b[^>]*\bsrc\s*=\s*([^\s"'<>]+)/i;
+const MAX_REDIRECT_HOPS = 3;
 const DIRECT_HLS_PATH_REGEX = /\.m3u8(?:$|\?)/i;
 const DIRECT_MP4_PATH_REGEX = /\.(?:mp4|webm|mkv)(?:$|\?)/i;
 
@@ -88,27 +87,8 @@ function deriveOriginReferer(url: string): string {
   }
 }
 
-function decodeHtmlUrlEntities(raw: string): string {
-  return raw.replace(/&amp;/gi, "&").trim();
-}
-
 export function extractInputUrl(rawInput: string): string | null {
-  const trimmed = rawInput.trim();
-  if (!trimmed) return null;
-
-  const iframeMatch =
-    trimmed.match(IFRAME_SRC_DOUBLE_REGEX) ??
-    trimmed.match(IFRAME_SRC_SINGLE_REGEX) ??
-    trimmed.match(IFRAME_SRC_UNQUOTED_REGEX);
-
-  let candidate = iframeMatch ? decodeHtmlUrlEntities(iframeMatch[1]) : trimmed;
-  if (!candidate) return null;
-
-  if (candidate.startsWith("//")) {
-    candidate = `https:${candidate}`;
-  }
-
-  return candidate;
+  return extractIframeSrc(rawInput);
 }
 
 function detectDirectMediaType(url: string): HosterMediaType | null {
@@ -121,6 +101,17 @@ function detectDirectMediaType(url: string): HosterMediaType | null {
     return null;
   }
   return null;
+}
+
+async function isPublicSourceUrl(
+  url: string,
+  dnsLookup?: DnsLookupFn,
+): Promise<boolean> {
+  const check = await validatePublicAddonUrlWithDns(url, {
+    lookupFn: dnsLookup,
+    allowHttp: false,
+  });
+  return check.ok;
 }
 
 async function assertPublicSourceUrl(
@@ -139,12 +130,75 @@ async function assertPublicSourceUrl(
   }
 }
 
+function createSafePublicFetch(
+  baseFetch: typeof fetch,
+  dnsLookup?: DnsLookupFn,
+): typeof fetch {
+  return (async (input: URL | RequestInfo, init?: RequestInit): Promise<Response> => {
+    let currentUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+      await assertPublicSourceUrl(currentUrl, dnsLookup);
+
+      const response = await baseFetch(currentUrl, {
+        ...init,
+        redirect: "manual",
+      });
+
+      const isRedirect =
+        response.status >= 300 &&
+        response.status < 400 &&
+        response.headers.has("location");
+
+      if (!isRedirect) {
+        return response;
+      }
+
+      const location = response.headers.get("location")?.trim();
+      await response.body?.cancel().catch(() => undefined);
+
+      if (!location || hop === MAX_REDIRECT_HOPS) {
+        throw new CustomSourceError(
+          "Demasiadas redirecciones al validar el enlace.",
+          400,
+        );
+      }
+
+      try {
+        currentUrl = new URL(location, currentUrl).toString();
+      } catch {
+        throw new CustomSourceError("Redirección con URL inválida.", 400);
+      }
+    }
+
+    throw new CustomSourceError(
+      "Demasiadas redirecciones al validar el enlace.",
+      400,
+    );
+  }) as typeof fetch;
+}
+
 async function probeStreamUrl(
   streamUrl: string,
   mediaType: HosterMediaType,
   referer: string,
   deps: CustomSourceServiceDeps,
+  safeFetch: typeof fetch,
 ): Promise<{ healthy: boolean; effectiveReferer: string; reason?: string }> {
+  const isPublic = await isPublicSourceUrl(streamUrl, deps.dnsLookup);
+  if (!isPublic) {
+    return {
+      healthy: false,
+      effectiveReferer: referer,
+      reason: "blocked-non-public-stream-url",
+    };
+  }
+
   if (deps.healthChecker) {
     const result = await deps.healthChecker(streamUrl, referer);
     return {
@@ -154,11 +208,10 @@ async function probeStreamUrl(
     };
   }
 
-  const fetchFn = deps.fetchFn ?? fetch;
   const result =
     mediaType === "mp4"
-      ? await checkDirectVideoHealth(streamUrl, referer, fetchFn)
-      : await checkHlsManifestHealth(streamUrl, referer, fetchFn);
+      ? await checkDirectVideoHealth(streamUrl, referer, safeFetch)
+      : await checkHlsManifestHealth(streamUrl, referer, safeFetch);
 
   return {
     healthy: result.status === "healthy",
@@ -171,11 +224,11 @@ async function probeAndResolveNormalizedUrl(
   normalizedUrl: string,
   deps: CustomSourceServiceDeps,
 ): Promise<ResolvedPlayableCandidate> {
-  const fetchFn = deps.fetchFn ?? fetch;
+  const safeFetch = createSafePublicFetch(deps.fetchFn ?? fetch, deps.dnsLookup);
 
   const okRu = normalizeOkRuUrl(normalizedUrl);
   if (okRu) {
-    const metadata = await fetchOkRuMetadata(okRu.embedUrl, fetchFn);
+    const metadata = await fetchOkRuMetadata(okRu.embedUrl, safeFetch);
     if (!metadata) {
       throw new CustomSourceError(
         "No se pudo leer el video de OK.ru. Verifica que el enlace sea público y siga activo.",
@@ -184,7 +237,13 @@ async function probeAndResolveNormalizedUrl(
     }
 
     for (const hlsUrl of metadata.hlsUrls) {
-      const probe = await probeStreamUrl(hlsUrl, "hls", OKRU_REFERER, deps);
+      const probe = await probeStreamUrl(
+        hlsUrl,
+        "hls",
+        OKRU_REFERER,
+        deps,
+        safeFetch,
+      );
       if (probe.healthy) {
         return {
           streamUrl: hlsUrl,
@@ -203,6 +262,7 @@ async function probeAndResolveNormalizedUrl(
         "mp4",
         OKRU_REFERER,
         deps,
+        safeFetch,
       );
       if (probe.healthy) {
         return {
@@ -228,7 +288,7 @@ async function probeAndResolveNormalizedUrl(
     const candidates = await extractHosterCandidateUrls(
       extractor,
       normalizedUrl,
-      { referer, fetchFn },
+      { referer, fetchFn: safeFetch },
     );
 
     if (candidates.length === 0) {
@@ -240,7 +300,13 @@ async function probeAndResolveNormalizedUrl(
 
     const mediaType: HosterMediaType = extractor.mediaType ?? "hls";
     for (const candidateUrl of candidates) {
-      const probe = await probeStreamUrl(candidateUrl, mediaType, referer, deps);
+      const probe = await probeStreamUrl(
+        candidateUrl,
+        mediaType,
+        referer,
+        deps,
+        safeFetch,
+      );
       if (probe.healthy) {
         return {
           streamUrl: candidateUrl,
@@ -267,6 +333,7 @@ async function probeAndResolveNormalizedUrl(
       directMediaType,
       referer,
       deps,
+      safeFetch,
     );
     if (!probe.healthy) {
       throw new CustomSourceError(

@@ -256,32 +256,56 @@ const ROMAN_SEQUEL_MAP: Readonly<Record<string, number>> = {
   ii: 2,
   iii: 3,
   iv: 4,
-  v: 5,
   vi: 6,
   vii: 7,
   viii: 8,
   ix: 9,
 };
 
-function extractSequelNumber(normalized: string): number | null {
-  const tokens = normalized.split(" ").filter(Boolean);
-  if (tokens.length < 2) return null;
+const SEQUEL_PREFIX_KEYWORDS = new Set([
+  "part",
+  "parte",
+  "episode",
+  "episodio",
+  "chapter",
+  "capitulo",
+  "vol",
+  "volumen",
+  "book",
+  "libro",
+  "season",
+  "temporada",
+]);
 
+function extractSequelSignature(normalized: string): string {
+  const tokens = normalized.split(" ").filter(Boolean);
+  if (tokens.length < 2) return "";
+
+  const markers: number[] = [];
   for (let i = 1; i < tokens.length; i++) {
     const token = tokens[i];
     if (/^(?:19|20)\d{2}$/.test(token)) {
       continue;
     }
     if (/^[2-9]$/.test(token)) {
-      return Number.parseInt(token, 10);
+      markers.push(Number.parseInt(token, 10));
+      continue;
+    }
+    if (token === "v") {
+      const isTrailing = i === tokens.length - 1;
+      const precededByKeyword = SEQUEL_PREFIX_KEYWORDS.has(tokens[i - 1] ?? "");
+      if (isTrailing || precededByKeyword) {
+        markers.push(5);
+      }
+      continue;
     }
     const roman = ROMAN_SEQUEL_MAP[token];
     if (roman !== undefined) {
-      return roman;
+      markers.push(roman);
     }
   }
 
-  return null;
+  return markers.join(",");
 }
 
 function parseYearNumber(value: unknown): number | undefined {
@@ -416,8 +440,8 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
 
   if (normQuery === normCandidate) return 1;
 
-  const querySequel = extractSequelNumber(normQuery);
-  const candidateSequel = extractSequelNumber(normCandidate);
+  const querySequel = extractSequelSignature(normQuery);
+  const candidateSequel = extractSequelSignature(normCandidate);
   if (querySequel !== candidateSequel) {
     return 0;
   }

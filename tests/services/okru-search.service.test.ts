@@ -156,4 +156,22 @@ describe("okru-search.service", () => {
       2,
     );
   });
+
+  it("returns friendly warning instead of throwing when DuckDuckGo response body read aborts", async () => {
+    const abortingFetch = (async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new Error("socket hang up");
+      },
+    })) as unknown as typeof fetch;
+
+    const result = await searchOkRuSuggestions(
+      { title: "Dexter", mediaType: "serie", season: 8, episode: 8 },
+      { fetchFn: abortingFetch },
+    );
+
+    assert.deepEqual(result.suggestions, []);
+    assert.ok(result.warning && result.warning.length > 10);
+  });
 });

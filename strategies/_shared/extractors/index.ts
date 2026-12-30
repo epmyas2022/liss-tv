@@ -70,6 +70,7 @@ export {
 export {
   OKRU_REFERER,
   OkRuExtractor,
+  extractIframeSrc,
   fetchOkRuMetadata,
   normalizeOkRuUrl,
   parseOkRuMetadataFromHtml,

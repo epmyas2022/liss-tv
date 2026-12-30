@@ -107,9 +107,9 @@ async function queryDuckDuckGoIds(
 ): Promise<DdgQueryOutcome> {
   const url = `${DDG_HTML_ENDPOINT}?q=${encodeURIComponent(query)}`;
 
-  let res: Response;
+  let html: string;
   try {
-    res = await fetchFn(url, {
+    const res = await fetchFn(url, {
       headers: {
         "User-Agent": DESKTOP_USER_AGENT,
         Accept: "text/html,application/xhtml+xml",
@@ -118,19 +118,22 @@ async function queryDuckDuckGoIds(
       redirect: "follow",
       signal: AbortSignal.timeout(DDG_TIMEOUT_MS),
     });
+
+    if (res.status === 202 || res.status === 403 || res.status === 429) {
+      await res.body?.cancel().catch(() => undefined);
+      return { ids: [], warning: RATE_LIMIT_WARNING };
+    }
+
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { ids: [], warning: NETWORK_WARNING };
+    }
+
+    html = await res.text();
   } catch {
     return { ids: [], warning: NETWORK_WARNING };
   }
 
-  if (res.status === 202 || res.status === 403 || res.status === 429) {
-    return { ids: [], warning: RATE_LIMIT_WARNING };
-  }
-
-  if (!res.ok) {
-    return { ids: [], warning: NETWORK_WARNING };
-  }
-
-  const html = await res.text();
   if (CHALLENGE_REGEX.test(html)) {
     return { ids: [], warning: RATE_LIMIT_WARNING };
   }

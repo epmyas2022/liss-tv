@@ -65,6 +65,13 @@ describe("custom-source.service", () => {
         "https://cdn.example.com/movie/master.m3u8",
       );
 
+      assert.equal(
+        extractInputUrl(
+          '<iframe src="//ok.ru/videoembed/9390937999998?nochat=1&amp;autoplay=1" data-src="https://tracker.example/lazy" allowfullscreen></iframe>',
+        ),
+        "https://ok.ru/videoembed/9390937999998?nochat=1&autoplay=1",
+      );
+
       assert.equal(extractInputUrl("   "), null);
     });
   });
@@ -204,6 +211,79 @@ describe("custom-source.service", () => {
       assert.equal(mp4Result.hostName, "Directo");
       assert.equal(mp4Result.mediaType, "mp4");
       assert.equal(mp4Result.normalizedUrl, "https://cdn.example.com/files/movie.mp4");
+    });
+
+    it("blocks HTTP redirect SSRF to private IP during probe using manual redirect validation", async () => {
+      const requestedUrls: string[] = [];
+      const seenRedirectModes: Array<RequestRedirect | undefined> = [];
+      const mockFetch = (async (input: URL | RequestInfo, init?: RequestInit) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        seenRedirectModes.push(init?.redirect);
+        if (url === "https://attacker.example/movie.mp4") {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "http://127.0.0.1:8090/internal.mp4" },
+          });
+        }
+        return new Response("secret-internal-data", {
+          status: 200,
+          headers: { "content-type": "video/mp4" },
+        });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          validateAndProbeCustomSource("https://attacker.example/movie.mp4", {
+            fetchFn: mockFetch,
+            dnsLookup: PUBLIC_DNS,
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof CustomSourceError);
+          assert.ok(err.statusCode === 400 || err.statusCode === 422);
+          return true;
+        },
+      );
+
+      assert.deepEqual(requestedUrls, ["https://attacker.example/movie.mp4"]);
+      assert.ok(
+        seenRedirectModes.every((mode) => mode === "manual"),
+        `Expected manual redirect mode for SSRF protection, got: ${JSON.stringify(seenRedirectModes)}`,
+      );
+    });
+
+    it("rejects private/internal candidate URLs extracted from embed HTML before probing", async () => {
+      let healthCheckerCalled = false;
+      const embedHtml = buildOkRuEmbedHtml({
+        title: "Malicious Embed",
+        duration: 5000,
+        hlsManifestUrl: "http://169.254.169.254/latest/meta-data/video.m3u8",
+      });
+
+      const mockFetch = (async () =>
+        new Response(embedHtml, {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          validateAndProbeCustomSource("https://ok.ru/video/4736989530741", {
+            fetchFn: mockFetch,
+            dnsLookup: PUBLIC_DNS,
+            healthChecker: async () => {
+              healthCheckerCalled = true;
+              return { status: "healthy" };
+            },
+          }),
+        (err: unknown) => {
+          assert.ok(err instanceof CustomSourceError);
+          assert.equal(err.statusCode, 422);
+          return true;
+        },
+      );
+
+      assert.equal(healthCheckerCalled, false);
     });
   });
 

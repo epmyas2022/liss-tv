@@ -513,6 +513,16 @@ async function executeWithTimeout<T>(
   }
 }
 
+function mapCustomSourceErrorToV1ApiError(err: CustomSourceError): V1ApiError {
+  if (err.statusCode === 404) {
+    return new V1ApiError(404, "NOT_FOUND", err.message);
+  }
+  if (err.statusCode === 400) {
+    return new V1ApiError(400, "INVALID_REQUEST", err.message);
+  }
+  return new V1ApiError(422, "STREAM_UNAVAILABLE", err.message);
+}
+
 export async function getStreamPayload(
   input: {
     link: string;
@@ -560,13 +570,7 @@ export async function getStreamPayload(
     } catch (err) {
       if (err instanceof V1ApiError) throw err;
       if (err instanceof CustomSourceError) {
-        if (err.statusCode === 404) {
-          throw new V1ApiError(404, "NOT_FOUND", err.message);
-        }
-        if (err.statusCode === 400) {
-          throw new V1ApiError(400, "INVALID_REQUEST", err.message);
-        }
-        throw new V1ApiError(422, "STREAM_UNAVAILABLE", err.message);
+        throw mapCustomSourceErrorToV1ApiError(err);
       }
       throw new V1ApiError(
         422,
@@ -622,6 +626,9 @@ export async function getStreamPayload(
       };
     } catch (err) {
       if (err instanceof V1ApiError) throw err;
+      if (err instanceof CustomSourceError) {
+        throw mapCustomSourceErrorToV1ApiError(err);
+      }
       if (err instanceof TmdbNoPlayableSourceError) {
         throw new V1ApiError(422, "STREAM_UNAVAILABLE", err.message);
       }

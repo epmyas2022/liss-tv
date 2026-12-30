@@ -331,7 +331,9 @@ function mapCustomSourcesToAlternatives(
   records: CustomSourceRecord[],
   target: {
     type: MediaType;
+    tmdbId?: number;
     year?: string;
+    imdbId?: string;
     image?: string;
   },
   fallbackImage?: string | null,
@@ -356,6 +358,12 @@ function mapCustomSourcesToAlternatives(
         customSourceId: record.id,
         hostName: record.hostName,
         language: record.language,
+        type: target.type,
+        ...(typeof target.tmdbId === "number" && target.tmdbId > 0
+          ? { tmdbId: target.tmdbId }
+          : {}),
+        ...(target.year ? { year: target.year } : {}),
+        ...(target.imdbId ? { imdbId: target.imdbId } : {}),
       },
       score: 1,
       confidence: "high",
@@ -369,6 +377,7 @@ function listCustomAlternativesForTarget(
     type: MediaType;
     tmdbId: number;
     year?: string;
+    imdbId?: string;
     image?: string;
     season?: number;
     episode?: number;

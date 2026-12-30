@@ -1229,25 +1229,29 @@ test("GET /api/v1/alternatives includes healthy Stremio HTTP addon streams when 
   }
 });
 
-test("POST /api/v1/stream resolves custom:<id> from SQLite and returns 404 NOT_FOUND for unknown custom IDs", async () => {
-  const { upsertCustomSource, deleteCustomSource } = await import(
-    "../../services/custom-source.store.ts"
+test("POST /api/v1/stream resolves custom:<id> from isolated SQLite and maps missing custom IDs (including preferredProvider) to 404 NOT_FOUND", async () => {
+  const Database = (await import("better-sqlite3")).default;
+  const { upsertCustomSource } = await import("../../services/custom-source.store.ts");
+  const { resolveCustomSourceStream } = await import(
+    "../../services/custom-source.service.ts"
   );
 
-  const created = upsertCustomSource({
-    mediaType: "movie",
-    tmdbId: 9999991,
-    sourceUrl: "https://ok.ru/videoembed/4736989530741",
-    hostName: "OK.ru",
-    language: "Latino",
-    label: "OK.ru · Latino",
-    videoTitle: "Test Movie",
-    durationSeconds: 5400,
-    createdBy: "admin@liss.tv",
-  });
+  const memDb = new Database(":memory:");
+  const created = upsertCustomSource(
+    {
+      mediaType: "movie",
+      tmdbId: 9999991,
+      sourceUrl: "https://ok.ru/videoembed/4736989530741",
+      hostName: "OK.ru",
+      language: "Latino",
+      label: "OK.ru · Latino",
+      videoTitle: "Test Movie",
+      durationSeconds: 5400,
+      createdBy: "admin@liss.tv",
+    },
+    { db: memDb },
+  );
 
-  clearPbAuthCache();
-  const originalFetch = globalThis.fetch;
   const freshHls = "https://vd77.okcdn.ru/video.m3u8?expires=1800000000";
   const okEmbedHtml = `<div data-options="${JSON.stringify({
     flashvars: {
@@ -1259,11 +1263,8 @@ test("POST /api/v1/stream resolves custom:<id> from SQLite and returns 404 NOT_F
     },
   }).replace(/"/g, "&quot;")}"></div>`;
 
-  globalThis.fetch = (async (input: URL | RequestInfo) => {
+  const mockFetch = (async (input: URL | RequestInfo) => {
     const url = String(input);
-    if (url.includes("/api/collections/users/auth-refresh")) {
-      return new Response(JSON.stringify({ token: "refreshed" }), { status: 200 });
-    }
     if (url === "https://ok.ru/videoembed/4736989530741") {
       return new Response(okEmbedHtml, {
         status: 200,
@@ -1285,39 +1286,90 @@ test("POST /api/v1/stream resolves custom:<id> from SQLite and returns 404 NOT_F
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
 
-  try {
-    // Unknown / deleted custom source -> 404 NOT_FOUND (must never trust client link)
-    const missingRes = await postStreamRoute(
-      new NextRequest("http://localhost:3000/api/v1/stream", {
-        method: "POST",
-        headers: buildAuthHeaders("tok_custom_missing", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          link: "https://evil.example/payload.m3u8",
-          provider: "custom:missing-id-xyz",
-        }),
-      }),
-    );
-    assert.equal(missingRes.status, 404);
-    assert.equal((await missingRes.json()).error.code, "NOT_FOUND");
+  const publicDns = async () => [{ address: "5.61.23.11", family: 4 }] as const;
+  const resolveIsolatedCustom = (id: string) =>
+    resolveCustomSourceStream(id, {
+      db: memDb,
+      fetchFn: mockFetch,
+      dnsLookup: publicDns,
+    });
 
-    // Existing saved custom source -> 200 with freshly extracted proxied URL
-    const okRes = await postStreamRoute(
-      new NextRequest("http://localhost:3000/api/v1/stream", {
-        method: "POST",
-        headers: buildAuthHeaders("tok_custom_ok", { "content-type": "application/json" }),
-        body: JSON.stringify({
-          link: "https://ignored-client-link.example/",
-          provider: `custom:${created.id}`,
-        }),
-      }),
+  try {
+    // 1. Existing saved custom source via isolated SQLite -> 200 with freshly extracted proxied URL
+    const resolved = await getStreamPayload(
+      {
+        link: "https://ignored-client-link.example/",
+        provider: `custom:${created.id}`,
+      },
+      { resolveCustomSource: resolveIsolatedCustom },
     );
-    assert.equal(okRes.status, 200);
-    const body = (await okRes.json()) as { url: string; referer: string | null };
-    assert.ok(body.url.startsWith("/api/video/m3u8?"));
-    assert.ok(body.url.includes(encodeURIComponent(freshHls)));
-    assert.equal(body.referer, "https://ok.ru/");
+    assert.ok(resolved.url);
+    assert.ok(resolved.url.startsWith("/api/video/m3u8?"));
+    assert.ok(resolved.url.includes(encodeURIComponent(freshHls)));
+    assert.equal(resolved.referer, "https://ok.ru/");
+
+    // 2. Missing custom source via getStreamPayload -> V1ApiError 404 NOT_FOUND
+    await assert.rejects(
+      () =>
+        getStreamPayload(
+          {
+            link: "https://evil.example/payload.m3u8",
+            provider: "custom:missing-id-xyz",
+          },
+          { resolveCustomSource: resolveIsolatedCustom },
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof V1ApiError);
+        assert.equal(err.status, 404);
+        assert.equal(err.code, "NOT_FOUND");
+        return true;
+      },
+    );
+
+    // 3. Read-only HTTP route check for missing custom:<id> -> 404 NOT_FOUND (never writes to disk DB)
+    await withMockedPocketBase(200, async () => {
+      const missingRes = await postStreamRoute(
+        new NextRequest("http://localhost:3000/api/v1/stream", {
+          method: "POST",
+          headers: buildAuthHeaders("tok_custom_missing", {
+            "content-type": "application/json",
+          }),
+          body: JSON.stringify({
+            link: "https://evil.example/payload.m3u8",
+            provider: "custom:missing-id-xyz",
+          }),
+        }),
+      );
+      assert.equal(missingRes.status, 404);
+      assert.equal((await missingRes.json()).error.code, "NOT_FOUND");
+
+      // 4. TMDB link with params.preferredProvider = "custom:missing-id-xyz" -> 404 NOT_FOUND (not 502)
+      const prevTmdbToken = process.env.TMDB_READ_ACCESS_TOKEN;
+      process.env.TMDB_READ_ACCESS_TOKEN = "fake-tmdb-token";
+      try {
+        const preferredMissingRes = await postStreamRoute(
+          new NextRequest("http://localhost:3000/api/v1/stream", {
+            method: "POST",
+            headers: buildAuthHeaders("tok_custom_pref_missing", {
+              "content-type": "application/json",
+            }),
+            body: JSON.stringify({
+              link: "pelicula/tmdb--33217",
+              params: { preferredProvider: "custom:missing-id-xyz" },
+            }),
+          }),
+        );
+        assert.equal(preferredMissingRes.status, 404);
+        assert.equal((await preferredMissingRes.json()).error.code, "NOT_FOUND");
+      } finally {
+        if (prevTmdbToken === undefined) {
+          delete process.env.TMDB_READ_ACCESS_TOKEN;
+        } else {
+          process.env.TMDB_READ_ACCESS_TOKEN = prevTmdbToken;
+        }
+      }
+    });
   } finally {
-    globalThis.fetch = originalFetch;
-    deleteCustomSource(created.id);
+    memDb.close();
   }
 });

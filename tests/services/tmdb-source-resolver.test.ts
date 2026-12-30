@@ -1195,6 +1195,8 @@ describe("TMDB source cache & resolver", () => {
     assert.equal(sources[0].providerName, "Mi fuente · OK.ru");
     assert.equal(sources[0].title, "OK.ru · Latino");
     assert.equal(sources[0].image, "https://image.tmdb.org/t/p/w500/jumanji.jpg");
+    assert.equal(sources[0].context?.tmdbId, 8844);
+    assert.equal(sources[0].context?.year, "1995");
     assert.equal(sources[1].provider, "poseidonhd");
     assert.equal(cachedWrites.length, 1);
     assert.ok(!cachedWrites[0].providers.some((p) => p.startsWith("custom:")));

@@ -53,11 +53,24 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/g, ">");
 }
 
-function extractRawSrcFromPossibleIframe(rawInput: string): string {
+const IFRAME_TAG_REGEX = /<iframe\b([^>]*)>/i;
+const IFRAME_SRC_ATTR_REGEX = /(?:^|\s)src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>]+))/i;
+
+export function extractIframeSrc(rawInput: string): string | null {
   const trimmed = rawInput.trim();
-  if (!trimmed) return "";
-  const iframeSrcMatch = trimmed.match(/<iframe[^>]+src\s*=\s*["']([^"']+)["']/i);
-  const candidate = (iframeSrcMatch?.[1] ?? trimmed).trim();
+  if (!trimmed) return null;
+
+  const iframeTagMatch = trimmed.match(IFRAME_TAG_REGEX);
+  let candidate: string;
+  if (iframeTagMatch) {
+    const srcMatch = iframeTagMatch[1].match(IFRAME_SRC_ATTR_REGEX);
+    const extracted = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? "";
+    candidate = decodeHtmlEntities(extracted).trim();
+  } else {
+    candidate = trimmed;
+  }
+
+  if (!candidate) return null;
   if (candidate.startsWith("//")) {
     return `https:${candidate}`;
   }
@@ -67,7 +80,7 @@ function extractRawSrcFromPossibleIframe(rawInput: string): string {
 export function normalizeOkRuUrl(
   rawInput: string,
 ): { videoId: string; embedUrl: string } | null {
-  const candidate = extractRawSrcFromPossibleIframe(rawInput);
+  const candidate = extractIframeSrc(rawInput);
   if (!candidate) return null;
 
   let parsed: URL;

@@ -46,8 +46,13 @@ function formatDurationMinutes(seconds: number | null): string | null {
   return `${minutes} min`;
 }
 
-export function CustomSourcesModal({
-  open,
+export function CustomSourcesModal(props: CustomSourcesModalProps) {
+  if (!props.open) return null;
+  const resetKey = `${props.mediaType}:${props.tmdbId}:${props.initialSeason ?? 1}:${props.initialEpisode ?? 1}`;
+  return <CustomSourcesModalContent key={resetKey} {...props} />;
+}
+
+function CustomSourcesModalContent({
   onClose,
   mediaType,
   tmdbId,
@@ -58,14 +63,14 @@ export function CustomSourcesModal({
   initialEpisode,
   onChanged,
 }: CustomSourcesModalProps) {
-  const [seasonOverride, setSeasonOverride] = useState<number | null>(null);
-  const [episodeOverride, setEpisodeOverride] = useState<number | null>(null);
-  const season =
-    seasonOverride ??
-    (initialSeason && initialSeason > 0 ? initialSeason : 1);
-  const episode =
-    episodeOverride ??
-    (initialEpisode && initialEpisode > 0 ? initialEpisode : 1);
+  const defaultSeason =
+    initialSeason && initialSeason > 0 ? initialSeason : 1;
+  const defaultEpisode =
+    initialEpisode && initialEpisode > 0 ? initialEpisode : 1;
+  const [season, setSeason] = useState<number>(defaultSeason);
+  const [episode, setEpisode] = useState<number>(defaultEpisode);
+  const [seasonDraft, setSeasonDraft] = useState<string>(String(defaultSeason));
+  const [episodeDraft, setEpisodeDraft] = useState<string>(String(defaultEpisode));
   const [rawInput, setRawInput] = useState("");
   const [language, setLanguage] = useState<string>(LANGUAGE_OPTIONS[0]);
   const [sources, setSources] = useState<CustomSourceRecord[]>([]);
@@ -86,10 +91,19 @@ export function CustomSourcesModal({
   const [savingSuggestionId, setSavingSuggestionId] = useState<string | null>(null);
 
   const currentTargetKey =
-    open && tmdbId > 0
+    tmdbId > 0
       ? `${mediaType}:${tmdbId}:${mediaType === "serie" ? season : 0}:${mediaType === "serie" ? episode : 0}:${refreshCounter}`
       : null;
   const loadingList = currentTargetKey !== null && loadedTargetKey !== currentTargetKey;
+
+  const updateEpisodeCoords = (nextSeason: number, nextEpisode: number) => {
+    setSeason(nextSeason);
+    setEpisode(nextEpisode);
+    setOkRuSuggestions(null);
+    setOkRuWarning(null);
+    setSuccessInfo(null);
+    setErrorMessage(null);
+  };
 
   useEffect(() => {
     if (!currentTargetKey || tmdbId <= 0) return;
@@ -121,7 +135,6 @@ export function CustomSourcesModal({
   }, [currentTargetKey, mediaType, tmdbId, season, episode]);
 
   useEffect(() => {
-    if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onClose();
@@ -129,7 +142,7 @@ export function CustomSourcesModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  }, [onClose]);
 
   const saveSourceInput = async (inputText: string, suggestionId?: string) => {
     const trimmed = inputText.trim();
@@ -233,8 +246,6 @@ export function CustomSourcesModal({
     await saveSourceInput(suggestion.embedUrl, suggestion.videoId);
   };
 
-  if (!open) return null;
-
   return (
     <div
       className="fixed inset-0 z-[10050] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
@@ -281,10 +292,22 @@ export function CustomSourcesModal({
                   type="number"
                   min={1}
                   max={99}
-                  value={season}
+                  value={seasonDraft}
                   onChange={(e) => {
-                    const val = Number.parseInt(e.target.value, 10);
-                    setSeasonOverride(Number.isFinite(val) && val > 0 ? val : 1);
+                    const nextRaw = e.target.value;
+                    setSeasonDraft(nextRaw);
+                    const val = Number.parseInt(nextRaw, 10);
+                    if (Number.isFinite(val) && val > 0) {
+                      updateEpisodeCoords(Math.min(99, val), episode);
+                    }
+                  }}
+                  onBlur={() => {
+                    const val = Number.parseInt(seasonDraft, 10);
+                    const clamped = Number.isFinite(val) && val > 0 ? Math.min(99, val) : 1;
+                    setSeasonDraft(String(clamped));
+                    if (clamped !== season) {
+                      updateEpisodeCoords(clamped, episode);
+                    }
                   }}
                   className="w-16 px-2.5 py-1.5 rounded-lg bg-[#0b0d11] border border-white/15 text-white text-sm text-center focus:outline-none focus:border-[#e50914]"
                 />
@@ -295,10 +318,22 @@ export function CustomSourcesModal({
                   type="number"
                   min={1}
                   max={999}
-                  value={episode}
+                  value={episodeDraft}
                   onChange={(e) => {
-                    const val = Number.parseInt(e.target.value, 10);
-                    setEpisodeOverride(Number.isFinite(val) && val > 0 ? val : 1);
+                    const nextRaw = e.target.value;
+                    setEpisodeDraft(nextRaw);
+                    const val = Number.parseInt(nextRaw, 10);
+                    if (Number.isFinite(val) && val > 0) {
+                      updateEpisodeCoords(season, Math.min(999, val));
+                    }
+                  }}
+                  onBlur={() => {
+                    const val = Number.parseInt(episodeDraft, 10);
+                    const clamped = Number.isFinite(val) && val > 0 ? Math.min(999, val) : 1;
+                    setEpisodeDraft(String(clamped));
+                    if (clamped !== episode) {
+                      updateEpisodeCoords(season, clamped);
+                    }
                   }}
                   className="w-16 px-2.5 py-1.5 rounded-lg bg-[#0b0d11] border border-white/15 text-white text-sm text-center focus:outline-none focus:border-[#e50914]"
                 />

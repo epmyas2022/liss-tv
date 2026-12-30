@@ -270,6 +270,9 @@ test("scoreTitleMatch rejects sequel mismatches while preserving 4-digit years i
   );
   assert.equal(scoreTitleMatch("Toy Story 2", "Toy Story 3"), 0);
   assert.equal(scoreTitleMatch("Shrek", "Shrek II"), 0);
+  assert.equal(scoreTitleMatch("Los 4 fantásticos", "Los 4 fantásticos 2"), 0);
+  assert.equal(scoreTitleMatch("Rocky", "Rocky V"), 0);
+  assert.ok(scoreTitleMatch("Batman v Superman", "Batman vs Superman") >= 0.6);
   assert.equal(scoreTitleMatch("Blade Runner 2049", "Blade Runner 2049"), 1);
   assert.ok(scoreTitleMatch("Blade Runner 2049", "Blade Runner 2049 Director Cut") >= 0.6);
 });
