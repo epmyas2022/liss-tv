@@ -1,6 +1,7 @@
 import { DoodstreamExtractor } from "./doodstream.extractor";
 import { DroploadExtractor } from "./dropload.extractor";
 import { FastreamExtractor } from "./fastream.extractor";
+import { OkRuExtractor } from "./okru.extractor";
 import { StreamwishExtractor } from "./streamwish.extractor";
 import { SupervideoExtractor } from "./supervideo.extractor";
 import { VidaraExtractor } from "./vidara.extractor";
@@ -66,6 +67,14 @@ export {
   extractFastreamCandidates,
   extractFastreamM3u8,
 } from "./fastream.extractor";
+export {
+  OKRU_REFERER,
+  OkRuExtractor,
+  fetchOkRuMetadata,
+  normalizeOkRuUrl,
+  parseOkRuMetadataFromHtml,
+  type OkRuVideoMetadata,
+} from "./okru.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new VidaraExtractor(),
@@ -77,6 +86,7 @@ export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new DroploadExtractor(),
   new SupervideoExtractor(),
   new VimeosExtractor(),
+  new OkRuExtractor(),
 ];
 
 export function findHosterExtractor(

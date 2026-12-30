@@ -1,5 +1,10 @@
 import * as cheerio from "cheerio";
-import { isDeadCdn } from "@/strategies/_shared/extractors/index";
+import {
+  OKRU_REFERER,
+  fetchOkRuMetadata,
+  isDeadCdn,
+  parseOkRuMetadataFromHtml,
+} from "@/strategies/_shared/extractors/index";
 import { LACARTOONS_USER_AGENT } from "./client";
 import {
   LACARTOONS_BASE_URL,
@@ -333,129 +338,43 @@ export async function extractEmbedOriginCandidates(
   }
 }
 
-const OKRU_REFERER = "https://ok.ru/";
-const OKRU_QUALITY_RANK: Readonly<Record<string, number>> = {
-  mobile: 1,
-  lowest: 2,
-  low: 3,
-  sd: 4,
-  hd: 5,
-  full: 6,
-  quad: 7,
-  ultra: 8,
-};
-
-interface OkRuVideoEntry {
-  name?: unknown;
-  url?: unknown;
-}
-
-interface OkRuMetadata {
-  hlsManifestUrl?: unknown;
-  ondemandHls?: unknown;
-  hlsMasterPlaylistUrl?: unknown;
-  videos?: unknown;
-}
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, "&")
-    .replace(/&#0*39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-}
-
-function pickBestOkRuMp4Url(videos: unknown): string | null {
-  if (!Array.isArray(videos) || videos.length === 0) return null;
-
-  let bestUrl: string | null = null;
-  let bestRank = -1;
-
-  for (let i = 0; i < videos.length; i++) {
-    const entry = videos[i] as OkRuVideoEntry | null;
-    const rawUrl = typeof entry?.url === "string" ? entry.url.trim() : "";
-    if (!/^https?:\/\//i.test(rawUrl) || isDeadCdn(rawUrl)) continue;
-
-    const qualityName = typeof entry?.name === "string" ? entry.name.toLowerCase() : "";
-    const rank = (OKRU_QUALITY_RANK[qualityName] ?? 0) * 100 + i;
-    if (rank >= bestRank) {
-      bestRank = rank;
-      bestUrl = rawUrl;
-    }
-  }
-
-  return bestUrl;
-}
-
 export function parseOkRuCandidatesFromHtml(html: string): LacartoonsExtractedCandidate[] {
-  const optionsMatch =
-    html.match(/data-options="([^"]+)"/i) ?? html.match(/data-options='([^']+)'/i);
-  if (!optionsMatch) return [];
+  const meta = parseOkRuMetadataFromHtml(html);
+  if (!meta) return [];
 
-  try {
-    const outer = JSON.parse(decodeHtmlEntities(optionsMatch[1])) as {
-      flashvars?: { metadata?: unknown };
-    };
-    const rawMeta = outer.flashvars?.metadata;
-    const meta = (
-      typeof rawMeta === "string" ? JSON.parse(rawMeta) : rawMeta
-    ) as OkRuMetadata | null;
-    if (!meta) return [];
-
-    const candidates: LacartoonsExtractedCandidate[] = [];
-    const seen = new Set<string>();
-
-    const hlsUrls = [meta.hlsManifestUrl, meta.ondemandHls, meta.hlsMasterPlaylistUrl];
-    for (const rawHls of hlsUrls) {
-      const url = typeof rawHls === "string" ? rawHls.trim() : "";
-      if (!/^https?:\/\//i.test(url) || isDeadCdn(url) || seen.has(url)) continue;
-      seen.add(url);
-      candidates.push({ url, referer: OKRU_REFERER, mediaType: "hls" });
-    }
-
-    const bestMp4 = pickBestOkRuMp4Url(meta.videos);
-    if (bestMp4 && !seen.has(bestMp4)) {
-      seen.add(bestMp4);
-      candidates.push({ url: bestMp4, referer: OKRU_REFERER, mediaType: "mp4" });
-    }
-
-    return candidates;
-  } catch {
-    return [];
+  const candidates: LacartoonsExtractedCandidate[] = meta.hlsUrls.map((url) => ({
+    url,
+    referer: OKRU_REFERER,
+    mediaType: "hls",
+  }));
+  if (meta.mp4Url && !candidates.some((c) => c.url === meta.mp4Url)) {
+    candidates.push({
+      url: meta.mp4Url,
+      referer: OKRU_REFERER,
+      mediaType: "mp4",
+    });
   }
+  return candidates;
 }
 
 export async function extractOkRuCandidates(
   embedUrl: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<LacartoonsExtractedCandidate[]> {
-  let parsed: URL;
-  try {
-    parsed = new URL(embedUrl);
-  } catch {
-    return [];
-  }
+  const meta = await fetchOkRuMetadata(embedUrl, fetchFn, `${LACARTOONS_BASE_URL}/`);
+  if (!meta) return [];
 
-  if (!/(?:^|\.)(?:ok\.ru|odnoklassniki\.ru)$/i.test(parsed.hostname)) {
-    return [];
-  }
-
-  try {
-    const res = await fetchFn(embedUrl, {
-      headers: {
-        "User-Agent": LACARTOONS_USER_AGENT,
-        Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-        Referer: `${LACARTOONS_BASE_URL}/`,
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(EXTRACTOR_TIMEOUT_MS),
+  const candidates: LacartoonsExtractedCandidate[] = meta.hlsUrls.map((url) => ({
+    url,
+    referer: OKRU_REFERER,
+    mediaType: "hls",
+  }));
+  if (meta.mp4Url && !candidates.some((c) => c.url === meta.mp4Url)) {
+    candidates.push({
+      url: meta.mp4Url,
+      referer: OKRU_REFERER,
+      mediaType: "mp4",
     });
-    if (!res.ok) return [];
-
-    return parseOkRuCandidatesFromHtml(await res.text());
-  } catch (err) {
-    console.warn(`[LACartoons] OK.ru extraction failed for ${embedUrl}:`, err);
-    return [];
   }
+  return candidates;
 }

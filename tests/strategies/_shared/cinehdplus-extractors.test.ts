@@ -51,6 +51,7 @@ describe("Shared DroploadExtractor and SupervideoExtractor", () => {
         "dropload",
         "supervideo",
         "vimeos",
+        "okru",
       ],
     );
   });
