@@ -1,6 +1,7 @@
 import Image from "next/image";
 import WatchButton from "@/components/ui/WatchButton";
 import FavoriteButton from "@/components/ui/FavoriteButton";
+import { CustomSourcesButton } from "@/components/ui/CustomSourcesButton";
 import FocusElementProvider from "../providers/FocusElementProvider";
 import { Star } from "lucide-react";
 
@@ -39,6 +40,34 @@ function getCleanYear(year?: string): string {
   return match ? match[0] : trimmed.slice(0, 4);
 }
 
+function extractTmdbId(
+  link: string,
+  context?: Record<string, unknown>,
+): number | null {
+  const ctxId = context?.tmdbId;
+  if (typeof ctxId === "number" && Number.isInteger(ctxId) && ctxId > 0) {
+    return ctxId;
+  }
+  if (typeof ctxId === "string" && /^\d+$/.test(ctxId.trim())) {
+    const parsed = Number.parseInt(ctxId.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  const match = link.match(/tmdb--(\d+)/i);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (parsed > 0) return parsed;
+  }
+  return null;
+}
+
+function parseRuntimeMinutes(duration?: string): number | undefined {
+  if (!duration) return undefined;
+  const match = duration.match(/(\d+)/);
+  if (!match) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 export function HeroBackdrop({
   backgroundImage,
   image,
@@ -65,6 +94,8 @@ export function HeroBackdrop({
     image && image !== "/logo.png" ? image : "/logo-with-background.png";
   const backdropSrc = backgroundImage || posterSrc;
   const isSerie = link.includes("serie");
+  const tmdbId = extractTmdbId(link, context);
+  const runtimeMinutes = parseRuntimeMinutes(duration);
 
   return (
     <section className="relative w-full min-h-[75vh] md:min-h-[82vh] flex items-end overflow-hidden pb-10 md:pb-16 pt-28 md:pt-36">
@@ -202,6 +233,18 @@ export function HeroBackdrop({
                     type: isSerie ? "serie" : "movie",
                     provider,
                   }}
+                />
+              </div>
+            )}
+
+            {!isUnavailable && tmdbId !== null && (
+              <div className="w-full sm:w-auto">
+                <CustomSourcesButton
+                  mediaType={isSerie ? "serie" : "movie"}
+                  tmdbId={tmdbId}
+                  title={cleanTitle}
+                  year={cleanYear || undefined}
+                  runtimeMinutes={runtimeMinutes}
                 />
               </div>
             )}

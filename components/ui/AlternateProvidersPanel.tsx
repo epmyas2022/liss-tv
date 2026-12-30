@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Check, Layers, Play, RefreshCw, X } from "lucide-react";
+import { Check, Layers, Play, Plus, RefreshCw, X } from "lucide-react";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { Spinner } from "./Spinner";
@@ -20,6 +20,7 @@ export interface AlternateProvidersPanelProps {
   itemErrors: Record<string, string>;
   onSelect: (match: AlternateProviderMatch) => void;
   onRetrySearch?: () => void;
+  onOpenCustomSources?: () => void;
   onClose?: () => void;
 }
 
@@ -51,6 +52,7 @@ export function AlternateProvidersPanel({
   itemErrors,
   onSelect,
   onRetrySearch,
+  onOpenCustomSources,
   onClose,
 }: AlternateProvidersPanelProps) {
   // ── INLINE MODE (Player Error Screen): Compact cards with movie thumbnails ──
@@ -63,23 +65,42 @@ export function AlternateProvidersPanel({
               ? "Buscando en otros servidores..."
               : "Probar en otro servidor"}
           </span>
-          {onRetrySearch && !loading && (
-            <FocusElementProvider
-              className="rounded-lg"
-              strokeSize={0}
-              styleFocus={{ outline: "2px solid #e50914" }}
-              onEnterPress={onRetrySearch}
-            >
-              <button
-                type="button"
-                onClick={onRetrySearch}
-                className="text-xs text-gray-400 hover:text-white transition cursor-pointer inline-flex items-center gap-1"
+          <div className="flex items-center gap-3">
+            {onOpenCustomSources && (
+              <FocusElementProvider
+                className="rounded-lg"
+                strokeSize={0}
+                styleFocus={{ outline: "2px solid #e50914" }}
+                onEnterPress={onOpenCustomSources}
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>Actualizar</span>
-              </button>
-            </FocusElementProvider>
-          )}
+                <button
+                  type="button"
+                  onClick={onOpenCustomSources}
+                  className="text-xs text-[#e50914] hover:text-red-400 font-semibold transition cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Agregar fuente</span>
+                </button>
+              </FocusElementProvider>
+            )}
+            {onRetrySearch && !loading && (
+              <FocusElementProvider
+                className="rounded-lg"
+                strokeSize={0}
+                styleFocus={{ outline: "2px solid #e50914" }}
+                onEnterPress={onRetrySearch}
+              >
+                <button
+                  type="button"
+                  onClick={onRetrySearch}
+                  className="text-xs text-gray-400 hover:text-white transition cursor-pointer inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Actualizar</span>
+                </button>
+              </FocusElementProvider>
+            )}
+          </div>
         </div>
 
         {loading ? (
@@ -209,6 +230,24 @@ export function AlternateProvidersPanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {onOpenCustomSources && (
+            <FocusElementProvider
+              className="rounded-lg"
+              strokeSize={0}
+              styleFocus={{ outline: "2px solid #e50914" }}
+              onEnterPress={onOpenCustomSources}
+            >
+              <button
+                type="button"
+                onClick={onOpenCustomSources}
+                title="Agregar fuente"
+                className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#e50914]/15 hover:bg-[#e50914]/25 text-[#ff6b72] hover:text-white text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Fuente</span>
+              </button>
+            </FocusElementProvider>
+          )}
           {onRetrySearch && !loading && (
             <FocusElementProvider
               className="rounded-lg"

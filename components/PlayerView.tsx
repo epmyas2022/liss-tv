@@ -10,10 +10,12 @@ import {
   getMovieUrl,
   resolveAlternateStreamAction,
 } from "@/app/actions/movie";
+import { canManageCustomSourcesAction } from "@/app/actions/custom-sources";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import { type MediaPlayerInstance } from "@vidstack/react";
 import NextEpisode from "./ui/NextEpisode";
 import { AlternateProvidersPanel } from "./ui/AlternateProvidersPanel";
+import { CustomSourcesModal } from "./ui/CustomSourcesModal";
 import { useMovie } from "@/hooks/useMovie";
 import { useMovieStore } from "@/store/useMovieStore";
 import { Spinner } from "./ui/Spinner";
@@ -44,6 +46,24 @@ function extractPlaybackCoords(preview: MoviePreview | null): {
   return { season, episode };
 }
 
+function extractTmdbIdFromPreview(preview: MoviePreview | null): number | null {
+  if (!preview) return null;
+  const ctxId = preview.context?.tmdbId;
+  if (typeof ctxId === "number" && Number.isInteger(ctxId) && ctxId > 0) {
+    return ctxId;
+  }
+  if (typeof ctxId === "string" && /^\d+$/.test(ctxId.trim())) {
+    const parsed = Number.parseInt(ctxId.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  const match = preview.link?.match(/tmdb--(\d+)/i);
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10);
+    if (parsed > 0) return parsed;
+  }
+  return null;
+}
+
 const VideoPlayer = dynamic(() => import("@/components/VideoPlayer"), {
   ssr: false,
   loading: () => (
@@ -68,6 +88,8 @@ export function PlayerView() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [canManageCustomSources, setCanManageCustomSources] = useState(false);
+  const [isCustomSourcesOpen, setIsCustomSourcesOpen] = useState(false);
   const [altState, setAltState] = useState<{
     linkKey: string;
     alternatives: AlternateProviderMatch[];
@@ -114,6 +136,40 @@ export function PlayerView() {
       lastSavedTimeRef.current = moviePreview.startTime;
     }
   }, [moviePreview?.startTime]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void canManageCustomSourcesAction()
+      .then((res) => {
+        if (!cancelled && res.allowed) {
+          setCanManageCustomSources(true);
+        }
+      })
+      .catch(() => {
+        // Ignore auth check failures silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const previewTmdbId = extractTmdbIdFromPreview(moviePreview);
+  const previewCoords = extractPlaybackCoords(moviePreview);
+  const previewMediaType =
+    moviePreview?.context?.type === "serie" ||
+    moviePreview?.link?.includes("serie") ||
+    previewCoords.season !== undefined ||
+    previewCoords.episode !== undefined
+      ? "serie"
+      : "movie";
+  const previewYear =
+    typeof moviePreview?.context?.year === "string" && moviePreview.context.year.trim()
+      ? moviePreview.context.year.trim()
+      : undefined;
+  const openCustomSourcesHandler =
+    canManageCustomSources && previewTmdbId !== null
+      ? () => setIsCustomSourcesOpen(true)
+      : undefined;
 
   const THRESHOLD_PROGRESS_SECONDS = 180; //SEGUNDOS ANTES DE TERMINAR EL VIDEO
 
@@ -590,6 +646,7 @@ export function PlayerView() {
                 activeProvider={activeStreamProvider}
                 itemErrors={itemErrors}
                 onSelect={handleSelectAlternateProvider}
+                onOpenCustomSources={openCustomSourcesHandler}
                 onRetrySearch={() =>
                   moviePreview && void loadAlternativesForPreview(moviePreview, true)
                 }
@@ -597,6 +654,24 @@ export function PlayerView() {
             )}
           </div>
         </FocusContextProvider>
+
+        {canManageCustomSources && previewTmdbId !== null && moviePreview?.title && (
+          <CustomSourcesModal
+            open={isCustomSourcesOpen}
+            onClose={() => setIsCustomSourcesOpen(false)}
+            mediaType={previewMediaType}
+            tmdbId={previewTmdbId}
+            title={moviePreview.title}
+            year={previewYear}
+            initialSeason={previewCoords.season}
+            initialEpisode={previewCoords.episode}
+            onChanged={() => {
+              if (moviePreview) {
+                void loadAlternativesForPreview(moviePreview, true);
+              }
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -693,10 +768,29 @@ export function PlayerView() {
             activeProvider={activeStreamProvider}
             itemErrors={itemErrors}
             onSelect={handleSelectAlternateProvider}
+            onOpenCustomSources={openCustomSourcesHandler}
             onRetrySearch={() =>
               moviePreview && void loadAlternativesForPreview(moviePreview, true)
             }
             onClose={() => setAltState((prev) => ({ ...prev, isOpen: false }))}
+          />
+        )}
+
+        {canManageCustomSources && previewTmdbId !== null && moviePreview.title && (
+          <CustomSourcesModal
+            open={isCustomSourcesOpen}
+            onClose={() => setIsCustomSourcesOpen(false)}
+            mediaType={previewMediaType}
+            tmdbId={previewTmdbId}
+            title={moviePreview.title}
+            year={previewYear}
+            initialSeason={previewCoords.season}
+            initialEpisode={previewCoords.episode}
+            onChanged={() => {
+              if (moviePreview) {
+                void loadAlternativesForPreview(moviePreview, true);
+              }
+            }}
           />
         )}
       </FocusContextProvider>
