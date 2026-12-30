@@ -81,6 +81,24 @@ describe("Shared OkRuExtractor", () => {
       "https://vd482.okcdn.ru/video.m3u8?cmd=videoPlayerCdn&expires=123",
     ]);
     assert.equal(parsed1.mp4Url, "https://vd482.okcdn.ru/hd.mp4");
+    assert.equal(parsed1.maxQualityHeight, 720);
+    assert.deepEqual(parsed1.availableQualities, ["360p", "720p"]);
+
+    const fullHdMeta = {
+      movie: { title: "Movie 1080p", duration: 5400 },
+      videos: [
+        { name: "mobile", url: "https://vd1.okcdn.ru/144.mp4" },
+        { name: "sd", url: "https://vd1.okcdn.ru/480.mp4" },
+        { name: "full", url: "https://vd1.okcdn.ru/1080.mp4" },
+      ],
+    };
+    const fullOptions = JSON.stringify({
+      flashvars: { metadata: JSON.stringify(fullHdMeta) },
+    }).replace(/"/g, "&quot;");
+    const parsedFull = parseOkRuMetadataFromHtml(`<div data-options="${fullOptions}"></div>`);
+    assert.ok(parsedFull);
+    assert.equal(parsedFull.maxQualityHeight, 1080);
+    assert.deepEqual(parsedFull.availableQualities, ["144p", "480p", "1080p"]);
 
     const objectOptions = JSON.stringify({
       flashvars: { metadata: innerMeta },

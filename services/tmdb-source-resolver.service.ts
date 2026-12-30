@@ -345,10 +345,20 @@ function mapCustomSourcesToAlternatives(
 
   return records.map((record) => {
     const providerId = `custom:${record.id}`;
+    const baseLabel = record.label || `${record.hostName} · ${record.language}`;
+    const qualityTag =
+      typeof record.maxQualityHeight === "number" && record.maxQualityHeight > 0
+        ? `${record.maxQualityHeight}p`
+        : null;
+    const hasQualityAlready =
+      qualityTag !== null && new RegExp(`\\b${qualityTag}\\b`, "i").test(baseLabel);
+    const displayTitle =
+      qualityTag && !hasQualityAlready ? `${qualityTag} · ${baseLabel}` : baseLabel;
+
     return {
       provider: providerId,
       providerName: `Mi fuente · ${record.hostName}`,
-      title: record.label || `${record.hostName} · ${record.language}`,
+      title: displayTitle,
       link: record.sourceUrl,
       image: resolvedImage,
       year: target.year ?? null,
@@ -358,6 +368,7 @@ function mapCustomSourcesToAlternatives(
         customSourceId: record.id,
         hostName: record.hostName,
         language: record.language,
+        ...(qualityTag ? { quality: qualityTag } : {}),
         type: target.type,
         ...(typeof target.tmdbId === "number" && target.tmdbId > 0
           ? { tmdbId: target.tmdbId }

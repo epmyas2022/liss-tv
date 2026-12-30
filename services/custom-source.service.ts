@@ -21,8 +21,12 @@ import {
 import { getCustomSourceById } from "./custom-source.store";
 
 const MAX_REDIRECT_HOPS = 3;
+const QUALITY_MANIFEST_TIMEOUT_MS = 4_000;
 const DIRECT_HLS_PATH_REGEX = /\.m3u8(?:$|\?)/i;
 const DIRECT_MP4_PATH_REGEX = /\.(?:mp4|webm|mkv)(?:$|\?)/i;
+const HLS_RESOLUTION_REGEX = /RESOLUTION=(\d+)x(\d+)/i;
+const QUALITY_PROBE_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 const HOSTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   okru: "OK.ru",
@@ -53,6 +57,14 @@ export interface ValidatedCustomSource {
   mediaType: HosterMediaType;
   videoTitle: string;
   durationSeconds: number | null;
+  maxQualityHeight: number | null;
+  availableQualities: string[];
+}
+
+export interface CustomSourcePreview extends ValidatedCustomSource {
+  streamUrl: string;
+  referer: string;
+  okRuEmbedUrl: string | null;
 }
 
 export interface CustomSourceServiceDeps {
@@ -69,6 +81,76 @@ interface ResolvedPlayableCandidate {
   hostName: string;
   videoTitle: string;
   durationSeconds: number | null;
+  maxQualityHeight: number | null;
+  availableQualities: string[];
+}
+
+function classifyResolutionTier(width: number, height: number): number {
+  if (width >= 3800 || height >= 2160) return 2160;
+  if (width >= 2500 || height >= 1440) return 1440;
+  if (width >= 1800 || height >= 1080) return 1080;
+  if (width >= 1200 || height >= 720) return 720;
+  if (width >= 800 || height >= 480) return 480;
+  if (width >= 600 || height >= 360) return 360;
+  if (width >= 400 || height >= 240) return 240;
+  return 144;
+}
+
+export function parseHlsMasterQualities(manifestText: string): {
+  maxQualityHeight: number | null;
+  availableQualities: string[];
+} {
+  if (!manifestText || !manifestText.includes("#EXT-X-STREAM-INF")) {
+    return { maxQualityHeight: null, availableQualities: [] };
+  }
+
+  const tiers = new Set<number>();
+  for (const rawLine of manifestText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+    const match = line.match(HLS_RESOLUTION_REGEX);
+    if (!match) continue;
+    const width = Number.parseInt(match[1], 10);
+    const height = Number.parseInt(match[2], 10);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      continue;
+    }
+    tiers.add(classifyResolutionTier(width, height));
+  }
+
+  if (tiers.size === 0) {
+    return { maxQualityHeight: null, availableQualities: [] };
+  }
+
+  const sorted = Array.from(tiers).sort((a, b) => a - b);
+  return {
+    maxQualityHeight: sorted[sorted.length - 1],
+    availableQualities: sorted.map((h) => `${h}p`),
+  };
+}
+
+async function detectHlsMasterQualities(
+  streamUrl: string,
+  referer: string,
+  safeFetch: typeof fetch,
+): Promise<{ maxQualityHeight: number | null; availableQualities: string[] }> {
+  try {
+    const res = await safeFetch(streamUrl, {
+      headers: {
+        "User-Agent": QUALITY_PROBE_USER_AGENT,
+        ...(referer ? { Referer: referer } : {}),
+      },
+      signal: AbortSignal.timeout(QUALITY_MANIFEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { maxQualityHeight: null, availableQualities: [] };
+    }
+    const text = await res.text();
+    return parseHlsMasterQualities(text);
+  } catch {
+    return { maxQualityHeight: null, availableQualities: [] };
+  }
 }
 
 function formatHosterDisplayName(extractorName: string): string {
@@ -223,7 +305,9 @@ async function probeStreamUrl(
 async function probeAndResolveNormalizedUrl(
   normalizedUrl: string,
   deps: CustomSourceServiceDeps,
+  options: { detectQuality?: boolean } = {},
 ): Promise<ResolvedPlayableCandidate> {
+  const shouldDetectQuality = options.detectQuality ?? true;
   const safeFetch = createSafePublicFetch(deps.fetchFn ?? fetch, deps.dnsLookup);
 
   const okRu = normalizeOkRuUrl(normalizedUrl);
@@ -245,13 +329,25 @@ async function probeAndResolveNormalizedUrl(
         safeFetch,
       );
       if (probe.healthy) {
+        const effectiveReferer = probe.effectiveReferer || OKRU_REFERER;
+        const qualities =
+          metadata.maxQualityHeight !== null
+            ? {
+                maxQualityHeight: metadata.maxQualityHeight,
+                availableQualities: metadata.availableQualities,
+              }
+            : shouldDetectQuality
+              ? await detectHlsMasterQualities(hlsUrl, effectiveReferer, safeFetch)
+              : { maxQualityHeight: null, availableQualities: [] };
         return {
           streamUrl: hlsUrl,
           mediaType: "hls",
-          referer: probe.effectiveReferer || OKRU_REFERER,
+          referer: effectiveReferer,
           hostName: "OK.ru",
           videoTitle: metadata.title,
           durationSeconds: metadata.durationSeconds,
+          maxQualityHeight: qualities.maxQualityHeight,
+          availableQualities: qualities.availableQualities,
         };
       }
     }
@@ -272,6 +368,8 @@ async function probeAndResolveNormalizedUrl(
           hostName: "OK.ru",
           videoTitle: metadata.title,
           durationSeconds: metadata.durationSeconds,
+          maxQualityHeight: metadata.maxQualityHeight,
+          availableQualities: metadata.availableQualities,
         };
       }
     }
@@ -308,13 +406,20 @@ async function probeAndResolveNormalizedUrl(
         safeFetch,
       );
       if (probe.healthy) {
+        const effectiveReferer = probe.effectiveReferer || referer;
+        const qualities =
+          shouldDetectQuality && mediaType === "hls"
+            ? await detectHlsMasterQualities(candidateUrl, effectiveReferer, safeFetch)
+            : { maxQualityHeight: null, availableQualities: [] };
         return {
           streamUrl: candidateUrl,
           mediaType,
-          referer: probe.effectiveReferer || referer,
+          referer: effectiveReferer,
           hostName: formatHosterDisplayName(extractor.name),
           videoTitle: "",
           durationSeconds: null,
+          maxQualityHeight: qualities.maxQualityHeight,
+          availableQualities: qualities.availableQualities,
         };
       }
     }
@@ -342,13 +447,21 @@ async function probeAndResolveNormalizedUrl(
       );
     }
 
+    const effectiveReferer = probe.effectiveReferer || referer;
+    const qualities =
+      shouldDetectQuality && directMediaType === "hls"
+        ? await detectHlsMasterQualities(normalizedUrl, effectiveReferer, safeFetch)
+        : { maxQualityHeight: null, availableQualities: [] };
+
     return {
       streamUrl: normalizedUrl,
       mediaType: directMediaType,
-      referer: probe.effectiveReferer || referer,
+      referer: effectiveReferer,
       hostName: "Directo",
       videoTitle: "",
       durationSeconds: null,
+      maxQualityHeight: qualities.maxQualityHeight,
+      availableQualities: qualities.availableQualities,
     };
   }
 
@@ -356,6 +469,12 @@ async function probeAndResolveNormalizedUrl(
     "Servidor no soportado. Pega un enlace o <iframe> de OK.ru, Vidara, VOE, StreamWish, Doodstream, VidHide, Fastream, Dropload, SuperVideo, Vimeos o una URL directa .m3u8/.mp4.",
     400,
   );
+}
+
+function buildProxiedStreamUrl(resolved: ResolvedPlayableCandidate): string {
+  return resolved.mediaType === "mp4"
+    ? formatDirectVideoProxyUrl(resolved.streamUrl, resolved.referer)
+    : formatM3u8ProxyUrl(resolved.streamUrl, resolved.referer, false);
 }
 
 export async function validateAndProbeCustomSource(
@@ -382,6 +501,40 @@ export async function validateAndProbeCustomSource(
     mediaType: resolved.mediaType,
     videoTitle: resolved.videoTitle,
     durationSeconds: resolved.durationSeconds,
+    maxQualityHeight: resolved.maxQualityHeight,
+    availableQualities: resolved.availableQualities,
+  };
+}
+
+export async function previewCustomSourceInput(
+  rawInput: string,
+  deps: CustomSourceServiceDeps = {},
+): Promise<CustomSourcePreview> {
+  const extractedUrl = extractInputUrl(rawInput);
+  if (!extractedUrl) {
+    throw new CustomSourceError(
+      "Pega una URL válida o un código <iframe>.",
+      400,
+    );
+  }
+
+  const okRu = normalizeOkRuUrl(extractedUrl);
+  const canonicalUrl = okRu ? okRu.embedUrl : extractedUrl;
+
+  await assertPublicSourceUrl(canonicalUrl, deps.dnsLookup);
+
+  const resolved = await probeAndResolveNormalizedUrl(canonicalUrl, deps);
+  return {
+    normalizedUrl: canonicalUrl,
+    hostName: resolved.hostName,
+    mediaType: resolved.mediaType,
+    videoTitle: resolved.videoTitle,
+    durationSeconds: resolved.durationSeconds,
+    maxQualityHeight: resolved.maxQualityHeight,
+    availableQualities: resolved.availableQualities,
+    streamUrl: buildProxiedStreamUrl(resolved),
+    referer: resolved.referer,
+    okRuEmbedUrl: okRu ? okRu.embedUrl : null,
   };
 }
 
@@ -401,14 +554,11 @@ export async function resolveCustomSourceStream(
 
   await assertPublicSourceUrl(record.sourceUrl, deps.dnsLookup);
 
-  const resolved = await probeAndResolveNormalizedUrl(record.sourceUrl, deps);
-  const proxiedUrl =
-    resolved.mediaType === "mp4"
-      ? formatDirectVideoProxyUrl(resolved.streamUrl, resolved.referer)
-      : formatM3u8ProxyUrl(resolved.streamUrl, resolved.referer, false);
-
+  const resolved = await probeAndResolveNormalizedUrl(record.sourceUrl, deps, {
+    detectQuality: false,
+  });
   return {
-    url: proxiedUrl,
+    url: buildProxiedStreamUrl(resolved),
     directSegments: false,
     referer: resolved.referer,
   };

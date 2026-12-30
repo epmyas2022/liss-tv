@@ -1104,6 +1104,11 @@ describe("TMDB source cache & resolver", () => {
             label: "OK.ru · Latino",
             videoTitle: "Jumanji 1995",
             durationSeconds: 6200,
+            maxQualityHeight: 720,
+            availableQualities: ["480p", "720p"],
+            mediaTitle: "Jumanji",
+            mediaYear: "1995",
+            posterUrl: "",
             createdBy: "admin@liss.tv",
             createdAt: 1000,
           },
@@ -1184,6 +1189,11 @@ describe("TMDB source cache & resolver", () => {
             label: "OK.ru · Latino",
             videoTitle: "Jumanji 1995",
             durationSeconds: 6200,
+            maxQualityHeight: 720,
+            availableQualities: ["480p", "720p"],
+            mediaTitle: "Jumanji",
+            mediaYear: "1995",
+            posterUrl: "",
             createdBy: "admin@liss.tv",
             createdAt: 1000,
           },
@@ -1193,7 +1203,7 @@ describe("TMDB source cache & resolver", () => {
 
     assert.equal(sources[0].provider, "custom:custom-okru-1");
     assert.equal(sources[0].providerName, "Mi fuente · OK.ru");
-    assert.equal(sources[0].title, "OK.ru · Latino");
+    assert.equal(sources[0].title, "720p · OK.ru · Latino");
     assert.equal(sources[0].image, "https://image.tmdb.org/t/p/w500/jumanji.jpg");
     assert.equal(sources[0].context?.tmdbId, 8844);
     assert.equal(sources[0].context?.year, "1995");

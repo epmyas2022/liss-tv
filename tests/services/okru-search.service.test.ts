@@ -174,4 +174,66 @@ describe("okru-search.service", () => {
     assert.deepEqual(result.suggestions, []);
     assert.ok(result.warning && result.warning.length > 10);
   });
+
+  it("includes maxQualityHeight and availableQualities and ranks 1080p above 360p for equal duration", async () => {
+    const ddgHtml = `
+      <a href="https://ok.ru/video/5555555555551">Low copy</a>
+      <a href="https://ok.ru/video/5555555555552">HD copy</a>
+    `;
+
+    const buildWithVideos = (title: string, videos: { name: string; url: string }[]) => {
+      const encoded = JSON.stringify({
+        flashvars: {
+          metadata: JSON.stringify({
+            movie: { title, duration: 5580 },
+            hlsManifestUrl: "https://vd1.okcdn.ru/video.m3u8",
+            videos,
+          }),
+        },
+      }).replace(/"/g, "&quot;");
+      return `<div data-options="${encoded}"></div>`;
+    };
+
+    const mockFetch = (async (input: URL | RequestInfo) => {
+      const url = String(input);
+      if (url.startsWith("https://html.duckduckgo.com/html/")) {
+        return new Response(ddgHtml, { status: 200 });
+      }
+      if (url.includes("5555555555551")) {
+        return new Response(
+          buildWithVideos("El diario de un chico en apuros (2010) Latino", [
+            { name: "low", url: "https://vd1.okcdn.ru/360.mp4" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("5555555555552")) {
+        return new Response(
+          buildWithVideos("El diario de un chico en apuros (2010) Latino", [
+            { name: "sd", url: "https://vd2.okcdn.ru/480.mp4" },
+            { name: "full", url: "https://vd2.okcdn.ru/1080.mp4" },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const result = await searchOkRuSuggestions(
+      {
+        title: "El diario de un chico en apuros",
+        year: "2010",
+        mediaType: "movie",
+        runtimeMinutes: 94,
+      },
+      { fetchFn: mockFetch },
+    );
+
+    assert.equal(result.suggestions.length, 2);
+    assert.equal(result.suggestions[0].videoId, "5555555555552");
+    assert.equal(result.suggestions[0].maxQualityHeight, 1080);
+    assert.deepEqual(result.suggestions[0].availableQualities, ["480p", "1080p"]);
+    assert.equal(result.suggestions[1].videoId, "5555555555551");
+    assert.equal(result.suggestions[1].maxQualityHeight, 360);
+  });
 });

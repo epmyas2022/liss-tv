@@ -33,6 +33,8 @@ export interface OkRuSuggestion {
   title: string;
   durationSeconds: number | null;
   hasHls: boolean;
+  maxQualityHeight: number | null;
+  availableQualities: string[];
 }
 
 export interface SearchOkRuInput {
@@ -161,6 +163,18 @@ function scoreSuggestion(
     score += 10;
   }
 
+  if (meta.maxQualityHeight !== null) {
+    if (meta.maxQualityHeight >= 1080) {
+      score += 20;
+    } else if (meta.maxQualityHeight >= 720) {
+      score += 12;
+    } else if (meta.maxQualityHeight >= 480) {
+      score += 4;
+    } else if (meta.maxQualityHeight <= 360) {
+      score -= 15;
+    }
+  }
+
   const minExpectedSeconds =
     input.mediaType === "movie"
       ? MIN_MOVIE_DURATION_SECONDS
@@ -276,6 +290,8 @@ export async function searchOkRuSuggestions(
         title: meta.title || `OK.ru #${meta.videoId}`,
         durationSeconds: meta.durationSeconds,
         hasHls,
+        maxQualityHeight: meta.maxQualityHeight,
+        availableQualities: meta.availableQualities,
       },
       score: scoreSuggestion(meta, input),
     });

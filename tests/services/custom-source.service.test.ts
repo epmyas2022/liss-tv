@@ -5,6 +5,8 @@ import { upsertCustomSource } from "@/services/custom-source.store";
 import {
   CustomSourceError,
   extractInputUrl,
+  parseHlsMasterQualities,
+  previewCustomSourceInput,
   resolveCustomSourceStream,
   validateAndProbeCustomSource,
 } from "@/services/custom-source.service";
@@ -82,6 +84,7 @@ describe("custom-source.service", () => {
         title: "El diario de un chico en apuros (2010) Latino",
         duration: 5580,
         hlsManifestUrl: "https://vd41.okcdn.ru/video.m3u8?expires=1799000000",
+        mp4Url: "https://vd41.okcdn.ru/720.mp4",
       });
 
       const fetchedUrls: string[] = [];
@@ -182,6 +185,7 @@ describe("custom-source.service", () => {
       const m3u8Result = await validateAndProbeCustomSource(
         "https://cdn.example.com/streams/video.m3u8?token=abc",
         {
+          fetchFn: (async () => new Response("#EXTM3U\n", { status: 200 })) as typeof fetch,
           dnsLookup: PUBLIC_DNS,
           healthChecker: async () => ({
             status: "healthy",
@@ -284,6 +288,105 @@ describe("custom-source.service", () => {
       );
 
       assert.equal(healthCheckerCalled, false);
+    });
+
+    it("parses standard and cinema widescreen HLS master playlist qualities", () => {
+      const manifest = [
+        "#EXTM3U",
+        "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+        "low.m3u8",
+        "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x534",
+        "hd-cinema.m3u8",
+        "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x800",
+        "fhd-cinema.m3u8",
+        "#EXT-X-STREAM-INF:BANDWIDTH=5200000,RESOLUTION=1920x1080",
+        "fhd-dup.m3u8",
+      ].join("\n");
+
+      const parsed = parseHlsMasterQualities(manifest);
+      assert.equal(parsed.maxQualityHeight, 1080);
+      assert.deepEqual(parsed.availableQualities, ["360p", "720p", "1080p"]);
+    });
+
+    it("extracts maxQualityHeight from a direct HLS master playlist during validateAndProbeCustomSource", async () => {
+      const master = [
+        "#EXTM3U",
+        "#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720",
+        "https://cdn.example.com/streams/720.m3u8",
+      ].join("\n");
+
+      const mockFetch = (async (input: URL | RequestInfo) => {
+        const url = String(input);
+        if (url === "https://cdn.example.com/streams/master.m3u8") {
+          return new Response(master, {
+            status: 200,
+            headers: { "content-type": "application/vnd.apple.mpegurl" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      const validated = await validateAndProbeCustomSource(
+        "https://cdn.example.com/streams/master.m3u8",
+        {
+          fetchFn: mockFetch,
+          dnsLookup: PUBLIC_DNS,
+          healthChecker: async () => ({
+            status: "healthy",
+            effectiveReferer: "https://cdn.example.com/",
+          }),
+        },
+      );
+
+      assert.equal(validated.maxQualityHeight, 720);
+      assert.deepEqual(validated.availableQualities, ["720p"]);
+    });
+
+    it("previewCustomSourceInput returns proxied streamUrl, okRuEmbedUrl, and qualities while enforcing SSRF", async () => {
+      const metadata = {
+        movie: { title: "El diario (2010)", duration: 5580 },
+        hlsManifestUrl: "https://vd41.okcdn.ru/video.m3u8?expires=1800000000",
+        videos: [
+          { name: "sd", url: "https://vd41.okcdn.ru/480.mp4" },
+          { name: "hd", url: "https://vd41.okcdn.ru/720.mp4" },
+          { name: "full", url: "https://vd41.okcdn.ru/1080.mp4" },
+        ],
+      };
+      const encoded = JSON.stringify({
+        flashvars: { metadata: JSON.stringify(metadata) },
+      }).replace(/"/g, "&quot;");
+
+      const mockFetch = (async () =>
+        new Response(`<div data-options="${encoded}"></div>`, {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch;
+
+      const preview = await previewCustomSourceInput(
+        "https://ok.ru/video/4736989530741?fromTime=41",
+        {
+          fetchFn: mockFetch,
+          dnsLookup: PUBLIC_DNS,
+          healthChecker: async (_url, referer) => ({
+            status: "healthy",
+            effectiveReferer: referer,
+          }),
+        },
+      );
+
+      assert.equal(preview.normalizedUrl, "https://ok.ru/videoembed/4736989530741");
+      assert.equal(preview.okRuEmbedUrl, "https://ok.ru/videoembed/4736989530741");
+      assert.ok(preview.streamUrl.startsWith("/api/video/m3u8?"));
+      assert.equal(preview.maxQualityHeight, 1080);
+      assert.deepEqual(preview.availableQualities, ["480p", "720p", "1080p"]);
+
+      await assert.rejects(
+        () =>
+          previewCustomSourceInput("http://127.0.0.1:8090/internal.m3u8", {
+            dnsLookup: PUBLIC_DNS,
+          }),
+        (err: unknown) => err instanceof CustomSourceError && err.statusCode === 400,
+      );
     });
   });
 

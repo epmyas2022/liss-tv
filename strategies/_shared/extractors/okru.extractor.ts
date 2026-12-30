@@ -17,6 +17,17 @@ const OKRU_QUALITY_RANK: Readonly<Record<string, number>> = {
   ultra: 8,
 };
 
+const OKRU_QUALITY_HEIGHT: Readonly<Record<string, number>> = {
+  mobile: 144,
+  lowest: 240,
+  low: 360,
+  sd: 480,
+  hd: 720,
+  full: 1080,
+  quad: 1440,
+  ultra: 2160,
+};
+
 interface OkRuVideoEntry {
   name?: unknown;
   url?: unknown;
@@ -42,6 +53,8 @@ export interface OkRuVideoMetadata {
   durationSeconds: number | null;
   hlsUrls: string[];
   mp4Url: string | null;
+  maxQualityHeight: number | null;
+  availableQualities: string[];
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -129,6 +142,38 @@ function pickBestOkRuMp4Url(videos: unknown): string | null {
   return bestUrl;
 }
 
+function extractOkRuQualities(videos: unknown): {
+  maxQualityHeight: number | null;
+  availableQualities: string[];
+} {
+  if (!Array.isArray(videos) || videos.length === 0) {
+    return { maxQualityHeight: null, availableQualities: [] };
+  }
+
+  const heights = new Set<number>();
+  for (const rawEntry of videos) {
+    const entry = rawEntry as OkRuVideoEntry | null;
+    const rawUrl = typeof entry?.url === "string" ? entry.url.trim() : "";
+    if (!/^https?:\/\//i.test(rawUrl) || isDeadCdn(rawUrl)) continue;
+
+    const qualityName = typeof entry?.name === "string" ? entry.name.trim().toLowerCase() : "";
+    const height = OKRU_QUALITY_HEIGHT[qualityName];
+    if (height !== undefined) {
+      heights.add(height);
+    }
+  }
+
+  if (heights.size === 0) {
+    return { maxQualityHeight: null, availableQualities: [] };
+  }
+
+  const sorted = Array.from(heights).sort((a, b) => a - b);
+  return {
+    maxQualityHeight: sorted[sorted.length - 1],
+    availableQualities: sorted.map((h) => `${h}p`),
+  };
+}
+
 function parseDurationSeconds(raw: unknown): number | null {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
     return Math.round(raw);
@@ -170,6 +215,7 @@ export function parseOkRuMetadataFromHtml(
     }
 
     const mp4Url = pickBestOkRuMp4Url(meta.videos);
+    const { maxQualityHeight, availableQualities } = extractOkRuQualities(meta.videos);
     const title = typeof meta.movie?.title === "string" ? meta.movie.title.trim() : "";
     const durationSeconds = parseDurationSeconds(meta.movie?.duration);
 
@@ -180,6 +226,8 @@ export function parseOkRuMetadataFromHtml(
       durationSeconds,
       hlsUrls,
       mp4Url,
+      maxQualityHeight,
+      availableQualities,
     };
   } catch {
     return null;
