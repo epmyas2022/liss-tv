@@ -1054,4 +1054,149 @@ describe("TMDB source cache & resolver", () => {
     assert.ok(result.alternatives.some((a) => a.provider === "poseidonhd"));
     assert.ok(result.alternatives.some((a) => a.provider === "stremio:notorrent:1"));
   });
+
+  it("prioritizes saved custom sources first in resolveTmdbStream without calling local scrapers", async () => {
+    let localGetUrlCalled = false;
+    const localDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-1--jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        localGetUrlCalled = true;
+        return { url: "/local-stream.m3u8" };
+      },
+    };
+
+    const resolved = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => localDriver,
+        listCustomSources: () => [
+          {
+            id: "custom-okru-1",
+            mediaType: "movie",
+            tmdbId: 8844,
+            season: 0,
+            episode: 0,
+            sourceUrl: "https://ok.ru/videoembed/4736989530741",
+            hostName: "OK.ru",
+            language: "Latino",
+            label: "OK.ru · Latino",
+            videoTitle: "Jumanji 1995",
+            durationSeconds: 6200,
+            createdBy: "admin@liss.tv",
+            createdAt: 1000,
+          },
+        ],
+        resolveCustomSource: async (sourceId) => {
+          assert.equal(sourceId, "custom-okru-1");
+          return {
+            url: "/api/video/m3u8?url=https%3A%2F%2Fvd1.okcdn.ru%2Fjumanji.m3u8&referer=https%3A%2F%2Fok.ru%2F",
+            directSegments: false,
+            referer: "https://ok.ru/",
+          };
+        },
+      },
+    );
+
+    assert.equal(localGetUrlCalled, false);
+    assert.ok(resolved.url?.includes("okcdn.ru"));
+  });
+
+  it("prepends custom:<id> alternatives at index 0 with poster image without persisting into 24h cache", async () => {
+    const cachedWrites: { key: string; providers: string[] }[] = [];
+    const cache = {
+      get: () => null,
+      set: (key: string, sources: NonNullable<ReturnType<typeof getCachedTmdbSources>>) => {
+        cachedWrites.push({ key, providers: sources.map((s) => s.provider) });
+      },
+    };
+
+    const poseidonDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-1--jumanji",
+              image: "https://img.test/jumanji.jpg",
+              rating: "8.0",
+              year: "1995",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return {};
+      },
+    };
+
+    const sources = await resolveTmdbSources(
+      {
+        type: "movie",
+        tmdbId: 8844,
+        title: "Jumanji",
+        year: "1995",
+        image: "https://image.tmdb.org/t/p/w500/jumanji.jpg",
+        includeStremio: false,
+      },
+      {
+        cache,
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => poseidonDriver,
+        listCustomSources: () => [
+          {
+            id: "custom-okru-1",
+            mediaType: "movie",
+            tmdbId: 8844,
+            season: 0,
+            episode: 0,
+            sourceUrl: "https://ok.ru/videoembed/4736989530741",
+            hostName: "OK.ru",
+            language: "Latino",
+            label: "OK.ru · Latino",
+            videoTitle: "Jumanji 1995",
+            durationSeconds: 6200,
+            createdBy: "admin@liss.tv",
+            createdAt: 1000,
+          },
+        ],
+      },
+    );
+
+    assert.equal(sources[0].provider, "custom:custom-okru-1");
+    assert.equal(sources[0].providerName, "Mi fuente · OK.ru");
+    assert.equal(sources[0].title, "OK.ru · Latino");
+    assert.equal(sources[0].image, "https://image.tmdb.org/t/p/w500/jumanji.jpg");
+    assert.equal(sources[1].provider, "poseidonhd");
+    assert.equal(cachedWrites.length, 1);
+    assert.ok(!cachedWrites[0].providers.some((p) => p.startsWith("custom:")));
+  });
 });

@@ -12,6 +12,10 @@ import {
   TMDB_PROVIDER_ID,
 } from "@/services/tmdb.service";
 import {
+  CustomSourceError,
+  resolveCustomSourceStream,
+} from "@/services/custom-source.service";
+import {
   resolveTmdbStream,
   TmdbNoPlayableSourceError,
 } from "@/services/tmdb-source-resolver.service";
@@ -41,6 +45,7 @@ export { buildProviderInfoList };
 export interface V1CatalogDeps {
   getAvailableProviders?: () => { id: string; name: string }[];
   resolveDriver?: (providerId?: string) => MovieDriver;
+  resolveCustomSource?: (sourceId: string) => Promise<Url>;
   getStored?: typeof get;
   getAnyStored?: typeof getAny;
   findProviderByLink?: typeof findProviderBySlugOrLink;
@@ -50,7 +55,7 @@ export interface V1CatalogDeps {
   streamRetryDelayMs?: number;
 }
 
-function getDefaultDeps(): Required<V1CatalogDeps> {
+function getDefaultDeps(): Required<Omit<V1CatalogDeps, "resolveCustomSource">> {
   return {
     getAvailableProviders: () => DriverRegistry.getAvailableProviders(),
     resolveDriver: (providerId?: string) => DriverRegistry.resolveDriverForContent(providerId),
@@ -523,6 +528,54 @@ export async function getStreamPayload(
   },
   deps: V1CatalogDeps = {},
 ): Promise<V1StreamResponse> {
+  const explicitProviderHint =
+    asNonEmptyString(input.provider) ??
+    asNonEmptyString(input.params?.provider) ??
+    asNonEmptyString(input.detailContext?.provider);
+
+  if (explicitProviderHint?.startsWith("custom:")) {
+    const sourceId = explicitProviderHint.slice("custom:".length).trim();
+    const resolveCustom = deps.resolveCustomSource ?? resolveCustomSourceStream;
+    try {
+      const streamResult = await executeWithTimeout(
+        resolveCustom(sourceId),
+        deps.streamTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS,
+        new V1ApiError(504, "UPSTREAM_ERROR", "Tiempo agotado al obtener el video"),
+      );
+      const primaryUrl = asNonEmptyString(streamResult.url);
+      if (!primaryUrl) {
+        throw new V1ApiError(
+          422,
+          "STREAM_UNAVAILABLE",
+          "No se pudo resolver ninguna fuente reproducible",
+        );
+      }
+      return {
+        url: primaryUrl,
+        fallbackUrl: asNonEmptyString(streamResult.fallbackUrl) ?? null,
+        headers: streamResult.headers ?? {},
+        directSegments: Boolean(streamResult.directSegments),
+        referer: asNonEmptyString(streamResult.referer) ?? null,
+      };
+    } catch (err) {
+      if (err instanceof V1ApiError) throw err;
+      if (err instanceof CustomSourceError) {
+        if (err.statusCode === 404) {
+          throw new V1ApiError(404, "NOT_FOUND", err.message);
+        }
+        if (err.statusCode === 400) {
+          throw new V1ApiError(400, "INVALID_REQUEST", err.message);
+        }
+        throw new V1ApiError(422, "STREAM_UNAVAILABLE", err.message);
+      }
+      throw new V1ApiError(
+        422,
+        "STREAM_UNAVAILABLE",
+        err instanceof Error ? err.message : "No se pudo resolver la fuente personalizada",
+      );
+    }
+  }
+
   const tmdbTarget = parseTmdbLink(input.link);
   if (tmdbTarget && !deps.resolveDriver && isTmdbConfigured()) {
     const hashMatch = input.link.match(/#s(\d+)-e(\d+)/i);
@@ -582,11 +635,6 @@ export async function getStreamPayload(
 
   const resolved = { ...getDefaultDeps(), ...deps };
   const providers = buildProviderInfoList(resolved.getAvailableProviders());
-
-  const explicitProviderHint =
-    asNonEmptyString(input.provider) ??
-    asNonEmptyString(input.params?.provider) ??
-    asNonEmptyString(input.detailContext?.provider);
 
   if (explicitProviderHint?.startsWith("stremio:")) {
     let streamResult: Url;

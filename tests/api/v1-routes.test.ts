@@ -1228,3 +1228,96 @@ test("GET /api/v1/alternatives includes healthy Stremio HTTP addon streams when 
     }
   }
 });
+
+test("POST /api/v1/stream resolves custom:<id> from SQLite and returns 404 NOT_FOUND for unknown custom IDs", async () => {
+  const { upsertCustomSource, deleteCustomSource } = await import(
+    "../../services/custom-source.store.ts"
+  );
+
+  const created = upsertCustomSource({
+    mediaType: "movie",
+    tmdbId: 9999991,
+    sourceUrl: "https://ok.ru/videoembed/4736989530741",
+    hostName: "OK.ru",
+    language: "Latino",
+    label: "OK.ru · Latino",
+    videoTitle: "Test Movie",
+    durationSeconds: 5400,
+    createdBy: "admin@liss.tv",
+  });
+
+  clearPbAuthCache();
+  const originalFetch = globalThis.fetch;
+  const freshHls = "https://vd77.okcdn.ru/video.m3u8?expires=1800000000";
+  const okEmbedHtml = `<div data-options="${JSON.stringify({
+    flashvars: {
+      metadata: JSON.stringify({
+        movie: { title: "Test Movie", duration: 5400 },
+        hlsManifestUrl: freshHls,
+        videos: [],
+      }),
+    },
+  }).replace(/"/g, "&quot;")}"></div>`;
+
+  globalThis.fetch = (async (input: URL | RequestInfo) => {
+    const url = String(input);
+    if (url.includes("/api/collections/users/auth-refresh")) {
+      return new Response(JSON.stringify({ token: "refreshed" }), { status: 200 });
+    }
+    if (url === "https://ok.ru/videoembed/4736989530741") {
+      return new Response(okEmbedHtml, {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }
+    if (url === freshHls) {
+      return new Response("#EXTM3U\n#EXTINF:10.0,\nseg1.ts\n", {
+        status: 200,
+        headers: { "content-type": "application/x-mpegURL" },
+      });
+    }
+    if (url === "https://vd77.okcdn.ru/seg1.ts") {
+      const ts = new Uint8Array(376);
+      ts[0] = 0x47;
+      ts[188] = 0x47;
+      return new Response(ts, { status: 200, headers: { "content-type": "video/MP2T" } });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    // Unknown / deleted custom source -> 404 NOT_FOUND (must never trust client link)
+    const missingRes = await postStreamRoute(
+      new NextRequest("http://localhost:3000/api/v1/stream", {
+        method: "POST",
+        headers: buildAuthHeaders("tok_custom_missing", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          link: "https://evil.example/payload.m3u8",
+          provider: "custom:missing-id-xyz",
+        }),
+      }),
+    );
+    assert.equal(missingRes.status, 404);
+    assert.equal((await missingRes.json()).error.code, "NOT_FOUND");
+
+    // Existing saved custom source -> 200 with freshly extracted proxied URL
+    const okRes = await postStreamRoute(
+      new NextRequest("http://localhost:3000/api/v1/stream", {
+        method: "POST",
+        headers: buildAuthHeaders("tok_custom_ok", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          link: "https://ignored-client-link.example/",
+          provider: `custom:${created.id}`,
+        }),
+      }),
+    );
+    assert.equal(okRes.status, 200);
+    const body = (await okRes.json()) as { url: string; referer: string | null };
+    assert.ok(body.url.startsWith("/api/video/m3u8?"));
+    assert.ok(body.url.includes(encodeURIComponent(freshHls)));
+    assert.equal(body.referer, "https://ok.ru/");
+  } finally {
+    globalThis.fetch = originalFetch;
+    deleteCustomSource(created.id);
+  }
+});

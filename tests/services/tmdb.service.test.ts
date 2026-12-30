@@ -275,4 +275,33 @@ describe("TMDB service", () => {
     assert.equal(ep.context?.originalTitle, "Dexter");
     assert.deepEqual(ep.context?.alternativeTitles, ["Dexter (US)"]);
   });
+
+  it("extracts both en-US and es-ES distinct translation titles capped at 2", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: 33217,
+          title: "El diario de un chico en apuros",
+          original_title: "Diary of a Wimpy Kid",
+          overview: "Greg Heffley...",
+          release_date: "2010-03-19",
+          external_ids: { imdb_id: "tt1196141" },
+          translations: {
+            translations: [
+              { iso_639_1: "es", iso_3166_1: "ES", data: { title: "El diario de Greg" } },
+              { iso_639_1: "en", iso_3166_1: "US", data: { title: "Diary of a Wimpy Kid" } },
+              { iso_639_1: "en", iso_3166_1: "GB", data: { title: "Wimpy Kid UK" } },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+
+    const detail = await getTmdbDetail("movie", 33217, {
+      fetchFn: mockFetch,
+      token: "fake-token",
+    });
+
+    assert.deepEqual(detail.context?.alternativeTitles, ["Wimpy Kid UK", "El diario de Greg"]);
+  });
 });

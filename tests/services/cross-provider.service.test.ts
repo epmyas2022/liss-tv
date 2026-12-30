@@ -259,3 +259,40 @@ test("resolveAlternateStream resolves series episode via getDetail and throws Al
     (err: unknown) => err instanceof AlternateEpisodeNotFoundError,
   );
 });
+
+test("scoreTitleMatch rejects sequel mismatches while preserving 4-digit years in titles", () => {
+  assert.equal(
+    scoreTitleMatch(
+      "El diario de un chico en apuros",
+      "El diario de un chico en apuros 2: Las reglas de Rodrick",
+    ),
+    0,
+  );
+  assert.equal(scoreTitleMatch("Toy Story 2", "Toy Story 3"), 0);
+  assert.equal(scoreTitleMatch("Shrek", "Shrek II"), 0);
+  assert.equal(scoreTitleMatch("Blade Runner 2049", "Blade Runner 2049"), 1);
+  assert.ok(scoreTitleMatch("Blade Runner 2049", "Blade Runner 2049 Director Cut") >= 0.6);
+});
+
+test("resolveAlternateStream delegates custom:<id> providers to resolveCustomSource", async () => {
+  let receivedSourceId = "";
+  const stream = await resolveAlternateStream(
+    {
+      provider: "custom:src-1",
+      link: "https://ok.ru/videoembed/4736989530741",
+    },
+    {
+      resolveCustomSource: async (sourceId) => {
+        receivedSourceId = sourceId;
+        return {
+          url: "/api/video/m3u8?url=https%3A%2F%2Fvd1.okcdn.ru%2Fvideo.m3u8&referer=https%3A%2F%2Fok.ru%2F",
+          directSegments: false,
+          referer: "https://ok.ru/",
+        };
+      },
+    },
+  );
+
+  assert.equal(receivedSourceId, "src-1");
+  assert.ok(stream.url?.includes("okcdn.ru"));
+});

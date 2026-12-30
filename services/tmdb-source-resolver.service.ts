@@ -12,6 +12,12 @@ import {
   type FindAlternateProvidersResult,
 } from "./cross-provider.service";
 import {
+  listCustomSources,
+  type CustomSourceRecord,
+  type CustomSourceTarget,
+} from "./custom-source.store";
+import { resolveCustomSourceStream } from "./custom-source.service";
+import {
   getCachedTmdbSources,
   saveTmdbSources,
   type CachedTmdbSourceRecord,
@@ -54,6 +60,8 @@ export interface TmdbResolverDeps extends CrossProviderDeps, TmdbRequestDeps {
   stremio?: StremioClientDeps;
   queryStremioStreams?: (target: StremioStreamQuery) => Promise<StremioResolvedStreamCandidate[]>;
   resolveStremioStream?: (target: StremioStreamQuery) => Promise<Url | null>;
+  listCustomSources?: (target: CustomSourceTarget) => CustomSourceRecord[];
+  resolveCustomSource?: (sourceId: string) => Promise<Url>;
 }
 
 export interface ResolveTmdbSourcesTarget {
@@ -144,7 +152,9 @@ export function buildSearchQueries(target: {
 
   push(target.title);
   push(target.originalTitle);
-  push(target.alternativeTitles?.[0]);
+  for (const altTitle of target.alternativeTitles ?? []) {
+    push(altTitle);
+  }
   if (target.title.includes(":")) {
     const shortTitle = target.title.split(":")[0]?.trim();
     if (shortTitle && shortTitle.length >= 3) {
@@ -317,6 +327,77 @@ async function fetchEphemeralStremioAlternatives(
   }
 }
 
+function mapCustomSourcesToAlternatives(
+  records: CustomSourceRecord[],
+  target: {
+    type: MediaType;
+    year?: string;
+    image?: string;
+  },
+  fallbackImage?: string | null,
+): AlternateProviderMatch[] {
+  const resolvedImage =
+    readStringField(target.image) ??
+    readStringField(fallbackImage) ??
+    DEFAULT_STREMIO_POSTER_FALLBACK;
+
+  return records.map((record) => {
+    const providerId = `custom:${record.id}`;
+    return {
+      provider: providerId,
+      providerName: `Mi fuente · ${record.hostName}`,
+      title: record.label || `${record.hostName} · ${record.language}`,
+      link: record.sourceUrl,
+      image: resolvedImage,
+      year: target.year ?? null,
+      type: target.type,
+      context: {
+        provider: providerId,
+        customSourceId: record.id,
+        hostName: record.hostName,
+        language: record.language,
+      },
+      score: 1,
+      confidence: "high",
+      matchReason: "tmdb_id",
+    };
+  });
+}
+
+function listCustomAlternativesForTarget(
+  target: {
+    type: MediaType;
+    tmdbId: number;
+    year?: string;
+    image?: string;
+    season?: number;
+    episode?: number;
+  },
+  deps: TmdbResolverDeps,
+  fallbackImage?: string | null,
+): AlternateProviderMatch[] {
+  if (!Number.isInteger(target.tmdbId) || target.tmdbId <= 0) return [];
+  if (
+    target.type === "serie" &&
+    (target.season === undefined || target.episode === undefined)
+  ) {
+    return [];
+  }
+
+  try {
+    const listFn = deps.listCustomSources ?? listCustomSources;
+    const records = listFn({
+      mediaType: target.type,
+      tmdbId: target.tmdbId,
+      season: target.season,
+      episode: target.episode,
+    });
+    return mapCustomSourcesToAlternatives(records, target, fallbackImage);
+  } catch {
+    return [];
+  }
+}
+
 export async function resolveTmdbSources(
   target: ResolveTmdbSourcesTarget,
   deps: TmdbResolverDeps = {},
@@ -364,28 +445,35 @@ export async function resolveTmdbSources(
     cache.set(canonicalKey, localSorted.map(toCachedRecord));
   }
 
-  if (target.includeStremio === false) {
-    return localSorted;
-  }
-
   const localPoster = localSorted.find((entry) => Boolean(entry.image))?.image ?? null;
+  const customAlternatives = listCustomAlternativesForTarget(target, deps, localPoster);
+
+  if (target.includeStremio === false) {
+    return customAlternatives.length > 0
+      ? [...customAlternatives, ...localSorted]
+      : localSorted;
+  }
+
   const stremioAlternatives = await fetchEphemeralStremioAlternatives(target, deps, localPoster);
-  if (stremioAlternatives.length === 0) {
+  if (customAlternatives.length === 0 && stremioAlternatives.length === 0) {
     return localSorted;
   }
 
-  return [...localSorted, ...stremioAlternatives];
+  return [...customAlternatives, ...localSorted, ...stremioAlternatives];
 }
 
 export async function resolveTmdbStream(
   input: ResolveTmdbStreamInput,
   deps: TmdbResolverDeps = {},
 ): Promise<Url> {
-  if (input.preferredProvider && input.preferredLink) {
+  if (
+    input.preferredProvider &&
+    (input.preferredLink || input.preferredProvider.startsWith("custom:"))
+  ) {
     return resolveAlternateStream(
       {
         provider: input.preferredProvider,
-        link: input.preferredLink,
+        link: input.preferredLink ?? "",
         season: input.season,
         episode: input.episode,
         language: input.language,
@@ -393,6 +481,51 @@ export async function resolveTmdbStream(
       },
       deps,
     );
+  }
+
+  const perProviderTimeoutMs =
+    deps.perProviderStreamTimeoutMs ?? DEFAULT_PER_PROVIDER_STREAM_TIMEOUT_MS;
+  const errors: string[] = [];
+
+  // Priority #1: user-curated custom sources saved for this exact TMDB title/episode
+  const canQueryCustom =
+    input.type === "movie" ||
+    (typeof input.season === "number" &&
+      input.season > 0 &&
+      typeof input.episode === "number" &&
+      input.episode > 0);
+  if (canQueryCustom) {
+    let customRecords: CustomSourceRecord[] = [];
+    try {
+      const listFn = deps.listCustomSources ?? listCustomSources;
+      customRecords = listFn({
+        mediaType: input.type,
+        tmdbId: input.tmdbId,
+        season: input.season,
+        episode: input.episode,
+      });
+    } catch {
+      customRecords = [];
+    }
+
+    const resolveCustom = deps.resolveCustomSource ?? resolveCustomSourceStream;
+    for (const record of customRecords) {
+      try {
+        const customUrl = await withTimeout(
+          resolveCustom(record.id),
+          perProviderTimeoutMs,
+          new Error(`timeout after ${perProviderTimeoutMs}ms`),
+        );
+        if (customUrl?.url) {
+          return customUrl;
+        }
+        errors.push(`custom:${record.id}: empty stream`);
+      } catch (err) {
+        errors.push(
+          `custom:${record.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   const detail = await getTmdbDetail(input.type, input.tmdbId, deps);
@@ -417,14 +550,14 @@ export async function resolveTmdbStream(
     deps,
   );
 
-  // Only high-confidence local matches are attempted first.
+  // Only high-confidence local matches are attempted next.
   const highConfidence = sources.filter(
-    (source) => source.confidence === "high" && !source.provider.startsWith("stremio:"),
+    (source) =>
+      source.confidence === "high" &&
+      !source.provider.startsWith("stremio:") &&
+      !source.provider.startsWith("custom:"),
   );
 
-  const perProviderTimeoutMs =
-    deps.perProviderStreamTimeoutMs ?? DEFAULT_PER_PROVIDER_STREAM_TIMEOUT_MS;
-  const errors: string[] = [];
   for (let i = 0; i < highConfidence.length; i++) {
     const source = highConfidence[i];
     const hasRemainingFallback = i < highConfidence.length - 1 || Boolean(imdbId);
@@ -639,6 +772,21 @@ export async function resolveAlternateProvidersForAction(
     localResult.alternatives.find((alt) => Boolean(alt.image))?.image ??
     null;
 
+  const customAlternatives = discoveredTmdbId
+    ? listCustomAlternativesForTarget(
+        {
+          type: normalizedType,
+          tmdbId: discoveredTmdbId,
+          year,
+          ...(localPoster ? { image: localPoster } : {}),
+          ...(parsedSeason ? { season: parsedSeason } : {}),
+          ...(parsedEpisode ? { episode: parsedEpisode } : {}),
+        },
+        deps,
+        localPoster,
+      )
+    : [];
+
   const stremioAlternatives = await fetchEphemeralStremioAlternatives(
     {
       type: normalizedType,
@@ -654,12 +802,12 @@ export async function resolveAlternateProvidersForAction(
     localPoster,
   );
 
-  if (stremioAlternatives.length === 0) {
+  if (customAlternatives.length === 0 && stremioAlternatives.length === 0) {
     return localResult;
   }
 
   return {
     query: localResult.query,
-    alternatives: [...localResult.alternatives, ...stremioAlternatives],
+    alternatives: [...customAlternatives, ...localResult.alternatives, ...stremioAlternatives],
   };
 }

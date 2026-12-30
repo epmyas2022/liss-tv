@@ -1,4 +1,5 @@
 import { DriverRegistry } from "@/drivers/registry";
+import { resolveCustomSourceStream } from "@/services/custom-source.service";
 import { toProxiedStremioUrl } from "@/services/stremio-addon.service";
 import { validatePublicAddonUrl } from "@/services/stremio-addon.store";
 import type {
@@ -171,6 +172,7 @@ export interface ResolveAlternateStreamInput {
 export interface CrossProviderDeps {
   getAvailableProviders?: () => { id: string; name: string }[];
   resolveDriver?: (providerId: string) => MovieDriver;
+  resolveCustomSource?: (sourceId: string) => Promise<Url>;
 }
 
 export class AlternateEpisodeNotFoundError extends Error {
@@ -248,6 +250,39 @@ function hasWordBoundaryContainment(haystack: string, needle: string): boolean {
 const MEDIUM_MATCH_MIN_SCORE = 0.72;
 const UNVERIFIED_EXACT_TITLE_SCORE = 0.9;
 const CONTAINMENT_MIN_TOKEN_RATIO = 0.7;
+const COLON_SUBTITLE_MIN_PRECISION = 0.65;
+
+const ROMAN_SEQUEL_MAP: Readonly<Record<string, number>> = {
+  ii: 2,
+  iii: 3,
+  iv: 4,
+  v: 5,
+  vi: 6,
+  vii: 7,
+  viii: 8,
+  ix: 9,
+};
+
+function extractSequelNumber(normalized: string): number | null {
+  const tokens = normalized.split(" ").filter(Boolean);
+  if (tokens.length < 2) return null;
+
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (/^(?:19|20)\d{2}$/.test(token)) {
+      continue;
+    }
+    if (/^[2-9]$/.test(token)) {
+      return Number.parseInt(token, 10);
+    }
+    const roman = ROMAN_SEQUEL_MAP[token];
+    if (roman !== undefined) {
+      return roman;
+    }
+  }
+
+  return null;
+}
 
 function parseYearNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isInteger(value) && value >= 1900 && value <= 2100) {
@@ -381,6 +416,12 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
 
   if (normQuery === normCandidate) return 1;
 
+  const querySequel = extractSequelNumber(normQuery);
+  const candidateSequel = extractSequelNumber(normCandidate);
+  if (querySequel !== candidateSequel) {
+    return 0;
+  }
+
   const rawQueryTokens = tokenizeNormalized(normQuery);
   const rawCandidateTokens = tokenizeNormalized(normCandidate);
   const queryTokens = new Set(tokenizeContentWords(normQuery));
@@ -401,6 +442,16 @@ export function scoreTitleMatch(queryTitle: string, candidateTitle: string): num
   const jaccard = union > 0 ? overlap / union : 0;
   const precision = overlap / candidateTokens.size;
   const recall = overlap / queryTokens.size;
+
+  // Reject colon-appended spin-offs/subtitles when query has no colon and precision is weak
+  if (
+    !queryTitle.includes(":") &&
+    candidateTitle.includes(":") &&
+    precision < COLON_SUBTITLE_MIN_PRECISION
+  ) {
+    return 0;
+  }
+
   const f1 = overlap > 0 ? (2 * precision * recall) / (precision + recall) : 0;
 
   const maxRawCount = Math.max(rawQueryTokens.length, rawCandidateTokens.length);
@@ -525,7 +576,7 @@ function isCompatibleItemType(
   return item.type === expectedType;
 }
 
-function getDefaultDeps(): Required<CrossProviderDeps> {
+function getDefaultDeps(): Required<Omit<CrossProviderDeps, "resolveCustomSource">> {
   return {
     getAvailableProviders: () => DriverRegistry.getAvailableProviders(),
     resolveDriver: (providerId: string) => DriverRegistry.resolveDriverForContent(providerId),
@@ -662,6 +713,12 @@ export async function resolveAlternateStream(
   input: ResolveAlternateStreamInput,
   deps: CrossProviderDeps = {},
 ): Promise<Url> {
+  if (input.provider.startsWith("custom:")) {
+    const sourceId = input.provider.slice("custom:".length).trim();
+    const resolveCustom = deps.resolveCustomSource ?? resolveCustomSourceStream;
+    return resolveCustom(sourceId);
+  }
+
   if (input.provider.startsWith("stremio:")) {
     const rawUrl =
       (typeof input.detailContext?.stremioUrl === "string" && input.detailContext.stremioUrl) ||

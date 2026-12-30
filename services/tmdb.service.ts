@@ -334,6 +334,8 @@ export async function getTmdbSeasonEpisodes(
   };
 }
 
+const MAX_ALTERNATIVE_TITLES = 2;
+
 function extractAlternativeTitles(
   translations: TmdbTranslationEntry[] | undefined,
   primaryTitle: string,
@@ -341,32 +343,45 @@ function extractAlternativeTitles(
 ): string[] {
   if (!Array.isArray(translations) || translations.length === 0) return [];
 
-  const englishEntries = translations.filter(
-    (entry) => entry.iso_639_1?.toLowerCase() === "en",
-  );
-  if (englishEntries.length === 0) return [];
-
-  englishEntries.sort((a, b) => {
-    const aIsUs = a.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
-    const bIsUs = b.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
-    return aIsUs - bIsUs;
-  });
-
   const known = new Set(
     [primaryTitle, originalTitle]
       .filter((v): v is string => Boolean(v && v.trim()))
       .map((v) => v.trim().toLowerCase()),
   );
+  const results: string[] = [];
 
-  for (const entry of englishEntries) {
-    const candidate = (entry.data?.title ?? entry.data?.name ?? "").trim();
-    if (!candidate) continue;
-    const lower = candidate.toLowerCase();
-    if (known.has(lower)) continue;
-    return [candidate];
-  }
+  const pushFirstDistinct = (entries: TmdbTranslationEntry[]) => {
+    for (const entry of entries) {
+      if (results.length >= MAX_ALTERNATIVE_TITLES) return;
+      const candidate = (entry.data?.title ?? entry.data?.name ?? "").trim();
+      if (!candidate) continue;
+      const lower = candidate.toLowerCase();
+      if (known.has(lower)) continue;
+      known.add(lower);
+      results.push(candidate);
+      return;
+    }
+  };
 
-  return [];
+  const englishEntries = translations
+    .filter((entry) => entry.iso_639_1?.toLowerCase() === "en")
+    .sort((a, b) => {
+      const aIsUs = a.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
+      const bIsUs = b.iso_3166_1?.toUpperCase() === "US" ? 0 : 1;
+      return aIsUs - bIsUs;
+    });
+  pushFirstDistinct(englishEntries);
+
+  const spanishEntries = translations
+    .filter((entry) => entry.iso_639_1?.toLowerCase() === "es")
+    .sort((a, b) => {
+      const aIsEs = a.iso_3166_1?.toUpperCase() === "ES" ? 0 : 1;
+      const bIsEs = b.iso_3166_1?.toUpperCase() === "ES" ? 0 : 1;
+      return aIsEs - bIsEs;
+    });
+  pushFirstDistinct(spanishEntries);
+
+  return results;
 }
 
 export async function getTmdbDetail(
