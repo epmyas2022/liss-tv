@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   addCustomSourceAction,
+  getCustomSourceEpisodeCountsAction,
   getTmdbTargetForCustomSourcesAction,
   listAllCustomSourcesAction,
   listCustomSourcesAction,
@@ -163,6 +164,18 @@ export function CustomSourcesAdminClient({
   const [previewSourceInput, setPreviewSourceInput] = useState<string | null>(null);
   const [previewingKey, setPreviewingKey] = useState<string | null>(null);
   const previewAnchorRef = useRef<HTMLDivElement | null>(null);
+  const libraryPreviewAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  // Monotonic request guards to prevent stale async responses from overwriting newer selections
+  const targetReqIdRef = useRef(0);
+  const sourcesReqIdRef = useRef(0);
+  const okRuReqIdRef = useRef(0);
+  const previewReqIdRef = useRef(0);
+  const activeCoordKeyRef = useRef<string>(
+    initialTarget
+      ? `${initialTarget.mediaType}:${initialTarget.tmdbId}:${initialTarget.mediaType === "serie" ? `${defaultSeason}:${defaultEpisode}` : "0:0"}`
+      : "",
+  );
 
   // On-demand OK.ru search state
   const [searchingOkRu, setSearchingOkRu] = useState(false);
@@ -215,11 +228,38 @@ export function CustomSourcesAdminClient({
     }
   };
 
+  const refreshAuthoritativeEpisodeCounts = async (tmdbId: number) => {
+    try {
+      const res = await getCustomSourceEpisodeCountsAction(tmdbId);
+      if (!("counts" in res)) return;
+      const freshCounts = res.counts;
+      setTarget((prev) => {
+        if (!prev || prev.mediaType !== "serie" || prev.tmdbId !== tmdbId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          episodeCounts: freshCounts,
+          seasons: prev.seasons.map((s) => ({
+            ...s,
+            episodes: s.episodes.map((ep) => ({
+              ...ep,
+              savedCount: freshCounts[`${ep.season}:${ep.episode}`] ?? 0,
+            })),
+          })),
+        };
+      });
+    } catch {
+      // Ignore background count refresh failure
+    }
+  };
+
   const fetchSourcesForCoords = async (
     nextTarget: TmdbAdminTargetDetail,
     seasonNum: number,
     episodeNum: number,
   ) => {
+    const reqId = ++sourcesReqIdRef.current;
     setLoadingTargetSources(true);
     try {
       const res = await listCustomSourcesAction({
@@ -229,14 +269,27 @@ export function CustomSourcesAdminClient({
           ? { season: seasonNum, episode: episodeNum }
           : {}),
       });
+      if (sourcesReqIdRef.current !== reqId) return;
       if ("sources" in res) {
         setTargetSources(res.sources);
       }
     } catch {
-      setErrorMessage("No se pudieron cargar las fuentes de este título.");
+      if (sourcesReqIdRef.current === reqId) {
+        setErrorMessage("No se pudieron cargar las fuentes de este título.");
+      }
     } finally {
-      setLoadingTargetSources(false);
+      if (sourcesReqIdRef.current === reqId) {
+        setLoadingTargetSources(false);
+      }
     }
+  };
+
+  const invalidateInFlightContextRequests = () => {
+    sourcesReqIdRef.current += 1;
+    okRuReqIdRef.current += 1;
+    previewReqIdRef.current += 1;
+    setSearchingOkRu(false);
+    setPreviewingKey(null);
   };
 
   const handleSelectTmdbTarget = async (
@@ -245,6 +298,8 @@ export function CustomSourcesAdminClient({
     seasonHint?: number,
     episodeHint?: number,
   ) => {
+    const reqId = ++targetReqIdRef.current;
+    invalidateInFlightContextRequests();
     setLoadingTarget(true);
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -255,6 +310,7 @@ export function CustomSourcesAdminClient({
 
     try {
       const res = await getTmdbTargetForCustomSourcesAction(mediaType, tmdbId);
+      if (targetReqIdRef.current !== reqId) return;
       if ("error" in res) {
         setErrorMessage(res.error);
         return;
@@ -263,23 +319,31 @@ export function CustomSourcesAdminClient({
       const loaded = res.target;
       const nextSeason = pickInitialSeason(loaded, seasonHint);
       const nextEpisode = pickInitialEpisode(loaded, nextSeason, episodeHint);
+      activeCoordKeyRef.current = `${loaded.mediaType}:${loaded.tmdbId}:${loaded.mediaType === "serie" ? `${nextSeason}:${nextEpisode}` : "0:0"}`;
       setTarget(loaded);
       setSelectedSeason(nextSeason);
       setSelectedEpisode(nextEpisode);
       setTmdbQuery("");
       setTmdbResults([]);
+      setSearchingTmdb(false);
       setActiveTab("editor");
       await fetchSourcesForCoords(loaded, nextSeason, nextEpisode);
     } catch {
-      setErrorMessage("No se pudo cargar la ficha desde TMDB.");
+      if (targetReqIdRef.current === reqId) {
+        setErrorMessage("No se pudo cargar la ficha desde TMDB.");
+      }
     } finally {
-      setLoadingTarget(false);
+      if (targetReqIdRef.current === reqId) {
+        setLoadingTarget(false);
+      }
     }
   };
 
   const handleSelectSeason = async (seasonNum: number) => {
     if (!target) return;
+    invalidateInFlightContextRequests();
     const nextEpisode = pickInitialEpisode(target, seasonNum);
+    activeCoordKeyRef.current = `serie:${target.tmdbId}:${seasonNum}:${nextEpisode}`;
     setSelectedSeason(seasonNum);
     setSelectedEpisode(nextEpisode);
     setOkRuSuggestions(null);
@@ -293,6 +357,8 @@ export function CustomSourcesAdminClient({
 
   const handleSelectEpisode = async (seasonNum: number, episodeNum: number) => {
     if (!target) return;
+    invalidateInFlightContextRequests();
+    activeCoordKeyRef.current = `serie:${target.tmdbId}:${seasonNum}:${episodeNum}`;
     setSelectedSeason(seasonNum);
     setSelectedEpisode(episodeNum);
     setOkRuSuggestions(null);
@@ -304,64 +370,46 @@ export function CustomSourcesAdminClient({
     await fetchSourcesForCoords(target, seasonNum, episodeNum);
   };
 
-  const handlePreviewInput = async (inputText: string, key: string) => {
+  const handlePreviewInput = async (
+    inputText: string,
+    key: string,
+    scrollTarget: "editor" | "library" = "editor",
+  ) => {
     const trimmed = inputText.trim();
     if (!trimmed) {
       setErrorMessage("Pega un enlace o código <iframe> para previsualizar.");
       return;
     }
 
+    const reqId = ++previewReqIdRef.current;
     setPreviewingKey(key);
     setErrorMessage(null);
     try {
       const res = await previewCustomSourceAction(trimmed);
+      if (previewReqIdRef.current !== reqId) return;
       if ("error" in res) {
         setErrorMessage(res.error);
         return;
       }
       setPreview(res.preview);
       setPreviewSourceInput(trimmed);
-      previewAnchorRef.current?.scrollIntoView({
+      const anchor =
+        scrollTarget === "library"
+          ? libraryPreviewAnchorRef.current
+          : previewAnchorRef.current;
+      anchor?.scrollIntoView({
         behavior: "smooth",
         block: "nearest",
       });
     } catch {
-      setErrorMessage("Error inesperado al preparar la vista previa.");
+      if (previewReqIdRef.current === reqId) {
+        setErrorMessage("Error inesperado al preparar la vista previa.");
+      }
     } finally {
-      setPreviewingKey(null);
+      if (previewReqIdRef.current === reqId) {
+        setPreviewingKey(null);
+      }
     }
-  };
-
-  const syncEpisodeCountDelta = (
-    mediaType: MediaType,
-    tmdbId: number,
-    seasonNum: number,
-    episodeNum: number,
-    delta: number,
-  ) => {
-    if (mediaType !== "serie") return;
-    setTarget((prev) => {
-      if (!prev || prev.mediaType !== "serie" || prev.tmdbId !== tmdbId) return prev;
-      const key = `${seasonNum}:${episodeNum}`;
-      const nextCount = Math.max(0, (prev.episodeCounts[key] ?? 0) + delta);
-      const nextCounts = { ...prev.episodeCounts, [key]: nextCount };
-      return {
-        ...prev,
-        episodeCounts: nextCounts,
-        seasons: prev.seasons.map((s) =>
-          s.seasonNumber !== seasonNum
-            ? s
-            : {
-                ...s,
-                episodes: s.episodes.map((ep) =>
-                  ep.episode !== episodeNum
-                    ? ep
-                    : { ...ep, savedCount: nextCount },
-                ),
-              },
-        ),
-      };
-    });
   };
 
   const saveSourceInput = async (inputText: string, suggestionId?: string) => {
@@ -375,6 +423,11 @@ export function CustomSourcesAdminClient({
       return;
     }
 
+    const snapshotTarget = target;
+    const snapshotSeason = selectedSeason;
+    const snapshotEpisode = selectedEpisode;
+    const snapshotCoordKey = `${snapshotTarget.mediaType}:${snapshotTarget.tmdbId}:${snapshotTarget.mediaType === "serie" ? `${snapshotSeason}:${snapshotEpisode}` : "0:0"}`;
+
     setErrorMessage(null);
     setSuccessMessage(null);
     if (suggestionId) {
@@ -384,18 +437,17 @@ export function CustomSourcesAdminClient({
     }
 
     try {
-      const existedBefore = targetSources.some((s) => s.sourceUrl === trimmed);
       const res = await addCustomSourceAction({
-        mediaType: target.mediaType,
-        tmdbId: target.tmdbId,
-        ...(target.mediaType === "serie"
-          ? { season: selectedSeason, episode: selectedEpisode }
+        mediaType: snapshotTarget.mediaType,
+        tmdbId: snapshotTarget.tmdbId,
+        ...(snapshotTarget.mediaType === "serie"
+          ? { season: snapshotSeason, episode: snapshotEpisode }
           : {}),
         rawInput: trimmed,
         language,
-        mediaTitle: target.title,
-        mediaYear: target.year,
-        posterUrl: target.posterUrl,
+        mediaTitle: snapshotTarget.title,
+        mediaYear: snapshotTarget.year,
+        posterUrl: snapshotTarget.posterUrl,
       });
 
       if ("error" in res) {
@@ -411,20 +463,16 @@ export function CustomSourcesAdminClient({
         `Fuente guardada: ${saved.label}${qualityText}${durationText ? ` · ${durationText}` : ""}`,
       );
 
-      await Promise.all([
-        fetchSourcesForCoords(target, selectedSeason, selectedEpisode),
-        refreshGlobalLibrary(),
-      ]);
-
-      if (!existedBefore && !targetSources.some((s) => s.id === saved.id)) {
-        syncEpisodeCountDelta(
-          target.mediaType,
-          target.tmdbId,
-          selectedSeason,
-          selectedEpisode,
-          1,
+      const refreshes: Promise<unknown>[] = [refreshGlobalLibrary()];
+      if (activeCoordKeyRef.current === snapshotCoordKey) {
+        refreshes.push(
+          fetchSourcesForCoords(snapshotTarget, snapshotSeason, snapshotEpisode),
         );
       }
+      if (snapshotTarget.mediaType === "serie") {
+        refreshes.push(refreshAuthoritativeEpisodeCounts(snapshotTarget.tmdbId));
+      }
+      await Promise.all(refreshes);
     } catch {
       setErrorMessage("Ocurrió un error al guardar la fuente.");
     } finally {
@@ -444,13 +492,9 @@ export function CustomSourcesAdminClient({
       }
       setLibrary((prev) => prev.filter((item) => item.id !== record.id));
       setTargetSources((prev) => prev.filter((item) => item.id !== record.id));
-      syncEpisodeCountDelta(
-        record.mediaType,
-        record.tmdbId,
-        record.season,
-        record.episode,
-        -1,
-      );
+      if (record.mediaType === "serie") {
+        await refreshAuthoritativeEpisodeCounts(record.tmdbId);
+      }
     } catch {
       setErrorMessage("No se pudo eliminar la fuente.");
     } finally {
@@ -460,6 +504,7 @@ export function CustomSourcesAdminClient({
 
   const handleSearchOkRu = async () => {
     if (!target) return;
+    const reqId = ++okRuReqIdRef.current;
     setSearchingOkRu(true);
     setOkRuWarning(null);
     setErrorMessage(null);
@@ -473,6 +518,7 @@ export function CustomSourcesAdminClient({
           ? { season: selectedSeason, episode: selectedEpisode }
           : {}),
       });
+      if (okRuReqIdRef.current !== reqId) return;
       if ("error" in res) {
         setOkRuWarning(res.error);
         setOkRuSuggestions([]);
@@ -483,10 +529,14 @@ export function CustomSourcesAdminClient({
         setOkRuWarning(res.warning);
       }
     } catch {
-      setOkRuWarning("No se pudo buscar en OK.ru en este momento.");
-      setOkRuSuggestions([]);
+      if (okRuReqIdRef.current === reqId) {
+        setOkRuWarning("No se pudo buscar en OK.ru en este momento.");
+        setOkRuSuggestions([]);
+      }
     } finally {
-      setSearchingOkRu(false);
+      if (okRuReqIdRef.current === reqId) {
+        setSearchingOkRu(false);
+      }
     }
   };
 
@@ -516,6 +566,7 @@ export function CustomSourcesAdminClient({
         item.videoTitle.toLowerCase().includes(query) ||
         item.label.toLowerCase().includes(query) ||
         item.hostName.toLowerCase().includes(query) ||
+        item.sourceUrl.toLowerCase().includes(query) ||
         String(item.tmdbId) === query
       );
     });
@@ -612,6 +663,7 @@ export function CustomSourcesAdminClient({
                     setTmdbQuery(nextVal);
                     if (nextVal.trim().length < 2) {
                       setTmdbResults([]);
+                      setSearchingTmdb(false);
                     }
                   }}
                   placeholder="Ej. El diario de un chico en apuros, Dexter..."
@@ -798,6 +850,65 @@ export function CustomSourcesAdminClient({
                 </p>
               </div>
             )}
+
+            {/* Desktop quick-access library list in left column */}
+            {library.length > 0 && (
+              <section className="hidden lg:block rounded-2xl bg-[#131519] border border-white/10 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-gray-300 uppercase tracking-wider">
+                    Biblioteca reciente ({library.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("library")}
+                    className="text-xs font-semibold text-[#e50914] hover:text-red-400 transition cursor-pointer"
+                  >
+                    Ver todas →
+                  </button>
+                </div>
+                <ul className="space-y-1.5 max-h-60 overflow-y-auto custom-scrollbar pr-1">
+                  {library.slice(0, 8).map((item) => {
+                    const titleLabel =
+                      item.mediaTitle || item.videoTitle || `TMDB #${item.tmdbId}`;
+                    return (
+                      <li key={`side:${item.id}`}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSelectTmdbTarget(
+                              item.mediaType,
+                              item.tmdbId,
+                              item.mediaType === "serie" ? item.season : undefined,
+                              item.mediaType === "serie" ? item.episode : undefined,
+                            )
+                          }
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-left transition cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {titleLabel}
+                            </p>
+                            <p className="text-[11px] text-gray-400 truncate">
+                              {item.mediaType === "serie"
+                                ? `T${item.season}E${item.episode} · `
+                                : ""}
+                              {item.hostName} · {item.language}
+                            </p>
+                          </div>
+                          {item.maxQualityHeight && (
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${qualityBadgeClass(item.maxQualityHeight)}`}
+                            >
+                              {item.maxQualityHeight}p
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
           </div>
 
           {/* RIGHT COLUMN: Preview + Paste/Save + OK.ru Search + Active Target Saved Sources */}
@@ -806,6 +917,7 @@ export function CustomSourcesAdminClient({
 
             {preview && (
               <SourcePreviewPlayer
+                key={`${preview.normalizedUrl}:${preview.streamUrl}`}
                 preview={preview}
                 saving={submitting}
                 onSave={
@@ -1180,8 +1292,11 @@ export function CustomSourcesAdminClient({
       {/* ── TAB 2: GLOBAL LIBRARY ── */}
       {activeTab === "library" && (
         <div className="space-y-5">
+          <div ref={libraryPreviewAnchorRef} />
+
           {preview && (
             <SourcePreviewPlayer
+              key={`${preview.normalizedUrl}:${preview.streamUrl}`}
               preview={preview}
               onClose={() => {
                 setPreview(null);
@@ -1334,6 +1449,7 @@ export function CustomSourcesAdminClient({
                             void handlePreviewInput(
                               item.sourceUrl,
                               `lib:${item.id}`,
+                              "library",
                             )
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-gray-200 transition cursor-pointer disabled:opacity-50"

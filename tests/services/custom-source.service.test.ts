@@ -387,6 +387,84 @@ describe("custom-source.service", () => {
           }),
         (err: unknown) => err instanceof CustomSourceError && err.statusCode === 400,
       );
+
+      // Redirect SSRF via previewCustomSourceInput must also be blocked with manual redirect
+      const previewRequested: string[] = [];
+      const previewRedirectModes: Array<RequestRedirect | undefined> = [];
+      await assert.rejects(
+        () =>
+          previewCustomSourceInput("https://attacker.example/live.mp4", {
+            dnsLookup: PUBLIC_DNS,
+            fetchFn: (async (input: URL | RequestInfo, init?: RequestInit) => {
+              previewRequested.push(String(input));
+              previewRedirectModes.push(init?.redirect);
+              return new Response(null, {
+                status: 302,
+                headers: { location: "http://127.0.0.1:8090/secret.mp4" },
+              });
+            }) as typeof fetch,
+          }),
+        (err: unknown) =>
+          err instanceof CustomSourceError &&
+          (err.statusCode === 400 || err.statusCode === 422),
+      );
+      assert.deepEqual(previewRequested, ["https://attacker.example/live.mp4"]);
+      assert.ok(previewRedirectModes.every((m) => m === "manual"));
+    });
+
+    it("caps HLS manifest quality probe bytes and cancels oversized streams instead of calling unbounded res.text()", async () => {
+      let textCalled = false;
+      let cancelCalled = false;
+      let chunksPulled = 0;
+
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksPulled += 1;
+          if (chunksPulled === 1) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nhd.m3u8\n",
+              ),
+            );
+            return;
+          }
+          // Emit large 64KB padding chunks to exceed the 256KB cap
+          controller.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+        },
+        cancel() {
+          cancelCalled = true;
+        },
+      });
+
+      const mockFetch = (async () => {
+        const res = new Response(stream, {
+          status: 200,
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+        Object.defineProperty(res, "text", {
+          value: async () => {
+            textCalled = true;
+            return "";
+          },
+        });
+        return res;
+      }) as typeof fetch;
+
+      const validated = await validateAndProbeCustomSource(
+        "https://cdn.example.com/streams/huge.m3u8",
+        {
+          fetchFn: mockFetch,
+          dnsLookup: PUBLIC_DNS,
+          healthChecker: async () => ({
+            status: "healthy",
+            effectiveReferer: "https://cdn.example.com/",
+          }),
+        },
+      );
+
+      assert.equal(textCalled, false, "Expected bounded stream read instead of unbounded res.text()");
+      assert.equal(cancelCalled, true, "Expected stream reader to cancel once byte cap is reached");
+      assert.equal(validated.maxQualityHeight, 1080);
     });
   });
 

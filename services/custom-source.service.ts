@@ -22,9 +22,11 @@ import { getCustomSourceById } from "./custom-source.store";
 
 const MAX_REDIRECT_HOPS = 3;
 const QUALITY_MANIFEST_TIMEOUT_MS = 4_000;
+const MAX_QUALITY_MANIFEST_BYTES = 256 * 1024;
 const DIRECT_HLS_PATH_REGEX = /\.m3u8(?:$|\?)/i;
 const DIRECT_MP4_PATH_REGEX = /\.(?:mp4|webm|mkv)(?:$|\?)/i;
 const HLS_RESOLUTION_REGEX = /RESOLUTION=(\d+)x(\d+)/i;
+const BINARY_CONTENT_TYPE_REGEX = /^(?:video|audio|image)\/|application\/octet-stream/i;
 const QUALITY_PROBE_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -129,6 +131,43 @@ export function parseHlsMasterQualities(manifestText: string): {
   };
 }
 
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const slice = buf.byteLength > maxBytes ? buf.subarray(0, maxBytes) : buf;
+    return new TextDecoder().decode(slice);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        const remaining = maxBytes - total;
+        const slice =
+          value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(slice);
+        total += slice.byteLength;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  if (chunks.length === 0) return "";
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
 async function detectHlsMasterQualities(
   streamUrl: string,
   referer: string,
@@ -146,7 +185,14 @@ async function detectHlsMasterQualities(
       await res.body?.cancel().catch(() => undefined);
       return { maxQualityHeight: null, availableQualities: [] };
     }
-    const text = await res.text();
+
+    const contentType = (res.headers.get("content-type") ?? "").trim();
+    if (BINARY_CONTENT_TYPE_REGEX.test(contentType)) {
+      await res.body?.cancel().catch(() => undefined);
+      return { maxQualityHeight: null, availableQualities: [] };
+    }
+
+    const text = await readBoundedText(res, MAX_QUALITY_MANIFEST_BYTES);
     return parseHlsMasterQualities(text);
   } catch {
     return { maxQualityHeight: null, availableQualities: [] };
