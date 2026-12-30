@@ -1,6 +1,7 @@
 import { DoodstreamExtractor } from "./doodstream.extractor";
 import { DroploadExtractor } from "./dropload.extractor";
 import { FastreamExtractor } from "./fastream.extractor";
+import { MediaFireExtractor } from "./mediafire.extractor";
 import { OkRuExtractor } from "./okru.extractor";
 import { StreamwishExtractor } from "./streamwish.extractor";
 import { SupervideoExtractor } from "./supervideo.extractor";
@@ -76,6 +77,14 @@ export {
   parseOkRuMetadataFromHtml,
   type OkRuVideoMetadata,
 } from "./okru.extractor";
+export {
+  MEDIAFIRE_REFERER,
+  MediaFireExtractor,
+  fetchMediaFireMetadata,
+  normalizeMediaFireUrl,
+  parseMediaFireMetadataFromHtml,
+  type MediaFireMetadata,
+} from "./mediafire.extractor";
 
 export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new VidaraExtractor(),
@@ -88,6 +97,7 @@ export const DEFAULT_HOSTER_EXTRACTORS: readonly HosterExtractor[] = [
   new SupervideoExtractor(),
   new VimeosExtractor(),
   new OkRuExtractor(),
+  new MediaFireExtractor(),
 ];
 
 export function findHosterExtractor(

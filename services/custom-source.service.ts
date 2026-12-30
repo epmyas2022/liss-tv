@@ -1,15 +1,18 @@
 import type { Database as DatabaseType } from "better-sqlite3";
 import type { Url } from "@/types/movie";
 import {
+  MEDIAFIRE_REFERER,
   OKRU_REFERER,
   checkDirectVideoHealth,
   checkHlsManifestHealth,
   extractHosterCandidateUrls,
   extractIframeSrc,
+  fetchMediaFireMetadata,
   fetchOkRuMetadata,
   findHosterExtractor,
   formatDirectVideoProxyUrl,
   formatM3u8ProxyUrl,
+  normalizeMediaFireUrl,
   normalizeOkRuUrl,
   type DetailedStreamHealthChecker,
   type HosterMediaType,
@@ -32,6 +35,7 @@ const QUALITY_PROBE_USER_AGENT =
 
 const HOSTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   okru: "OK.ru",
+  mediafire: "MediaFire",
   vidara: "Vidara",
   fastream: "Fastream",
   streamwish: "StreamWish",
@@ -426,6 +430,42 @@ async function probeAndResolveNormalizedUrl(
     );
   }
 
+  const mediaFire = normalizeMediaFireUrl(normalizedUrl);
+  if (mediaFire) {
+    const metadata = await fetchMediaFireMetadata(mediaFire.fileUrl, safeFetch);
+    if (!metadata) {
+      throw new CustomSourceError(
+        "No se pudo obtener el enlace de descarga desde MediaFire. Verifica que el archivo sea público y siga disponible.",
+        422,
+      );
+    }
+
+    const probe = await probeStreamUrl(
+      metadata.downloadUrl,
+      "mp4",
+      MEDIAFIRE_REFERER,
+      deps,
+      safeFetch,
+    );
+    if (!probe.healthy) {
+      throw new CustomSourceError(
+        "El archivo de MediaFire no contiene un video reproducible válido.",
+        422,
+      );
+    }
+
+    return {
+      streamUrl: metadata.downloadUrl,
+      mediaType: "mp4",
+      referer: probe.effectiveReferer || MEDIAFIRE_REFERER,
+      hostName: "MediaFire",
+      videoTitle: metadata.fileName,
+      durationSeconds: null,
+      maxQualityHeight: null,
+      availableQualities: [],
+    };
+  }
+
   const extractor = findHosterExtractor("", normalizedUrl);
   if (extractor) {
     const referer = deriveOriginReferer(normalizedUrl);
@@ -512,9 +552,24 @@ async function probeAndResolveNormalizedUrl(
   }
 
   throw new CustomSourceError(
-    "Servidor no soportado. Pega un enlace o <iframe> de OK.ru, Vidara, VOE, StreamWish, Doodstream, VidHide, Fastream, Dropload, SuperVideo, Vimeos o una URL directa .m3u8/.mp4.",
+    "Servidor no soportado. Pega un enlace o <iframe> de OK.ru, MediaFire, Vidara, VOE, StreamWish, Doodstream, VidHide, Fastream, Dropload, SuperVideo, Vimeos o una URL directa .m3u8/.mp4.",
     400,
   );
+}
+
+function canonicalizeCustomSourceUrl(extractedUrl: string): {
+  canonicalUrl: string;
+  okRuEmbedUrl: string | null;
+} {
+  const okRu = normalizeOkRuUrl(extractedUrl);
+  if (okRu) {
+    return { canonicalUrl: okRu.embedUrl, okRuEmbedUrl: okRu.embedUrl };
+  }
+  const mediaFire = normalizeMediaFireUrl(extractedUrl);
+  if (mediaFire) {
+    return { canonicalUrl: mediaFire.fileUrl, okRuEmbedUrl: null };
+  }
+  return { canonicalUrl: extractedUrl, okRuEmbedUrl: null };
 }
 
 function buildProxiedStreamUrl(resolved: ResolvedPlayableCandidate): string {
@@ -535,8 +590,7 @@ export async function validateAndProbeCustomSource(
     );
   }
 
-  const okRu = normalizeOkRuUrl(extractedUrl);
-  const canonicalUrl = okRu ? okRu.embedUrl : extractedUrl;
+  const { canonicalUrl } = canonicalizeCustomSourceUrl(extractedUrl);
 
   await assertPublicSourceUrl(canonicalUrl, deps.dnsLookup);
 
@@ -564,8 +618,7 @@ export async function previewCustomSourceInput(
     );
   }
 
-  const okRu = normalizeOkRuUrl(extractedUrl);
-  const canonicalUrl = okRu ? okRu.embedUrl : extractedUrl;
+  const { canonicalUrl, okRuEmbedUrl } = canonicalizeCustomSourceUrl(extractedUrl);
 
   await assertPublicSourceUrl(canonicalUrl, deps.dnsLookup);
 
@@ -580,7 +633,7 @@ export async function previewCustomSourceInput(
     availableQualities: resolved.availableQualities,
     streamUrl: buildProxiedStreamUrl(resolved),
     referer: resolved.referer,
-    okRuEmbedUrl: okRu ? okRu.embedUrl : null,
+    okRuEmbedUrl,
   };
 }
 

@@ -466,6 +466,102 @@ describe("custom-source.service", () => {
       assert.equal(cancelCalled, true, "Expected stream reader to cancel once byte cap is reached");
       assert.equal(validated.maxQualityHeight, 1080);
     });
+
+    it("canonicalizes temporary MediaFire .bin URLs to durable /file/<key>, validates MP4 bytes, and re-extracts on playback", async () => {
+      const freshDownloadUrl =
+        "https://download947.mediafire.com/freshTokenABC/lxr3gquptgv1did/u70gcr71crqc.bin";
+      const mp4Header = new Uint8Array([
+        0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, // ....ftyp
+        0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, // isom....
+      ]);
+
+      const mockFetch = (async (input: URL | RequestInfo) => {
+        const url = String(input);
+        if (url === "https://www.mediafire.com/file/lxr3gquptgv1did") {
+          return new Response(
+            `<div class="filename">u70gcr71crqc.bin</div><a id="downloadButton" href="${freshDownloadUrl}">Download</a>`,
+            { status: 200, headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url === freshDownloadUrl) {
+          return new Response(mp4Header, {
+            status: 206,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const validated = await validateAndProbeCustomSource(
+        "https://download947.mediafire.com/expiredTokenXYZ/lxr3gquptgv1did/u70gcr71crqc.bin",
+        {
+          fetchFn: mockFetch,
+          dnsLookup: PUBLIC_DNS,
+        },
+      );
+
+      assert.equal(validated.normalizedUrl, "https://www.mediafire.com/file/lxr3gquptgv1did");
+      assert.equal(validated.hostName, "MediaFire");
+      assert.equal(validated.mediaType, "mp4");
+      assert.equal(validated.videoTitle, "u70gcr71crqc.bin");
+
+      const db = new Database(":memory:");
+      const saved = upsertCustomSource(
+        {
+          mediaType: "movie",
+          tmdbId: 33217,
+          sourceUrl: validated.normalizedUrl,
+          hostName: validated.hostName,
+          language: "Latino",
+          label: "MediaFire · Latino",
+          videoTitle: validated.videoTitle,
+        },
+        { db },
+      );
+
+      const resolved = await resolveCustomSourceStream(saved.id, {
+        db,
+        fetchFn: mockFetch,
+        dnsLookup: PUBLIC_DNS,
+      });
+
+      assert.ok(resolved.url?.startsWith("/api/video?"));
+      assert.ok(resolved.url?.includes(encodeURIComponent(freshDownloadUrl)));
+      assert.equal(resolved.referer, "https://www.mediafire.com/");
+      db.close();
+    });
+
+    it("rejects MediaFire files whose bytes are a ZIP archive instead of a video container", async () => {
+      const zipDownloadUrl =
+        "https://download947.mediafire.com/freshZipToken/lxr3gquptgv1did/movie.zip";
+      const zipHeader = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+
+      const mockFetch = (async (input: URL | RequestInfo) => {
+        const url = String(input);
+        if (url === "https://www.mediafire.com/file/lxr3gquptgv1did") {
+          return new Response(
+            `<div class="filename">movie.zip</div><a id="downloadButton" href="${zipDownloadUrl}">Download</a>`,
+            { status: 200, headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url === zipDownloadUrl) {
+          return new Response(zipHeader, {
+            status: 206,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          validateAndProbeCustomSource("https://www.mediafire.com/file/lxr3gquptgv1did", {
+            fetchFn: mockFetch,
+            dnsLookup: PUBLIC_DNS,
+          }),
+        (err: unknown) => err instanceof CustomSourceError && err.statusCode === 422,
+      );
+    });
   });
 
   describe("resolveCustomSourceStream", () => {

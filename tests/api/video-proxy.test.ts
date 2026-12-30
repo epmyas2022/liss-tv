@@ -56,6 +56,21 @@ test("handleDirectVideoProxy validates URL, forwards custom referer and Range he
   const headRes = await handleDirectVideoProxy(req, "HEAD", mockFetch);
   assert.equal(headRes.status, 206);
   assert.equal(seenMethod, "HEAD");
+
+  // MediaFire .bin files served as application/octet-stream normalize to video/mp4
+  const octetRes = await handleDirectVideoProxy(
+    new NextRequest(
+      `http://localhost:3000/api/video?url=${encodeURIComponent("https://download947.mediafire.com/tok/lxr3gquptgv1did/u70gcr71crqc.bin")}&referer=${encodeURIComponent("https://www.mediafire.com/")}`,
+    ),
+    "GET",
+    (async () =>
+      new Response(new Uint8Array([0x00, 0x00, 0x00, 0x20]), {
+        status: 206,
+        headers: { "content-type": "application/octet-stream" },
+      })) as typeof fetch,
+  );
+  assert.equal(octetRes.status, 206);
+  assert.equal(octetRes.headers.get("content-type"), "video/mp4");
 });
 
 test("GET /api/video/m3u8 resolves relative segments and fallback referer against final redirected manifest URL", async () => {

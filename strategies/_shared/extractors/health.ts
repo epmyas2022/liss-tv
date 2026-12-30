@@ -525,6 +525,59 @@ export async function verifyHlsManifestHealth(
 const DIRECT_VIDEO_PROBE_BYTES = 64;
 const DIRECT_VIDEO_HEALTH_TIMEOUT_MS = 5_000;
 
+function looksLikeVideoMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 8) return false;
+  // MP4 / MOV / M4V: "ftyp" at offset 4
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return true;
+  }
+  // Matroska / WebM EBML header: 1A 45 DF A3
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return true;
+  }
+  // FLV: "FLV"
+  if (bytes[0] === 0x46 && bytes[1] === 0x4c && bytes[2] === 0x56) {
+    return true;
+  }
+  // Ogg / OGV: "OggS"
+  if (
+    bytes[0] === 0x4f &&
+    bytes[1] === 0x67 &&
+    bytes[2] === 0x67 &&
+    bytes[3] === 0x53
+  ) {
+    return true;
+  }
+  // AVI: "RIFF....AVI "
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x41 &&
+    bytes[9] === 0x56 &&
+    bytes[10] === 0x49
+  ) {
+    return true;
+  }
+  // MPEG-TS sync byte
+  if (bytes[0] === 0x47) {
+    return true;
+  }
+  return false;
+}
+
 export async function checkDirectVideoHealth(
   videoUrl: string,
   referer: string,
@@ -552,11 +605,10 @@ export async function checkDirectVideoHealth(
     }
 
     const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-    const isMediaContentType =
-      contentType.startsWith("video/") ||
-      contentType.includes("application/octet-stream") ||
-      contentType === "";
-    if (!isMediaContentType) {
+    const isExplicitVideo = contentType.startsWith("video/");
+    const isOctetOrEmpty =
+      contentType.includes("application/octet-stream") || contentType === "";
+    if (!isExplicitVideo && !isOctetOrEmpty) {
       await res.body?.cancel().catch(() => undefined);
       return { status: "dead", reason: "non-video-content-type" };
     }
@@ -564,6 +616,10 @@ export async function checkDirectVideoHealth(
     const bytes = await readLeadingBytes(res, DIRECT_VIDEO_PROBE_BYTES);
     if (bytes.byteLength === 0) {
       return { status: "dead", reason: "empty-video" };
+    }
+
+    if (!isExplicitVideo && !looksLikeVideoMagicBytes(bytes)) {
+      return { status: "dead", reason: "non-video-magic-bytes" };
     }
 
     return { status: "healthy", effectiveReferer: referer };

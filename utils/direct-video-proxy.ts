@@ -50,10 +50,12 @@ export async function handleDirectVideoProxy(
     });
 
     const responseHeaders = new Headers();
-    responseHeaders.set(
-      "Content-Type",
-      upstreamRes.headers.get("content-type") || "video/mp4",
-    );
+    const rawContentType = (upstreamRes.headers.get("content-type") ?? "").trim();
+    const normalizedContentType =
+      !rawContentType || /^application\/octet-stream\b/i.test(rawContentType)
+        ? "video/mp4"
+        : rawContentType;
+    responseHeaders.set("Content-Type", normalizedContentType);
 
     const contentLength = upstreamRes.headers.get("content-length");
     if (contentLength) {

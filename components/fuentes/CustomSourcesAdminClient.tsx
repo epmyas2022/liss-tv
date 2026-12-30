@@ -965,7 +965,7 @@ export function CustomSourcesAdminClient({
                   type="text"
                   value={rawInput}
                   onChange={(e) => setRawInput(e.target.value)}
-                  placeholder="Pega enlace de OK.ru, <iframe>, Vidara, VOE o .m3u8..."
+                  placeholder="Pega enlace de OK.ru, MediaFire, <iframe>, Vidara, VOE o .m3u8..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0d11] border border-white/15 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-[#e50914] transition"
                 />
 

@@ -30,7 +30,7 @@ test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (0) < Doodstream (1) < VOE (
   assert.equal(findHosterExtractor("hglink", "https://hglink.to/e/abc")?.name, "streamwish");
   assert.equal(findHosterExtractor("doodstream", "https://doodstream.com/e/abc")?.name, "doodstream");
   assert.equal(findHosterExtractor("morencius", "https://morencius.com/embed/abc")?.name, "vidhide");
-  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 10);
+  assert.equal(DEFAULT_HOSTER_EXTRACTORS.length, 11);
   assert.deepEqual(
     DEFAULT_HOSTER_EXTRACTORS.map((e) => e.name),
     [
@@ -44,6 +44,7 @@ test("DEFAULT_HOSTER_EXTRACTORS enforces Streamwish (0) < Doodstream (1) < VOE (
       "supervideo",
       "vimeos",
       "okru",
+      "mediafire",
     ],
   );
 });
