@@ -15,7 +15,6 @@ import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import { type MediaPlayerInstance } from "@vidstack/react";
 import NextEpisode from "./ui/NextEpisode";
 import { AlternateProvidersPanel } from "./ui/AlternateProvidersPanel";
-import { CustomSourcesModal } from "./ui/CustomSourcesModal";
 import { useMovie } from "@/hooks/useMovie";
 import { useMovieStore } from "@/store/useMovieStore";
 import { Spinner } from "./ui/Spinner";
@@ -89,7 +88,6 @@ export function PlayerView() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [canManageCustomSources, setCanManageCustomSources] = useState(false);
-  const [isCustomSourcesOpen, setIsCustomSourcesOpen] = useState(false);
   const [altState, setAltState] = useState<{
     linkKey: string;
     alternatives: AlternateProviderMatch[];
@@ -162,13 +160,22 @@ export function PlayerView() {
     previewCoords.episode !== undefined
       ? "serie"
       : "movie";
-  const previewYear =
-    typeof moviePreview?.context?.year === "string" && moviePreview.context.year.trim()
-      ? moviePreview.context.year.trim()
-      : undefined;
   const openCustomSourcesHandler =
     canManageCustomSources && previewTmdbId !== null
-      ? () => setIsCustomSourcesOpen(true)
+      ? () => {
+          const params = new URLSearchParams({
+            type: previewMediaType,
+            tmdbId: String(previewTmdbId),
+            tab: "editor",
+          });
+          if (previewMediaType === "serie" && previewCoords.season) {
+            params.set("season", String(previewCoords.season));
+          }
+          if (previewMediaType === "serie" && previewCoords.episode) {
+            params.set("episode", String(previewCoords.episode));
+          }
+          router.push(`/fuentes?${params.toString()}`);
+        }
       : undefined;
 
   const THRESHOLD_PROGRESS_SECONDS = 180; //SEGUNDOS ANTES DE TERMINAR EL VIDEO
@@ -663,24 +670,6 @@ export function PlayerView() {
             )}
           </div>
         </FocusContextProvider>
-
-        {canManageCustomSources && previewTmdbId !== null && moviePreview?.title && (
-          <CustomSourcesModal
-            open={isCustomSourcesOpen}
-            onClose={() => setIsCustomSourcesOpen(false)}
-            mediaType={previewMediaType}
-            tmdbId={previewTmdbId}
-            title={moviePreview.title}
-            year={previewYear}
-            initialSeason={previewCoords.season}
-            initialEpisode={previewCoords.episode}
-            onChanged={() => {
-              if (moviePreview) {
-                void loadAlternativesForPreview(moviePreview, true);
-              }
-            }}
-          />
-        )}
       </div>
     );
   }
@@ -782,24 +771,6 @@ export function PlayerView() {
               moviePreview && void loadAlternativesForPreview(moviePreview, true)
             }
             onClose={() => setAltState((prev) => ({ ...prev, isOpen: false }))}
-          />
-        )}
-
-        {canManageCustomSources && previewTmdbId !== null && moviePreview.title && (
-          <CustomSourcesModal
-            open={isCustomSourcesOpen}
-            onClose={() => setIsCustomSourcesOpen(false)}
-            mediaType={previewMediaType}
-            tmdbId={previewTmdbId}
-            title={moviePreview.title}
-            year={previewYear}
-            initialSeason={previewCoords.season}
-            initialEpisode={previewCoords.episode}
-            onChanged={() => {
-              if (moviePreview) {
-                void loadAlternativesForPreview(moviePreview, true);
-              }
-            }}
           />
         )}
       </FocusContextProvider>

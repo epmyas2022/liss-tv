@@ -9,6 +9,7 @@ import Link from "next/link";
 import { ArrowLeft, Camera, Loader2, LogOut, User, Lock, X, CheckCircle } from "lucide-react";
 import NextImage from "next/image";
 import { Alert } from "./Alert";
+import { CustomSourcesProfileCard } from "./CustomSourcesProfileCard";
 import { StremioAddonsCard } from "./StremioAddonsCard";
 import FocusContextProvider from "../providers/FocusContextProvider";
 import FocusElementProvider from "../providers/FocusElementProvider";
@@ -388,6 +389,9 @@ export default function ProfileView() {
             </div>
           </form>
         </div>
+
+        {/* Mis fuentes personalizadas */}
+        <CustomSourcesProfileCard />
 
         {/* Stremio HTTP Addons Manager */}
         <StremioAddonsCard />
