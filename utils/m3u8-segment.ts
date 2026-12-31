@@ -1,5 +1,6 @@
 export const MAX_BUFFERED_SEGMENT_BYTES = 25 * 1024 * 1024;
 export const SEGMENT_CONNECT_TIMEOUT_MS = 4_000;
+export const OKRU_SEGMENT_CONNECT_TIMEOUT_MS = 10_000;
 export const SEGMENT_BODY_TIMEOUT_MS = 4_500;
 export const SEGMENT_RETRY_DELAYS_MS = [250] as const;
 const RATE_LIMIT_RETRY_DELAYS_MS = [1_000, 2_000] as const;
@@ -8,9 +9,19 @@ const MAX_RETRY_AFTER_MS = 3_000;
 const THIRD_PARTY_PUBLIC_CDN_HOST_PATTERN =
   /(?:^|\.)(?:tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com|googleusercontent\.com)$/i;
 
+const OKRU_CDN_HOST_PATTERN = /(?:^|\.)(?:okcdn\.ru|mycdn\.me)$/i;
+
 export function isThirdPartyPublicCdn(url: string): boolean {
   try {
     return THIRD_PARTY_PUBLIC_CDN_HOST_PATTERN.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isOkRuCdn(url: string): boolean {
+  try {
+    return OKRU_CDN_HOST_PATTERN.test(new URL(url).hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -62,6 +73,7 @@ export interface FetchValidatedSegmentOptions {
   connectTimeoutMs?: number;
   bodyTimeoutMs?: number;
   maxBufferedBytes?: number;
+  streamDirectly?: boolean;
   onWarn?: (message: string) => void;
 }
 
@@ -256,6 +268,7 @@ export async function fetchValidatedSegment(
     connectTimeoutMs = SEGMENT_CONNECT_TIMEOUT_MS,
     bodyTimeoutMs = SEGMENT_BODY_TIMEOUT_MS,
     maxBufferedBytes = MAX_BUFFERED_SEGMENT_BYTES,
+    streamDirectly = false,
     onWarn = (msg) => console.warn(msg),
   } = options;
 
@@ -331,7 +344,10 @@ export async function fetchValidatedSegment(
       const isCompressed = Boolean(contentEncoding && contentEncoding !== "identity");
       const rawContentLength = parseContentLength(res.headers.get("content-length"));
       const expectedLength = isCompressed ? null : rawContentLength;
-      if (rawContentLength !== null && rawContentLength > maxBufferedBytes && res.body) {
+      if (
+        res.body &&
+        (streamDirectly || (rawContentLength !== null && rawContentLength > maxBufferedBytes))
+      ) {
         return {
           kind: "stream",
           status: res.status,
@@ -435,6 +451,14 @@ export function buildSegmentResponseInit(result: SegmentFetchResult): {
     headers.set("Content-Length", String(result.body.byteLength));
     headers.set("Cache-Control", "public, max-age=86400, immutable");
   } else {
+    const contentEncoding = result.headers.get("content-encoding")?.trim().toLowerCase();
+    const isCompressed = Boolean(contentEncoding && contentEncoding !== "identity");
+    const streamLength = isCompressed
+      ? null
+      : parseContentLength(result.headers.get("content-length"));
+    if (streamLength !== null) {
+      headers.set("Content-Length", String(streamLength));
+    }
     headers.set("Cache-Control", "no-store");
   }
 

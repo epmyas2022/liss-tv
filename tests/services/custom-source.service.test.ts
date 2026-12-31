@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { upsertCustomSource } from "@/services/custom-source.store";
 import {
+  clearOkRuPlaybackCache,
   CustomSourceError,
   extractInputUrl,
   parseHlsMasterQualities,
@@ -630,6 +631,68 @@ describe("custom-source.service", () => {
           return true;
         },
       );
+      db.close();
+    });
+
+    it("fast-resolves saved OK.ru playback without downloading HLS manifests/segments and caches briefly per sourceUrl", async () => {
+      clearOkRuPlaybackCache();
+      const db = new Database(":memory:");
+      const saved = upsertCustomSource(
+        {
+          mediaType: "movie",
+          tmdbId: 99123,
+          sourceUrl: "https://ok.ru/videoembed/777777777777",
+          hostName: "OK.ru",
+          language: "Latino",
+          label: "OK.ru · Latino",
+          videoTitle: "Fast OK.ru Test",
+          durationSeconds: 5400,
+          createdBy: "admin@liss.tv",
+        },
+        { db },
+      );
+
+      const freshHls = "https://vd77.mycdn.me/video.m3u8?expires=1800000000";
+      const requestedUrls: string[] = [];
+      const mockFetch = (async (input: URL | RequestInfo) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url === "https://ok.ru/videoembed/777777777777") {
+          return new Response(
+            buildOkRuEmbedHtml({
+              title: "Fast OK.ru Test",
+              duration: 5400,
+              hlsManifestUrl: freshHls,
+            }),
+            { status: 200, headers: { "content-type": "text/html" } },
+          );
+        }
+        throw new Error(`Unexpected upstream probe fetch during fast OK.ru playback: ${url}`);
+      }) as typeof fetch;
+
+      const first = await resolveCustomSourceStream(saved.id, {
+        db,
+        fetchFn: mockFetch,
+        dnsLookup: PUBLIC_DNS,
+      });
+
+      assert.ok(first.url?.includes(encodeURIComponent(freshHls)));
+      assert.deepEqual(
+        requestedUrls,
+        ["https://ok.ru/videoembed/777777777777"],
+        "Fast OK.ru playback must not fetch HLS manifests or sample segments before returning URL",
+      );
+
+      // Second call within TTL hits in-memory cache without refetching ok.ru embed HTML
+      const second = await resolveCustomSourceStream(saved.id, {
+        db,
+        fetchFn: mockFetch,
+        dnsLookup: PUBLIC_DNS,
+      });
+      assert.equal(second.url, first.url);
+      assert.equal(requestedUrls.length, 1);
+
+      clearOkRuPlaybackCache();
       db.close();
     });
   });

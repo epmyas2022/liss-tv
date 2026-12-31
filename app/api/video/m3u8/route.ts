@@ -8,7 +8,9 @@ import {
 import {
   buildSegmentResponseInit,
   fetchValidatedSegment,
+  isOkRuCdn,
   isThirdPartyPublicCdn,
+  OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
 } from "@/utils/m3u8-segment";
 import {
   getManifest,
@@ -75,6 +77,7 @@ export async function GET(req: NextRequest) {
   const isManifestUrl =
     isManifestUri(url) ||
     req.nextUrl.searchParams.get("manifest") === "true";
+  const isOkRuHost = isOkRuCdn(url);
   const refererParam = req.nextUrl.searchParams.get("referer");
   const directSegmentsParam =
     req.nextUrl.searchParams.get("directSegments") === "true";
@@ -117,7 +120,9 @@ export async function GET(req: NextRequest) {
         };
         const fetchRes = await fetch(url, {
           headers: fetchHeaders,
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(
+            isOkRuHost ? OKRU_SEGMENT_CONNECT_TIMEOUT_MS : 5000,
+          ),
         });
         if (fetchRes.ok) {
           body = await fetchRes.text();
@@ -241,6 +246,12 @@ export async function GET(req: NextRequest) {
       headers: segmentHeaders,
       signal: req.signal,
       dispatcher: segmentAgent,
+      ...(isOkRuHost
+        ? {
+            streamDirectly: true,
+            connectTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+          }
+        : {}),
     });
 
     const responseInit = buildSegmentResponseInit(result);

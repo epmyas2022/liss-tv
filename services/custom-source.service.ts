@@ -26,12 +26,48 @@ import { getCustomSourceById } from "./custom-source.store";
 const MAX_REDIRECT_HOPS = 3;
 const QUALITY_MANIFEST_TIMEOUT_MS = 4_000;
 const MAX_QUALITY_MANIFEST_BYTES = 256 * 1024;
+const OKRU_PLAYBACK_CACHE_TTL_MS = 2 * 60 * 1000;
+const OKRU_PLAYBACK_CACHE_MAX_ENTRIES = 100;
 const DIRECT_HLS_PATH_REGEX = /\.m3u8(?:$|\?)/i;
 const DIRECT_MP4_PATH_REGEX = /\.(?:mp4|webm|mkv)(?:$|\?)/i;
 const HLS_RESOLUTION_REGEX = /RESOLUTION=(\d+)x(\d+)/i;
 const BINARY_CONTENT_TYPE_REGEX = /^(?:video|audio|image)\/|application\/octet-stream/i;
 const QUALITY_PROBE_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+interface CachedOkRuPlaybackEntry {
+  url: Url;
+  expiresAt: number;
+}
+
+const okRuPlaybackCache = new Map<string, CachedOkRuPlaybackEntry>();
+
+export function clearOkRuPlaybackCache(): void {
+  okRuPlaybackCache.clear();
+}
+
+function getCachedOkRuPlayback(sourceUrl: string): Url | null {
+  const entry = okRuPlaybackCache.get(sourceUrl);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    okRuPlaybackCache.delete(sourceUrl);
+    return null;
+  }
+  return entry.url;
+}
+
+function setCachedOkRuPlayback(sourceUrl: string, resolved: Url): void {
+  if (okRuPlaybackCache.size >= OKRU_PLAYBACK_CACHE_MAX_ENTRIES) {
+    const oldestKey = okRuPlaybackCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      okRuPlaybackCache.delete(oldestKey);
+    }
+  }
+  okRuPlaybackCache.set(sourceUrl, {
+    url: resolved,
+    expiresAt: Date.now() + OKRU_PLAYBACK_CACHE_TTL_MS,
+  });
+}
 
 const HOSTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   okru: "OK.ru",
@@ -355,9 +391,10 @@ async function probeStreamUrl(
 async function probeAndResolveNormalizedUrl(
   normalizedUrl: string,
   deps: CustomSourceServiceDeps,
-  options: { detectQuality?: boolean } = {},
+  options: { detectQuality?: boolean; fastOkRuPlayback?: boolean } = {},
 ): Promise<ResolvedPlayableCandidate> {
   const shouldDetectQuality = options.detectQuality ?? true;
+  const useFastOkRuPlayback = Boolean(options.fastOkRuPlayback && !deps.healthChecker);
   const safeFetch = createSafePublicFetch(deps.fetchFn ?? fetch, deps.dnsLookup);
 
   const okRu = normalizeOkRuUrl(normalizedUrl);
@@ -366,6 +403,44 @@ async function probeAndResolveNormalizedUrl(
     if (!metadata) {
       throw new CustomSourceError(
         "No se pudo leer el video de OK.ru. Verifica que el enlace sea público y siga activo.",
+        422,
+      );
+    }
+
+    if (useFastOkRuPlayback) {
+      for (const hlsUrl of metadata.hlsUrls) {
+        if (await isPublicSourceUrl(hlsUrl, deps.dnsLookup)) {
+          return {
+            streamUrl: hlsUrl,
+            mediaType: "hls",
+            referer: OKRU_REFERER,
+            hostName: "OK.ru",
+            videoTitle: metadata.title,
+            durationSeconds: metadata.durationSeconds,
+            maxQualityHeight: metadata.maxQualityHeight,
+            availableQualities: metadata.availableQualities,
+          };
+        }
+      }
+
+      if (
+        metadata.mp4Url &&
+        (await isPublicSourceUrl(metadata.mp4Url, deps.dnsLookup))
+      ) {
+        return {
+          streamUrl: metadata.mp4Url,
+          mediaType: "mp4",
+          referer: OKRU_REFERER,
+          hostName: "OK.ru",
+          videoTitle: metadata.title,
+          durationSeconds: metadata.durationSeconds,
+          maxQualityHeight: metadata.maxQualityHeight,
+          availableQualities: metadata.availableQualities,
+        };
+      }
+
+      throw new CustomSourceError(
+        "El video de OK.ru existe pero su stream no respondió correctamente.",
         422,
       );
     }
@@ -653,12 +728,27 @@ export async function resolveCustomSourceStream(
 
   await assertPublicSourceUrl(record.sourceUrl, deps.dnsLookup);
 
+  const isOkRuSource = normalizeOkRuUrl(record.sourceUrl) !== null;
+  if (isOkRuSource && !deps.healthChecker) {
+    const cached = getCachedOkRuPlayback(record.sourceUrl);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const resolved = await probeAndResolveNormalizedUrl(record.sourceUrl, deps, {
     detectQuality: false,
+    fastOkRuPlayback: isOkRuSource,
   });
-  return {
+  const streamResult: Url = {
     url: buildProxiedStreamUrl(resolved),
     directSegments: false,
     referer: resolved.referer,
   };
+
+  if (isOkRuSource && !deps.healthChecker) {
+    setCachedOkRuPlayback(record.sourceUrl, streamResult);
+  }
+
+  return streamResult;
 }

@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSegmentResponseInit,
   fetchValidatedSegment,
+  isOkRuCdn,
   isThirdPartyPublicCdn,
   parseContentLength,
   SEGMENT_BODY_TIMEOUT_MS,
@@ -378,5 +380,43 @@ test("fetchValidatedSegment performs extended rate-limit retries on HTTP 429 and
   assert.equal(result.kind, "buffered");
   if (result.kind === "buffered") {
     assert.deepEqual(result.body, payload);
+  }
+});
+
+test("isOkRuCdn matches only okcdn.ru and mycdn.me hosts", () => {
+  assert.equal(isOkRuCdn("https://vd41.okcdn.ru/video.ts?token=1"), true);
+  assert.equal(isOkRuCdn("https://vd123.mycdn.me/seg-001.ts"), true);
+  assert.equal(isOkRuCdn("https://okcdn.ru/master.m3u8"), true);
+  assert.equal(isOkRuCdn("https://evil-okcdn.ru/seg.ts"), false);
+  assert.equal(isOkRuCdn("https://cdn.example.com/seg.ts"), false);
+});
+
+test("fetchValidatedSegment streams immediately without buffering when streamDirectly is true and preserves Content-Length", async () => {
+  const payload = new Uint8Array([0x47, 1, 2, 3, 4, 5, 6, 7]);
+  const mockFetch: typeof fetch = async () =>
+    new Response(payload, {
+      status: 200,
+      headers: {
+        "content-type": "video/mp2t",
+        "content-length": String(payload.byteLength),
+      },
+    });
+
+  const result = await fetchValidatedSegment({
+    url: "https://vd41.mycdn.me/seg-0001.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    streamDirectly: true,
+  });
+
+  assert.equal(result.kind, "stream");
+  const init = buildSegmentResponseInit(result);
+  assert.equal(init.status, 200);
+  assert.equal(init.headers.get("content-length"), String(payload.byteLength));
+  if (result.kind === "stream") {
+    const reader = result.stream.getReader();
+    const firstChunk = await reader.read();
+    assert.deepEqual(firstChunk.value, payload);
+    await reader.cancel();
   }
 });
