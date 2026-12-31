@@ -23,6 +23,8 @@ import FocusContextProvider from "@/components/providers/FocusContextProvider";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { useFocusable } from "@noriginmedia/norigin-spatial-navigation-react";
 import { type VideoPlayerProps } from "@/components/player/types";
+import BufferCushionOverlay from "@/components/player/BufferCushionOverlay";
+import { useBufferCushion } from "@/hooks/useBufferCushion";
 import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
@@ -246,7 +248,7 @@ export default function SmartTvPlayer({
     };
   }, [canAutoHide, scheduleHide]);
 
-  const handleCanPlay = useCallback(() => {
+  const attemptPlayWithFallback = useCallback(() => {
     const player = playerRef.current;
     if (!player) return;
 
@@ -260,6 +262,20 @@ export default function SmartTvPlayer({
       });
     });
   }, [playerRef]);
+
+  const {
+    isCushioning,
+    cushionMessage,
+    handlePlayerWaiting,
+    handlePlayerPlaying,
+    handlePlayerPlay,
+    handlePlayerPause,
+  } = useBufferCushion({
+    src,
+    startTime,
+    playerRef,
+    onResumePlayback: attemptPlayWithFallback,
+  });
 
   // ── Inicio manual desde el overlay ───────────────────────────────────────
   const startPlayback = useCallback(() => {
@@ -376,7 +392,7 @@ export default function SmartTvPlayer({
               capLevelToPlayerSize: false,
               fragLoadingRetryDelay: 1000,
               fragLoadingMaxRetry: 2,
-              fragLoadingTimeOut: 20000,
+              fragLoadingTimeOut: 35000,
               startFragPrefetch: true,
               maxFragLookUpTolerance: 0.25,
               ...(isOkRuStream ? OKRU_ABR_HLS_CONFIG : {}),
@@ -393,7 +409,8 @@ export default function SmartTvPlayer({
             });
           }
         }}
-        onCanPlay={handleCanPlay}
+        onWaiting={handlePlayerWaiting}
+        onPlaying={handlePlayerPlaying}
         onError={onErrorCapture as any}
         onErrorCapture={onErrorCapture}
         onTimeUpdate={(detail, nativeEvent) => {
@@ -402,11 +419,13 @@ export default function SmartTvPlayer({
           handleTimeUpdate?.(detail, nativeEvent);
         }}
         onPause={(e) => {
+          if (!handlePlayerPause()) return;
           setPaused(true);
           setShowControls(true);
           handlePause?.(e);
         }}
         onPlay={() => {
+          handlePlayerPlay();
           setPaused(false);
           setShowControls(true);
         }}
@@ -427,6 +446,12 @@ export default function SmartTvPlayer({
 
         {children}
       </MediaPlayer>
+
+      {/* ── Overlay "Preparando reproducción fluida..." / "Cargando buffer..." ── */}
+      <BufferCushionOverlay
+        visible={isCushioning && !needsUserGesture}
+        message={cushionMessage}
+      />
 
       {/* ── Overlay "necesita gesto del usuario" ─────────────────────────── */}
       {needsUserGesture && (

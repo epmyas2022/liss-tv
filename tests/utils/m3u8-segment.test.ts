@@ -498,5 +498,122 @@ test("fetchParallelRangeSegment returns null on chunk failure so caller can fall
     onWarn: () => {},
   });
 
-  assert.equal(result, null);
+  assert.equal(result === null, true);
+});
+
+test("fetchValidatedSegment with streamLargePlainVideo streams >=256KB video/mp2t immediately while still buffering disguised image segments", async () => {
+  const bigVideo = new Uint8Array(300 * 1024);
+  bigVideo[0] = 0x47;
+  const streamResult = await fetchValidatedSegment({
+    url: "https://cdn-centaurus.example/seg-3-v1-a1.ts",
+    headers: {},
+    streamLargePlainVideo: true,
+    fetchFn: async () =>
+      new Response(bigVideo, {
+        status: 200,
+        headers: {
+          "content-type": "video/MP2T",
+          "content-length": String(bigVideo.byteLength),
+        },
+      }),
+  });
+  assert.equal(streamResult.kind, "stream");
+
+  const hollowPng = new Uint8Array(70);
+  hollowPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const disguisedResult = await fetchValidatedSegment({
+    url: "https://cdn.example/hollow.png",
+    headers: {},
+    streamLargePlainVideo: true,
+    retryDelaysMs: [1],
+    onWarn: () => {},
+    fetchFn: async () =>
+      new Response(hollowPng, {
+        status: 200,
+        headers: {
+          "content-type": "image/png",
+          "content-length": String(hollowPng.byteLength),
+        },
+      }),
+  });
+  assert.equal(disguisedResult.kind, "upstream-error");
+});
+
+test("fetchParallelRangeSegment resolves full size via HEAD when upstream returns 206 without Content-Range (e.g. ok6-3.vkuser.net) instead of truncating at 256KB", async () => {
+  const fullSegment = new Uint8Array(424_316);
+  for (let i = 0; i < fullSegment.length; i++) {
+    fullSegment[i] = (i * 13 + 7) % 256;
+  }
+
+  let headCalls = 0;
+  const mockFetch: typeof fetch = async (_input, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "HEAD") {
+      headCalls++;
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-type": "video/MP2T",
+          "content-length": String(fullSegment.byteLength),
+          "accept-ranges": "bytes",
+        },
+      });
+    }
+
+    const headersObj = (init?.headers ?? {}) as Record<string, string>;
+    const range = headersObj.range || headersObj.Range || "";
+    const match = range.match(/^bytes=(\d+)-(\d+)$/);
+    assert.ok(match, `Expected Range header, got: ${range}`);
+    const start = Number.parseInt(match[1], 10);
+    const end = Math.min(fullSegment.length - 1, Number.parseInt(match[2], 10));
+    const slice = fullSegment.subarray(start, end + 1);
+    // Simulate ok6-3.vkuser.net: HTTP 206 with Content-Length of the slice and NO Content-Range header
+    return new Response(slice, {
+      status: 206,
+      headers: {
+        "content-type": "video/MP2T",
+        "content-length": String(slice.byteLength),
+        "accept-ranges": "bytes",
+      },
+    });
+  };
+
+  const result = await fetchParallelRangeSegment({
+    url: "https://ok6-3.vkuser.net/video/LOW00004.ts",
+    headers: { referer: "https://ok.ru/" },
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(headCalls, 1);
+  assert.ok(result);
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.equal(result.body.byteLength, fullSegment.byteLength);
+    assert.deepEqual(result.body, fullSegment);
+  }
+});
+
+test("fetchParallelRangeSegment returns null instead of truncated 256KB chunk when 206 omits Content-Range and HEAD fails", async () => {
+  const probeChunk = new Uint8Array(262_144).fill(0x47);
+  const mockFetch: typeof fetch = async (_input, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "HEAD") {
+      return new Response(null, { status: 405 });
+    }
+    return new Response(probeChunk, {
+      status: 206,
+      headers: {
+        "content-type": "video/MP2T",
+        "content-length": String(probeChunk.byteLength),
+      },
+    });
+  };
+
+  const result = await fetchParallelRangeSegment({
+    url: "https://ok6-3.vkuser.net/video/LOW00005.ts",
+    headers: { referer: "https://ok.ru/" },
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result === null, true);
 });

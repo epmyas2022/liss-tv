@@ -6,6 +6,7 @@ export const SEGMENT_RETRY_DELAYS_MS = [250] as const;
 const PARALLEL_RANGE_PROBE_BYTES = 256 * 1024;
 const PARALLEL_RANGE_MIN_CHUNK_BYTES = 256 * 1024;
 const PARALLEL_RANGE_MAX_CONCURRENCY = 4;
+const LARGE_PLAIN_VIDEO_STREAM_MIN_BYTES = 256 * 1024;
 const RATE_LIMIT_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 const MAX_RETRY_AFTER_MS = 3_000;
 
@@ -88,6 +89,7 @@ export interface FetchValidatedSegmentOptions {
   bodyTimeoutMs?: number;
   maxBufferedBytes?: number;
   streamDirectly?: boolean;
+  streamLargePlainVideo?: boolean;
   onWarn?: (message: string) => void;
 }
 
@@ -283,6 +285,7 @@ export async function fetchValidatedSegment(
     bodyTimeoutMs = SEGMENT_BODY_TIMEOUT_MS,
     maxBufferedBytes = MAX_BUFFERED_SEGMENT_BYTES,
     streamDirectly = false,
+    streamLargePlainVideo = false,
     onWarn = (msg) => console.warn(msg),
   } = options;
 
@@ -358,9 +361,19 @@ export async function fetchValidatedSegment(
       const isCompressed = Boolean(contentEncoding && contentEncoding !== "identity");
       const rawContentLength = parseContentLength(res.headers.get("content-length"));
       const expectedLength = isCompressed ? null : rawContentLength;
+      const rawContentType = res.headers.get("content-type")?.trim().toLowerCase() ?? "";
+      const isLargePlainVideo =
+        streamLargePlainVideo &&
+        !isCompressed &&
+        rawContentLength !== null &&
+        rawContentLength >= LARGE_PLAIN_VIDEO_STREAM_MIN_BYTES &&
+        (rawContentType.startsWith("video/") ||
+          rawContentType === "application/octet-stream");
       if (
         res.body &&
-        (streamDirectly || (rawContentLength !== null && rawContentLength > maxBufferedBytes))
+        (streamDirectly ||
+          isLargePlainVideo ||
+          (rawContentLength !== null && rawContentLength > maxBufferedBytes))
       ) {
         return {
           kind: "stream",
@@ -522,9 +535,43 @@ async function fetchSingleRangeChunk(params: {
   }
 }
 
+async function fetchHeadContentLength(params: {
+  url: string;
+  headers: Record<string, string>;
+  signal?: AbortSignal;
+  fetchFn: typeof fetch;
+  dispatcher?: unknown;
+  connectTimeoutMs: number;
+}): Promise<number | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error("Parallel range HEAD timeout"));
+  }, params.connectTimeoutMs);
+  const onCallerAbort = () => controller.abort(params.signal?.reason);
+  params.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  try {
+    const init: RequestInit & { dispatcher?: unknown } = {
+      method: "HEAD",
+      headers: params.headers,
+      signal: controller.signal,
+      ...(params.dispatcher ? { dispatcher: params.dispatcher } : {}),
+    };
+    const res = await params.fetchFn(params.url, init);
+    await res.body?.cancel().catch(() => undefined);
+    if (!res.ok) return null;
+    return parseContentLength(res.headers.get("content-length"));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    params.signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
 /**
  * Downloads a segment using parallel HTTP Range requests to overcome per-connection
- * CDN throttling (e.g. okcdn.ru / mycdn.me from datacenter IPs).
+ * CDN throttling (e.g. okcdn.ru / mycdn.me / vkuser.net from datacenter IPs).
  * Returns `null` when the caller should fall back to standard single-connection fetch.
  */
 export async function fetchParallelRangeSegment(
@@ -578,9 +625,36 @@ export async function fetchParallelRangeSegment(
   const cleanHeaders = new Headers(first.headers);
   cleanHeaders.delete("content-range");
 
-  // Upstream either sent the entire file directly or the file fits inside the first probe chunk
-  if (!contentRange || contentRange.total <= first.body.byteLength) {
-    const expectedTotal = contentRange?.total ?? parseContentLength(first.headers.get("content-length"));
+  let totalSize: number | null = null;
+  if (contentRange) {
+    if (contentRange.start !== 0) {
+      return null;
+    }
+    totalSize = contentRange.total;
+  } else if (
+    first.status === 206 ||
+    first.body.byteLength === PARALLEL_RANGE_PROBE_BYTES
+  ) {
+    // Some VK/OK edge nodes (e.g. ok6-3.vkuser.net) return HTTP 206 with only the
+    // requested 256 KB slice and omit Content-Range. Never treat that slice as the
+    // full segment; query exact full length via HEAD or fall back safely.
+    const headTotal = await fetchHeadContentLength({
+      url,
+      headers,
+      signal,
+      fetchFn,
+      dispatcher,
+      connectTimeoutMs,
+    });
+    if (signal?.aborted) {
+      return { kind: "aborted" };
+    }
+    if (headTotal === null || headTotal < first.body.byteLength) {
+      return null;
+    }
+    totalSize = headTotal;
+  } else {
+    const expectedTotal = parseContentLength(first.headers.get("content-length"));
     if (expectedTotal !== null && first.body.byteLength !== expectedTotal) {
       return null;
     }
@@ -592,12 +666,21 @@ export async function fetchParallelRangeSegment(
     };
   }
 
-  if (contentRange.start !== 0 || contentRange.total > maxBufferedBytes) {
+  if (totalSize <= first.body.byteLength) {
+    return {
+      kind: "buffered",
+      status: 200,
+      body: first.body,
+      headers: cleanHeaders,
+    };
+  }
+
+  if (totalSize > maxBufferedBytes) {
     return null;
   }
 
   const remainingStart = first.body.byteLength;
-  const remainingBytes = contentRange.total - remainingStart;
+  const remainingBytes = totalSize - remainingStart;
   if (remainingBytes <= 0) {
     return {
       kind: "buffered",
@@ -618,8 +701,8 @@ export async function fetchParallelRangeSegment(
   const ranges: Array<{ start: number; end: number; expected: number }> = [];
   for (let i = 0; i < partCount; i++) {
     const start = remainingStart + i * chunkSize;
-    if (start >= contentRange.total) break;
-    const end = Math.min(contentRange.total - 1, start + chunkSize - 1);
+    if (start >= totalSize) break;
+    const end = Math.min(totalSize - 1, start + chunkSize - 1);
     ranges.push({ start, end, expected: end - start + 1 });
   }
 
@@ -650,6 +733,16 @@ export async function fetchParallelRangeSegment(
           parallelController.abort(new Error("Parallel range chunk failed"));
           return null;
         }
+        const chunkRange = parseContentRangeHeader(
+          res.headers.get("content-range"),
+        );
+        if (
+          chunkRange &&
+          (chunkRange.start !== range.start || chunkRange.end !== range.end)
+        ) {
+          parallelController.abort(new Error("Parallel range bounds mismatch"));
+          return null;
+        }
         return res.body;
       }),
     );
@@ -663,7 +756,7 @@ export async function fetchParallelRangeSegment(
       return null;
     }
 
-    const assembled = new Uint8Array(contentRange.total);
+    const assembled = new Uint8Array(totalSize);
     assembled.set(first.body, 0);
     let offset = first.body.byteLength;
     for (const chunk of results) {
@@ -672,7 +765,7 @@ export async function fetchParallelRangeSegment(
       offset += chunk.byteLength;
     }
 
-    if (offset !== contentRange.total) {
+    if (offset !== totalSize) {
       return null;
     }
 

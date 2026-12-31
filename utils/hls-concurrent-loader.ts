@@ -46,7 +46,7 @@ const PREFETCH_AHEAD_COUNT = 3;
 const OKRU_PREFETCH_AHEAD_COUNT = 1;
 const FAST_START_MIN_HEIGHT = 300;
 const CACHE_TTL_MS = 120_000;
-const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
+const DEFAULT_LOADER_TIMEOUT_MS = 35_000;
 let hasLoadedFirstFragment = false;
 
 /**
@@ -61,7 +61,7 @@ export const OKRU_ABR_HLS_CONFIG = {
   abrBandWidthFactor: 0.9,
   abrBandWidthUpFactor: 0.85,
   capLevelToPlayerSize: true,
-  fragLoadingTimeOut: 20_000,
+  fragLoadingTimeOut: 35_000,
   startFragPrefetch: false,
 } as const;
 
@@ -229,6 +229,8 @@ export function createDeadSegmentRecoveryController(options?: {
   let lastRecoveredAudioSn: number | null = null;
   const attemptsBySn = new Map<number, number>();
   const futureRecoveryAttemptsBySn = new Map<number, number>();
+  const timeoutRecoveriesBySn = new Map<number, number>();
+  let totalFatalTimeouts = 0;
 
   return {
     handleFragError(instance, data) {
@@ -308,6 +310,33 @@ export function createDeadSegmentRecoveryController(options?: {
         return true;
       }
 
+      // A slow/throttled CDN timeout is NOT a missing 404 segment: never skip
+      // valid scenes on fragLoadTimeOut; retry in place or switch to fallback.
+      if (data.details === "fragLoadTimeOut") {
+        if (!data.fatal) {
+          return false;
+        }
+        totalFatalTimeouts += 1;
+        if (onDegradedStream && totalFatalTimeouts >= maxTotalSkips) {
+          if (!degradedTriggered) {
+            degradedTriggered = true;
+            onDegradedStream();
+          }
+          return true;
+        }
+        if (typeof instance.startLoad !== "function") {
+          return false;
+        }
+        const timeoutAttempts =
+          (timeoutRecoveriesBySn.get(frag.sn) ?? 0) + 1;
+        if (timeoutAttempts > maxConsecutiveSkips) {
+          return false;
+        }
+        timeoutRecoveriesBySn.set(frag.sn, timeoutAttempts);
+        instance.startLoad(frag.start);
+        return true;
+      }
+
       // Skip proactively on the 2nd non-fatal error for the same sn so Vidstack
       // does not tear down the player on a subsequent fatal error.
       if (!data.fatal) {
@@ -370,6 +399,7 @@ export function createDeadSegmentRecoveryController(options?: {
       }
       attemptsBySn.delete(sn);
       futureRecoveryAttemptsBySn.delete(sn);
+      timeoutRecoveriesBySn.delete(sn);
       if (lastSkippedSn === null || sn > lastSkippedSn) {
         consecutiveSkips = 0;
         lastSkippedSn = null;

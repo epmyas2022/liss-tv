@@ -261,6 +261,7 @@ export async function GET(req: NextRequest) {
         headers: segmentHeaders,
         signal: req.signal,
         dispatcher: segmentAgent,
+        streamLargePlainVideo: !isOkRuHost,
         ...(isOkRuHost
           ? {
               connectTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,

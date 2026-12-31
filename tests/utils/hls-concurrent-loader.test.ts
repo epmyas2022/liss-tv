@@ -47,7 +47,7 @@ test("resolveLoaderTimeoutMs reads hls.js loadPolicy.maxLoadTimeMs, legacy neste
     12000,
   );
   assert.equal(resolveLoaderTimeoutMs({ timeout: 15000 }), 15000);
-  assert.equal(resolveLoaderTimeoutMs(undefined), 20000);
+  assert.equal(resolveLoaderTimeoutMs(undefined), 35000);
 });
 
 test("ConcurrentFragmentLoader calls onError instead of onSuccess for truncated response", async () => {
@@ -272,7 +272,7 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
   // 1st dead segment (sn=5, start=20, duration=4) -> skip to 24.15
   const skipped1 = recovery.handleFragError(fakeInstance, {
     fatal: true,
-    details: "fragLoadTimeOut",
+    details: "fragLoadError",
     frag: { sn: 5, level: 0, start: 20, duration: 4 },
   });
   assert.equal(skipped1, true);
@@ -359,7 +359,7 @@ test("dead-segment recovery skips BEFORE fatal error (on 2nd non-fatal retry), i
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: false,
-      details: "fragLoadTimeOut",
+      details: "fragLoadError",
       frag: { sn: 5, type: "main", level: 0, start: 20, duration: 4 },
     }),
     false,
@@ -370,7 +370,7 @@ test("dead-segment recovery skips BEFORE fatal error (on 2nd non-fatal retry), i
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: false,
-      details: "fragLoadTimeOut",
+      details: "fragLoadError",
       frag: { sn: 5, type: "main", level: 0, start: 20, duration: 4 },
     }),
     true,
@@ -418,12 +418,56 @@ test("dead-segment recovery triggers onDegradedStream on 2nd dead segment even w
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
-      details: "fragLoadTimeOut",
+      details: "fragLoadError",
       frag: { sn: 20, type: "main", level: 0, start: 80, duration: 4 },
     }),
     true,
   );
   assert.equal(degradedCalls, 1);
+});
+
+test("createDeadSegmentRecoveryController never skips scenes on slow CDN fragLoadTimeOut and retries same segment instead", () => {
+  const recovery = createDeadSegmentRecoveryController();
+  const startLoads: Array<number | undefined> = [];
+  const media = { currentTime: 20, duration: 4590 };
+  const fakeInstance = {
+    media,
+    startLoad: (pos?: number) => {
+      startLoads.push(pos);
+    },
+  };
+
+  // Non-fatal timeouts never skip
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 2, type: "main", level: 0, start: 20, duration: 10 },
+    }),
+    false,
+  );
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 2, type: "main", level: 0, start: 20, duration: 10 },
+    }),
+    false,
+  );
+  assert.equal(media.currentTime, 20);
+
+  // Fatal timeout retries the SAME segment (start=20) instead of skipping to 30.15
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadTimeOut",
+      frag: { sn: 2, type: "main", level: 0, start: 20, duration: 10 },
+    }),
+    true,
+  );
+  assert.equal(media.currentTime, 20);
+  assert.deepEqual(startLoads, [20]);
+  assert.equal(recovery.getConsecutiveSkips(), 0);
 });
 
 test("createDeadSegmentRecoveryController never jumps media.currentTime ahead on future read-ahead segment errors and never seeks backwards on past segments", () => {

@@ -20,8 +20,10 @@ import "@vidstack/react/player/styles/default/layouts/video.css";
 import FocusContextProvider from "@/components/providers/FocusContextProvider";
 import FocusElementProvider from "@/components/providers/FocusElementProvider";
 import { type VideoPlayerProps } from "@/components/player/types";
+import BufferCushionOverlay from "@/components/player/BufferCushionOverlay";
 import PictureInPictureButton from "@/components/player/PictureInPictureButton";
 import { useAutoPictureInPicture } from "@/hooks/useAutoPictureInPicture";
+import { useBufferCushion } from "@/hooks/useBufferCushion";
 import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
@@ -50,6 +52,19 @@ export default function MobileAndDeskPlayer({
   const initialSeekDoneRef = useRef(startTime <= 0);
 
   useAutoPictureInPicture(ref);
+
+  const {
+    isCushioning,
+    cushionMessage,
+    handlePlayerWaiting,
+    handlePlayerPlaying,
+    handlePlayerPlay,
+    handlePlayerPause,
+  } = useBufferCushion({
+    src,
+    startTime,
+    playerRef: ref,
+  });
 
   useEffect(() => {
     initialSeekDoneRef.current = startTime <= 0;
@@ -125,7 +140,11 @@ export default function MobileAndDeskPlayer({
       isFocusBoundary={true}
     >
       <div
-        className="md:h-dvh"
+        className={`relative md:h-dvh ${
+          isCushioning
+            ? "[&_.vds-buffering-indicator]:!hidden [&_.vds-buffering-spinner]:!hidden"
+            : ""
+        }`}
         style={
           {
             "--media-brand": "#e50914",
@@ -160,7 +179,6 @@ export default function MobileAndDeskPlayer({
       >
         <MediaPlayer
           key={src}
-          autoPlay
           load="eager"
           src={{
             src,
@@ -190,7 +208,7 @@ export default function MobileAndDeskPlayer({
                 capLevelToPlayerSize: false,
                 fragLoadingRetryDelay: 1000,
                 fragLoadingMaxRetry: 2,
-                fragLoadingTimeOut: 20000,
+                fragLoadingTimeOut: 35000,
                 manifestLoadingTimeOut: 12000,
                 manifestLoadingMaxRetry: 1,
                 startFragPrefetch: true,
@@ -214,7 +232,14 @@ export default function MobileAndDeskPlayer({
           onLoadedMetadata={() => performSeek()}
           onStarted={() => performSeek()}
           onTimeUpdate={onTimeUpdateWrapper}
-          onPause={handlePause}
+          onWaiting={handlePlayerWaiting}
+          onPlaying={handlePlayerPlaying}
+          onPlay={handlePlayerPlay}
+          onPause={(e) => {
+            if (handlePlayerPause()) {
+              handlePause?.(e);
+            }
+          }}
           onError={onErrorCapture as any}
           onErrorCapture={onErrorCapture}
           className="w-full h-full"
@@ -266,6 +291,10 @@ export default function MobileAndDeskPlayer({
 
           {children}
         </MediaPlayer>
+        <BufferCushionOverlay
+          visible={isCushioning}
+          message={cushionMessage}
+        />
       </div>
     </FocusContextProvider>
   );
