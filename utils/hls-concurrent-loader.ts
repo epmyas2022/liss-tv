@@ -129,6 +129,7 @@ export function pickFastStartLevelIndex(
 
 export const MAX_CONSECUTIVE_SEGMENT_SKIPS = 3;
 export const MAX_TOTAL_SEGMENT_SKIPS_BEFORE_FALLBACK = 2;
+export const MAX_LOOKAHEAD_SKIP_GAP_SEC = 3.5;
 export const SEGMENT_SKIP_OFFSET_SEC = 0.15;
 const EOF_SKIP_GUARD_SEC = 0.25;
 const RECOVERABLE_FRAG_ERROR_DETAILS = new Set([
@@ -206,6 +207,7 @@ const NON_FATAL_ATTEMPTS_BEFORE_SKIP = 2;
 export function createDeadSegmentRecoveryController(options?: {
   maxConsecutiveSkips?: number;
   maxTotalSkips?: number;
+  maxLookaheadSkipGapSec?: number;
   skipOffsetSec?: number;
   onDegradedStream?: () => void;
 }): DeadSegmentRecoveryController {
@@ -213,6 +215,8 @@ export function createDeadSegmentRecoveryController(options?: {
     options?.maxConsecutiveSkips ?? MAX_CONSECUTIVE_SEGMENT_SKIPS;
   const maxTotalSkips =
     options?.maxTotalSkips ?? MAX_TOTAL_SEGMENT_SKIPS_BEFORE_FALLBACK;
+  const maxLookaheadSkipGapSec =
+    options?.maxLookaheadSkipGapSec ?? MAX_LOOKAHEAD_SKIP_GAP_SEC;
   const skipOffsetSec = options?.skipOffsetSec ?? SEGMENT_SKIP_OFFSET_SEC;
   const onDegradedStream = options?.onDegradedStream;
 
@@ -224,6 +228,7 @@ export function createDeadSegmentRecoveryController(options?: {
   let consecutiveAudioRecoveries = 0;
   let lastRecoveredAudioSn: number | null = null;
   const attemptsBySn = new Map<number, number>();
+  const futureRecoveryAttemptsBySn = new Map<number, number>();
 
   return {
     handleFragError(instance, data) {
@@ -267,6 +272,42 @@ export function createDeadSegmentRecoveryController(options?: {
         return false;
       }
 
+      // Deduplicate repeated error callbacks for the same segment before seek settles
+      if (lastSkippedSn === frag.sn) {
+        if (data.fatal && lastSkippedTargetSec !== null && typeof instance.startLoad === "function") {
+          instance.startLoad(lastSkippedTargetSec);
+        }
+        return true;
+      }
+
+      const currentTime = Number.isFinite(media.currentTime)
+        ? media.currentTime
+        : 0;
+
+      // Never jump backwards for an already-played segment.
+      if (currentTime >= frag.start + frag.duration) {
+        return false;
+      }
+
+      // hls.js buffers far ahead (up to 180s). Never jump media.currentTime
+      // over already-buffered scenes when a future read-ahead segment fails.
+      if (frag.start > currentTime + maxLookaheadSkipGapSec) {
+        if (!data.fatal) {
+          return false;
+        }
+        if (typeof instance.startLoad !== "function") {
+          return false;
+        }
+        const futureAttempts =
+          (futureRecoveryAttemptsBySn.get(frag.sn) ?? 0) + 1;
+        if (futureAttempts > maxConsecutiveSkips) {
+          return false;
+        }
+        futureRecoveryAttemptsBySn.set(frag.sn, futureAttempts);
+        instance.startLoad(frag.start);
+        return true;
+      }
+
       // Skip proactively on the 2nd non-fatal error for the same sn so Vidstack
       // does not tear down the player on a subsequent fatal error.
       if (!data.fatal) {
@@ -275,14 +316,6 @@ export function createDeadSegmentRecoveryController(options?: {
         if (count < NON_FATAL_ATTEMPTS_BEFORE_SKIP) {
           return false;
         }
-      }
-
-      // Deduplicate repeated error callbacks for the same segment before seek settles
-      if (lastSkippedSn === frag.sn) {
-        if (data.fatal && lastSkippedTargetSec !== null && typeof instance.startLoad === "function") {
-          instance.startLoad(lastSkippedTargetSec);
-        }
-        return true;
       }
 
       if (consecutiveSkips >= maxConsecutiveSkips) {
@@ -336,6 +369,7 @@ export function createDeadSegmentRecoveryController(options?: {
         return;
       }
       attemptsBySn.delete(sn);
+      futureRecoveryAttemptsBySn.delete(sn);
       if (lastSkippedSn === null || sn > lastSkippedSn) {
         consecutiveSkips = 0;
         lastSkippedSn = null;

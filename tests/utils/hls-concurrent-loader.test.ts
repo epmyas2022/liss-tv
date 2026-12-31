@@ -295,7 +295,8 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
   recovery.recordFragLoaded(6);
   assert.equal(recovery.getConsecutiveSkips(), 0);
 
-  // 3 consecutive distinct dead segments allowed; 4th trips circuit breaker
+  // 3 consecutive distinct dead segments at playhead allowed; 4th trips circuit breaker
+  media.currentTime = 40;
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
@@ -304,6 +305,7 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
     }),
     true,
   );
+  media.currentTime = 44;
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
@@ -312,6 +314,7 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
     }),
     true,
   );
+  media.currentTime = 48;
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
@@ -320,6 +323,7 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
     }),
     true,
   );
+  media.currentTime = 52;
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
@@ -331,6 +335,7 @@ test("createDeadSegmentRecoveryController skips isolated dead segment, deduplica
 
   // Near-EOF guard: never seek past duration - 0.25s
   recovery.recordFragLoaded(14);
+  media.currentTime = 596;
   const eofSkipped = recovery.handleFragError(fakeInstance, {
     fatal: true,
     details: "fragLoadError",
@@ -408,7 +413,8 @@ test("dead-segment recovery triggers onDegradedStream on 2nd dead segment even w
   // Healthy segment plays in between
   recovery.recordFragLoaded(6, "main");
 
-  // 2nd dead segment later in episode -> switch to fallback server instead of skipping again
+  // 2nd dead segment later in episode at playhead -> switch to fallback server instead of skipping again
+  media.currentTime = 80;
   assert.equal(
     recovery.handleFragError(fakeInstance, {
       fatal: true,
@@ -418,6 +424,62 @@ test("dead-segment recovery triggers onDegradedStream on 2nd dead segment even w
     true,
   );
   assert.equal(degradedCalls, 1);
+});
+
+test("createDeadSegmentRecoveryController never jumps media.currentTime ahead on future read-ahead segment errors and never seeks backwards on past segments", () => {
+  const recovery = createDeadSegmentRecoveryController();
+  const startLoads: Array<number | undefined> = [];
+  const media = { currentTime: 60, duration: 5400 };
+  const fakeInstance = {
+    media,
+    startLoad: (pos?: number) => {
+      startLoads.push(pos);
+    },
+  };
+
+  // Non-fatal errors on a future read-ahead segment (start=150 while watching 60s) must NEVER jump playhead
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 15, type: "main", level: 0, start: 150, duration: 10 },
+    }),
+    false,
+  );
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: false,
+      details: "fragLoadTimeOut",
+      frag: { sn: 15, type: "main", level: 0, start: 150, duration: 10 },
+    }),
+    false,
+  );
+  assert.equal(media.currentTime, 60);
+  assert.equal(recovery.getConsecutiveSkips(), 0);
+
+  // Fatal error on a future read-ahead segment restarts loading at frag.start WITHOUT jumping media.currentTime
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadTimeOut",
+      frag: { sn: 15, type: "main", level: 0, start: 150, duration: 10 },
+    }),
+    true,
+  );
+  assert.equal(media.currentTime, 60);
+  assert.deepEqual(startLoads, [150]);
+  assert.equal(recovery.getConsecutiveSkips(), 0);
+
+  // Already-played segment (start=20, dur=10 -> end=30 while watching 60s) must be ignored
+  assert.equal(
+    recovery.handleFragError(fakeInstance, {
+      fatal: true,
+      details: "fragLoadError",
+      frag: { sn: 2, type: "main", level: 0, start: 20, duration: 10 },
+    }),
+    false,
+  );
+  assert.equal(media.currentTime, 60);
 });
 
 test("configureHlsInstance prefetches audio track fragments instead of main video fragments when frag.type is audio", async () => {

@@ -376,7 +376,7 @@ export default function SmartTvPlayer({
               capLevelToPlayerSize: false,
               fragLoadingRetryDelay: 1000,
               fragLoadingMaxRetry: 2,
-              fragLoadingTimeOut: 12000,
+              fragLoadingTimeOut: 20000,
               startFragPrefetch: true,
               maxFragLookUpTolerance: 0.25,
               ...(isOkRuStream ? OKRU_ABR_HLS_CONFIG : {}),

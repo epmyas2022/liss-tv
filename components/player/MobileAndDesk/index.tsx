@@ -190,7 +190,7 @@ export default function MobileAndDeskPlayer({
                 capLevelToPlayerSize: false,
                 fragLoadingRetryDelay: 1000,
                 fragLoadingMaxRetry: 2,
-                fragLoadingTimeOut: 12000,
+                fragLoadingTimeOut: 20000,
                 manifestLoadingTimeOut: 12000,
                 manifestLoadingMaxRetry: 1,
                 startFragPrefetch: true,
