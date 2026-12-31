@@ -4,16 +4,23 @@ import Database from "better-sqlite3";
 import {
   addCustomSourceForManager,
   canManageCustomSources,
+  dismissPendingReviewForManager,
   getCustomSourceEpisodeCountsForManager,
   getTmdbTargetForCustomSourcesManager,
   isCustomSourceAdminEmail,
   listAllCustomSourcesForManager,
   listCustomSourcesForManager,
+  listPendingReviewsForManager,
   previewCustomSourceForManager,
   removeCustomSourceForManager,
+  reportPlaybackFailureForUser,
   searchOkRuForManager,
   searchTmdbForCustomSourcesManager,
 } from "@/services/custom-source.manager";
+import {
+  listPendingReviews,
+  recordPendingReview,
+} from "@/services/pending-review.store";
 
 describe("custom-source.manager", () => {
   it("evaluates CUSTOM_SOURCES_ADMIN_EMAILS case-insensitively and allows any authenticated user when unset", () => {
@@ -362,6 +369,173 @@ describe("custom-source.manager", () => {
       adminDeps,
     );
     assert.ok("error" in badRuntime);
+
+    db.close();
+  });
+
+  it("auto-resolves pending review on save, gates admin pending actions, and reports non-addon playback errors for authenticated users", async () => {
+    const db = new Database(":memory:");
+
+    const ep8Pending = recordPendingReview(
+      {
+        mediaType: "serie",
+        tmdbId: 1405,
+        season: 8,
+        episode: 8,
+        mediaTitle: "Dexter",
+        mediaYear: "2006",
+        reason: "no_traditional_sources",
+      },
+      { db, now: 1_000 },
+    );
+    const ep9Pending = recordPendingReview(
+      {
+        mediaType: "serie",
+        tmdbId: 1405,
+        season: 8,
+        episode: 9,
+        mediaTitle: "Dexter",
+        mediaYear: "2006",
+        reason: "traditional_providers_failed",
+      },
+      { db, now: 2_000 },
+    );
+    assert.ok(ep8Pending && ep9Pending);
+
+    const nonAdminDeps = {
+      db,
+      verifySession: async () => ({ valid: true, email: "viewer@liss.tv" }),
+      adminEmailsEnv: "admin@liss.tv",
+    };
+    const unauthDeps = {
+      db,
+      verifySession: async () => ({ valid: false }),
+      adminEmailsEnv: "admin@liss.tv",
+    };
+    const adminDeps = {
+      db,
+      verifySession: async () => ({ valid: true, email: "admin@liss.tv" }),
+      adminEmailsEnv: "admin@liss.tv",
+      validateAndProbe: async () => ({
+        normalizedUrl: "https://ok.ru/videoembed/4736989530741",
+        hostName: "OK.ru",
+        mediaType: "hls" as const,
+        videoTitle: "Dexter 8x08",
+        durationSeconds: 3000,
+        maxQualityHeight: 720,
+        availableQualities: ["720p"],
+      }),
+    };
+
+    // Unauth & non-admin denied admin pending actions
+    assert.ok("error" in (await listPendingReviewsForManager(null, {}, unauthDeps)));
+    assert.ok("error" in (await listPendingReviewsForManager("tok", {}, nonAdminDeps)));
+    assert.ok("error" in (await dismissPendingReviewForManager("tok", ep8Pending.id, nonAdminDeps)));
+
+    // Admin sees both pending episodes
+    const listedBefore = await listPendingReviewsForManager("admin-tok", {}, adminDeps);
+    assert.ok("items" in listedBefore);
+    assert.equal(listedBefore.items.length, 2);
+
+    // Saving a custom source for 8x08 auto-resolves 8x08 only (leaves 8x09 pending)
+    const saved = await addCustomSourceForManager(
+      "admin-tok",
+      {
+        mediaType: "serie",
+        tmdbId: 1405,
+        season: 8,
+        episode: 8,
+        rawInput: "https://ok.ru/video/4736989530741",
+        language: "Latino",
+      },
+      adminDeps,
+    );
+    assert.ok("source" in saved);
+
+    const listedAfterSave = await listPendingReviewsForManager("admin-tok", {}, adminDeps);
+    assert.ok("items" in listedAfterSave);
+    assert.equal(listedAfterSave.items.length, 1);
+    assert.equal(listedAfterSave.items[0].episode, 9);
+
+    // Admin can dismiss 8x09
+    const dismissed = await dismissPendingReviewForManager(
+      "admin-tok",
+      ep9Pending.id,
+      adminDeps,
+    );
+    assert.deepEqual(dismissed, { dismissed: true });
+    assert.equal(listPendingReviews({}, { db }).length, 0);
+
+    // Runtime playback failure reporting:
+    // 1) Unauthenticated rejected
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        null,
+        {
+          mediaType: "movie",
+          tmdbId: 999,
+          mediaTitle: "Swindle",
+          errorMessage: "HLS fatal error",
+        },
+        unauthDeps,
+      ),
+      { recorded: false },
+    );
+
+    // 2) Stremio addon errors ignored even for authenticated users
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        "viewer-tok",
+        {
+          mediaType: "movie",
+          tmdbId: 999,
+          mediaTitle: "Swindle",
+          errorMessage: "502 from addon",
+          provider: "stremio:env-notorrent:1",
+        },
+        nonAdminDeps,
+      ),
+      { recorded: false },
+    );
+
+    // 3) Series missing season/episode rejected
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        "viewer-tok",
+        {
+          mediaType: "serie",
+          tmdbId: 1405,
+          mediaTitle: "Dexter",
+          errorMessage: "HLS fatal error",
+        },
+        nonAdminDeps,
+      ),
+      { recorded: false },
+    );
+
+    // 4) Authenticated non-admin viewer can report non-addon fatal playback failure
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        "viewer-tok",
+        {
+          mediaType: "movie",
+          tmdbId: 999,
+          mediaTitle: "Swindle",
+          mediaYear: "2013",
+          posterUrl: "https://image.tmdb.org/t/p/w500/swindle.jpg",
+          errorMessage: "Error fatal en segmento HLS",
+          provider: "poseidonhd",
+        },
+        nonAdminDeps,
+      ),
+      { recorded: true },
+    );
+
+    const pendingAfterReport = listPendingReviews({}, { db });
+    assert.equal(pendingAfterReport.length, 1);
+    assert.equal(pendingAfterReport[0].tmdbId, 999);
+    assert.equal(pendingAfterReport[0].reason, "playback_error");
+    assert.equal(pendingAfterReport[0].mediaTitle, "Swindle");
 
     db.close();
   });

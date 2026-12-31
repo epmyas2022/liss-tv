@@ -28,12 +28,21 @@ import {
   type SearchOkRuInput,
   type SearchOkRuResult,
 } from "./okru-search.service";
+import {
+  dismissPendingReview,
+  listPendingReviews,
+  markPendingReviewResolved,
+  recordPendingReview,
+  type ListPendingReviewsFilters,
+  type PendingReviewRecord,
+} from "./pending-review.store";
 
 const PB_SESSION_TIMEOUT_MS = 10_000;
 const DEFAULT_LANGUAGE = "Latino";
 const MAX_LABEL_LENGTH = 80;
 const MAX_LANGUAGE_LENGTH = 32;
 const MAX_SEARCH_ITEMS = 10;
+const MAX_PLAYBACK_ERROR_LENGTH = 240;
 
 const UNAUTHORIZED_ERROR =
   "Debes iniciar sesión con permisos para administrar fuentes personalizadas.";
@@ -104,6 +113,18 @@ export interface AddCustomSourceManagerInput {
   mediaTitle?: string;
   mediaYear?: string;
   posterUrl?: string;
+}
+
+export interface ReportPlaybackFailureInput {
+  mediaType: MediaType;
+  tmdbId: number;
+  season?: number;
+  episode?: number;
+  mediaTitle?: string;
+  mediaYear?: string;
+  posterUrl?: string;
+  errorMessage?: string;
+  provider?: string;
 }
 
 function readAdminEmailsConfig(override?: string): string {
@@ -482,6 +503,20 @@ export async function addCustomSourceForManager(
     { db: deps.db },
   );
 
+  try {
+    markPendingReviewResolved(
+      {
+        mediaType: input.mediaType,
+        tmdbId: input.tmdbId,
+        season: input.mediaType === "serie" ? input.season : 0,
+        episode: input.mediaType === "serie" ? input.episode : 0,
+      },
+      { db: deps.db },
+    );
+  } catch (err) {
+    console.warn("[CustomSources] Failed to auto-resolve pending review:", err);
+  }
+
   return { source };
 }
 
@@ -599,4 +634,101 @@ export async function getTmdbTargetForCustomSourcesManager(
   } catch {
     return { error: "No se pudo cargar la ficha desde TMDB." };
   }
+}
+
+export async function listPendingReviewsForManager(
+  token: string | null,
+  filters: ListPendingReviewsFilters = {},
+  deps: CustomSourceManagerDeps = {},
+): Promise<{ items: PendingReviewRecord[] } | { error: string }> {
+  const access = await canManageCustomSources(token, deps);
+  if (!access.allowed) {
+    return { error: UNAUTHORIZED_ERROR };
+  }
+
+  const safeFilters: ListPendingReviewsFilters = {
+    ...(typeof filters?.search === "string" && filters.search.trim()
+      ? { search: filters.search.trim() }
+      : {}),
+    ...(filters?.mediaType === "movie" || filters?.mediaType === "serie"
+      ? { mediaType: filters.mediaType }
+      : {}),
+    ...(filters?.status === "pending" ||
+    filters?.status === "resolved" ||
+    filters?.status === "dismissed"
+      ? { status: filters.status }
+      : {}),
+  };
+
+  return { items: listPendingReviews(safeFilters, { db: deps.db }) };
+}
+
+export async function dismissPendingReviewForManager(
+  token: string | null,
+  id: string,
+  deps: CustomSourceManagerDeps = {},
+): Promise<{ dismissed: boolean } | { error: string }> {
+  const access = await canManageCustomSources(token, deps);
+  if (!access.allowed) {
+    return { error: UNAUTHORIZED_ERROR };
+  }
+
+  if (typeof id !== "string" || !id.trim()) {
+    return { error: "Identificador de pendiente inválido." };
+  }
+
+  const dismissed = dismissPendingReview(id.trim(), { db: deps.db });
+  return { dismissed };
+}
+
+export async function reportPlaybackFailureForUser(
+  token: string | null,
+  input: ReportPlaybackFailureInput,
+  deps: CustomSourceManagerDeps = {},
+): Promise<{ recorded: boolean }> {
+  const access = await canManageCustomSources(token, deps);
+  if (!access.authenticated) {
+    return { recorded: false };
+  }
+
+  const provider =
+    typeof input?.provider === "string" ? input.provider.trim().toLowerCase() : "";
+  if (provider.startsWith("stremio:")) {
+    return { recorded: false };
+  }
+
+  const targetError = validateTarget({
+    mediaType: input?.mediaType,
+    tmdbId: input?.tmdbId,
+    season: input?.season,
+    episode: input?.episode,
+  });
+  if (targetError) {
+    return { recorded: false };
+  }
+
+  const trimmedError =
+    typeof input.errorMessage === "string"
+      ? input.errorMessage.trim().slice(0, MAX_PLAYBACK_ERROR_LENGTH)
+      : "";
+  const formattedError = provider && trimmedError
+    ? `${provider}: ${trimmedError}`
+    : trimmedError || (provider ? `${provider}: error de reproducción` : "Error de reproducción");
+
+  const saved = recordPendingReview(
+    {
+      mediaType: input.mediaType,
+      tmdbId: input.tmdbId,
+      season: input.mediaType === "serie" ? input.season : undefined,
+      episode: input.mediaType === "serie" ? input.episode : undefined,
+      mediaTitle: typeof input.mediaTitle === "string" ? input.mediaTitle.trim() : "",
+      mediaYear: typeof input.mediaYear === "string" ? input.mediaYear.trim() : "",
+      posterUrl: typeof input.posterUrl === "string" ? input.posterUrl.trim() : "",
+      reason: "playback_error",
+      lastError: formattedError,
+    },
+    { db: deps.db },
+  );
+
+  return { recorded: Boolean(saved) };
 }

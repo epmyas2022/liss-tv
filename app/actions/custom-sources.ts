@@ -5,15 +5,19 @@ import type { MediaType } from "@/types/movie";
 import {
   addCustomSourceForManager,
   canManageCustomSources,
+  dismissPendingReviewForManager,
   getCustomSourceEpisodeCountsForManager,
   getTmdbTargetForCustomSourcesManager,
   listAllCustomSourcesForManager,
   listCustomSourcesForManager,
+  listPendingReviewsForManager,
   previewCustomSourceForManager,
   removeCustomSourceForManager,
+  reportPlaybackFailureForUser,
   searchOkRuForManager,
   searchTmdbForCustomSourcesManager,
   type AddCustomSourceManagerInput,
+  type ReportPlaybackFailureInput,
   type TmdbAdminSearchItem,
   type TmdbAdminTargetDetail,
 } from "@/services/custom-source.manager";
@@ -27,6 +31,10 @@ import type {
   SearchOkRuInput,
   SearchOkRuResult,
 } from "@/services/okru-search.service";
+import type {
+  ListPendingReviewsFilters,
+  PendingReviewRecord,
+} from "@/services/pending-review.store";
 
 function extractTokenFromCookieValue(rawValue: string | undefined): string | null {
   if (!rawValue || !rawValue.trim()) return null;
@@ -130,4 +138,25 @@ export async function getTmdbTargetForCustomSourcesAction(
 ): Promise<{ target: TmdbAdminTargetDetail } | { error: string }> {
   const token = await readCurrentPbToken();
   return getTmdbTargetForCustomSourcesManager(token, mediaType, tmdbId);
+}
+
+export async function listPendingReviewsAction(
+  filters: ListPendingReviewsFilters = {},
+): Promise<{ items: PendingReviewRecord[] } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return listPendingReviewsForManager(token, filters);
+}
+
+export async function dismissPendingReviewAction(
+  id: string,
+): Promise<{ dismissed: boolean } | { error: string }> {
+  const token = await readCurrentPbToken();
+  return dismissPendingReviewForManager(token, id);
+}
+
+export async function reportPlaybackFailureAction(
+  input: ReportPlaybackFailureInput,
+): Promise<{ recorded: boolean }> {
+  const token = await readCurrentPbToken();
+  return reportPlaybackFailureForUser(token, input);
 }

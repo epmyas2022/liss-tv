@@ -10,7 +10,10 @@ import {
   getMovieUrl,
   resolveAlternateStreamAction,
 } from "@/app/actions/movie";
-import { canManageCustomSourcesAction } from "@/app/actions/custom-sources";
+import {
+  canManageCustomSourcesAction,
+  reportPlaybackFailureAction,
+} from "@/app/actions/custom-sources";
 import type { AlternateProviderMatch } from "@/services/cross-provider.service";
 import { type MediaPlayerInstance } from "@vidstack/react";
 import NextEpisode from "./ui/NextEpisode";
@@ -742,6 +745,36 @@ export function PlayerView() {
             setErrorMessage(message);
             if (moviePreview) {
               void loadAlternativesForPreview(moviePreview, false);
+              const failingProvider =
+                activeStreamProvider ||
+                moviePreview.provider ||
+                (typeof moviePreview.context?.provider === "string"
+                  ? moviePreview.context.provider
+                  : undefined);
+              const isAddonProvider = Boolean(
+                failingProvider?.toLowerCase().startsWith("stremio:"),
+              );
+              const hasValidCoords =
+                previewMediaType === "movie" ||
+                (previewCoords.season !== undefined &&
+                  previewCoords.episode !== undefined);
+              if (previewTmdbId !== null && !isAddonProvider && hasValidCoords) {
+                const yearRaw = moviePreview.context?.year;
+                void reportPlaybackFailureAction({
+                  mediaType: previewMediaType,
+                  tmdbId: previewTmdbId,
+                  season: previewMediaType === "serie" ? previewCoords.season : undefined,
+                  episode: previewMediaType === "serie" ? previewCoords.episode : undefined,
+                  mediaTitle: moviePreview.title || "",
+                  mediaYear:
+                    typeof yearRaw === "string" || typeof yearRaw === "number"
+                      ? String(yearRaw)
+                      : "",
+                  posterUrl: moviePreview.image || moviePreview.backgroundImage || "",
+                  errorMessage: message,
+                  provider: failingProvider,
+                }).catch(() => undefined);
+              }
             }
           }}
         >
