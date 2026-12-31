@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSegmentResponseInit,
+  fetchParallelRangeSegment,
   fetchValidatedSegment,
   isOkRuCdn,
   isThirdPartyPublicCdn,
@@ -419,4 +420,73 @@ test("fetchValidatedSegment streams immediately without buffering when streamDir
     assert.deepEqual(firstChunk.value, payload);
     await reader.cancel();
   }
+});
+
+test("fetchParallelRangeSegment probes first range, fetches remaining chunks in parallel (even with HTTP 200 + Content-Range like okcdn.ru), and reassembles exact bytes", async () => {
+  const fullSegment = new Uint8Array(1_200_000);
+  for (let i = 0; i < fullSegment.length; i++) {
+    fullSegment[i] = i % 251;
+  }
+
+  const seenRanges: string[] = [];
+  const mockFetch: typeof fetch = async (_input, init) => {
+    const headersObj = (init?.headers ?? {}) as Record<string, string>;
+    const range = headersObj.range || headersObj.Range || "";
+    seenRanges.push(range);
+    const match = range.match(/^bytes=(\d+)-(\d+)$/);
+    assert.ok(match, `Expected valid Range header, got: ${range}`);
+    const start = Number.parseInt(match[1], 10);
+    const end = Math.min(fullSegment.length - 1, Number.parseInt(match[2], 10));
+    const slice = fullSegment.subarray(start, end + 1);
+    return new Response(slice, {
+      status: 200, // okcdn.ru returns 200 with Content-Range
+      headers: {
+        "content-type": "video/mp2t",
+        "content-length": String(slice.byteLength),
+        "content-range": `bytes ${start}-${end}/${fullSegment.length}`,
+      },
+    });
+  };
+
+  const result = await fetchParallelRangeSegment({
+    url: "https://vd196.okcdn.ru/video/HIGH00000.ts",
+    headers: { referer: "https://ok.ru/" },
+    fetchFn: mockFetch,
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, "buffered");
+  if (result.kind === "buffered") {
+    assert.equal(result.status, 200);
+    assert.equal(result.body.byteLength, fullSegment.byteLength);
+    assert.deepEqual(result.body, fullSegment);
+    assert.equal(result.headers.get("content-range"), null);
+  }
+  assert.ok(seenRanges.length >= 3, `Expected multi-range parallel fetch, saw: ${seenRanges.join(", ")}`);
+});
+
+test("fetchParallelRangeSegment returns null on chunk failure so caller can fall back to standard single-connection fetch", async () => {
+  let callCount = 0;
+  const mockFetch: typeof fetch = async () => {
+    callCount++;
+    if (callCount === 1) {
+      return new Response(new Uint8Array(262_144), {
+        status: 206,
+        headers: {
+          "content-range": "bytes 0-262143/1048576",
+          "content-length": "262144",
+        },
+      });
+    }
+    return new Response("Server Error", { status: 503 });
+  };
+
+  const result = await fetchParallelRangeSegment({
+    url: "https://vd196.okcdn.ru/video/HIGH00000.ts",
+    headers: {},
+    fetchFn: mockFetch,
+    onWarn: () => {},
+  });
+
+  assert.equal(result, null);
 });

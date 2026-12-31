@@ -3,6 +3,9 @@ export const SEGMENT_CONNECT_TIMEOUT_MS = 4_000;
 export const OKRU_SEGMENT_CONNECT_TIMEOUT_MS = 10_000;
 export const SEGMENT_BODY_TIMEOUT_MS = 4_500;
 export const SEGMENT_RETRY_DELAYS_MS = [250] as const;
+const PARALLEL_RANGE_PROBE_BYTES = 256 * 1024;
+const PARALLEL_RANGE_MIN_CHUNK_BYTES = 256 * 1024;
+const PARALLEL_RANGE_MAX_CONCURRENCY = 4;
 const RATE_LIMIT_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 const MAX_RETRY_AFTER_MS = 3_000;
 
@@ -405,6 +408,272 @@ export async function fetchValidatedSegment(
   const errorMessage =
     lastError instanceof Error ? lastError.message : String(lastError ?? "Unknown upstream error");
   return { kind: "failed", errorMessage };
+}
+
+export interface FetchParallelRangeSegmentOptions {
+  url: string;
+  headers: Record<string, string>;
+  signal?: AbortSignal;
+  fetchFn?: typeof fetch;
+  dispatcher?: unknown;
+  connectTimeoutMs?: number;
+  bodyTimeoutMs?: number;
+  maxBufferedBytes?: number;
+  maxConcurrency?: number;
+  onWarn?: (message: string) => void;
+}
+
+function parseContentRangeHeader(
+  value: string | null,
+): { start: number; end: number; total: number } | null {
+  if (!value) return null;
+  const match = value.trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+  if (!match) return null;
+  const start = Number.parseInt(match[1], 10);
+  const end = Number.parseInt(match[2], 10);
+  const total = Number.parseInt(match[3], 10);
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    !Number.isSafeInteger(total) ||
+    start < 0 ||
+    end < start ||
+    total <= end
+  ) {
+    return null;
+  }
+  return { start, end, total };
+}
+
+async function fetchSingleRangeChunk(params: {
+  url: string;
+  headers: Record<string, string>;
+  start: number;
+  end: number;
+  expectedBytes: number;
+  signal?: AbortSignal;
+  fetchFn: typeof fetch;
+  dispatcher?: unknown;
+  connectTimeoutMs: number;
+  bodyTimeoutMs: number;
+}): Promise<{ status: number; body: Uint8Array; headers: Headers } | null> {
+  const controller = new AbortController();
+  let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    controller.abort(new Error("Parallel range connect timeout"));
+  }, params.connectTimeoutMs);
+  let bodyTimer: ReturnType<typeof setTimeout> | null = null;
+  const onCallerAbort = () => controller.abort(params.signal?.reason);
+  params.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  try {
+    const init: RequestInit & { dispatcher?: unknown } = {
+      headers: {
+        ...params.headers,
+        range: `bytes=${params.start}-${params.end}`,
+      },
+      signal: controller.signal,
+      ...(params.dispatcher ? { dispatcher: params.dispatcher } : {}),
+    };
+    const res = await params.fetchFn(params.url, init);
+    if (connectTimer !== null) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+
+    if (!res.ok && res.status !== 206) {
+      await res.body?.cancel().catch(() => undefined);
+      return { status: res.status, body: new Uint8Array(0), headers: res.headers };
+    }
+
+    const resetBodyTimer = () => {
+      if (bodyTimer !== null) clearTimeout(bodyTimer);
+      bodyTimer = setTimeout(() => {
+        controller.abort(new Error("Parallel range body stall timeout"));
+      }, params.bodyTimeoutMs);
+    };
+    resetBodyTimer();
+
+    const body = await readBufferedBody(
+      res,
+      null,
+      Math.max(params.expectedBytes + 1024, MAX_BUFFERED_SEGMENT_BYTES),
+      controller.signal,
+      resetBodyTimer,
+    );
+
+    return { status: res.status, body, headers: res.headers };
+  } catch {
+    return null;
+  } finally {
+    if (connectTimer !== null) clearTimeout(connectTimer);
+    if (bodyTimer !== null) clearTimeout(bodyTimer);
+    params.signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+/**
+ * Downloads a segment using parallel HTTP Range requests to overcome per-connection
+ * CDN throttling (e.g. okcdn.ru / mycdn.me from datacenter IPs).
+ * Returns `null` when the caller should fall back to standard single-connection fetch.
+ */
+export async function fetchParallelRangeSegment(
+  options: FetchParallelRangeSegmentOptions,
+): Promise<SegmentFetchResult | null> {
+  const {
+    url,
+    headers,
+    signal,
+    fetchFn = fetch,
+    dispatcher,
+    connectTimeoutMs = OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+    bodyTimeoutMs = OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+    maxBufferedBytes = MAX_BUFFERED_SEGMENT_BYTES,
+    maxConcurrency = PARALLEL_RANGE_MAX_CONCURRENCY,
+    onWarn = (msg) => console.warn(msg),
+  } = options;
+
+  if (signal?.aborted) {
+    return { kind: "aborted" };
+  }
+
+  const probeEnd = PARALLEL_RANGE_PROBE_BYTES - 1;
+  const first = await fetchSingleRangeChunk({
+    url,
+    headers,
+    start: 0,
+    end: probeEnd,
+    expectedBytes: PARALLEL_RANGE_PROBE_BYTES,
+    signal,
+    fetchFn,
+    dispatcher,
+    connectTimeoutMs,
+    bodyTimeoutMs,
+  });
+
+  if (signal?.aborted) {
+    return { kind: "aborted" };
+  }
+  if (!first) {
+    return null;
+  }
+  if (first.status >= 400) {
+    if (first.status === 416 || first.status >= 500 || first.status === 429 || first.status === 408) {
+      return null;
+    }
+    return { kind: "upstream-error", status: first.status };
+  }
+
+  const contentRange = parseContentRangeHeader(first.headers.get("content-range"));
+  const cleanHeaders = new Headers(first.headers);
+  cleanHeaders.delete("content-range");
+
+  // Upstream either sent the entire file directly or the file fits inside the first probe chunk
+  if (!contentRange || contentRange.total <= first.body.byteLength) {
+    const expectedTotal = contentRange?.total ?? parseContentLength(first.headers.get("content-length"));
+    if (expectedTotal !== null && first.body.byteLength !== expectedTotal) {
+      return null;
+    }
+    return {
+      kind: "buffered",
+      status: 200,
+      body: first.body,
+      headers: cleanHeaders,
+    };
+  }
+
+  if (contentRange.start !== 0 || contentRange.total > maxBufferedBytes) {
+    return null;
+  }
+
+  const remainingStart = first.body.byteLength;
+  const remainingBytes = contentRange.total - remainingStart;
+  if (remainingBytes <= 0) {
+    return {
+      kind: "buffered",
+      status: 200,
+      body: first.body,
+      headers: cleanHeaders,
+    };
+  }
+
+  const partCount = Math.max(
+    1,
+    Math.min(
+      maxConcurrency,
+      Math.ceil(remainingBytes / PARALLEL_RANGE_MIN_CHUNK_BYTES),
+    ),
+  );
+  const chunkSize = Math.ceil(remainingBytes / partCount);
+  const ranges: Array<{ start: number; end: number; expected: number }> = [];
+  for (let i = 0; i < partCount; i++) {
+    const start = remainingStart + i * chunkSize;
+    if (start >= contentRange.total) break;
+    const end = Math.min(contentRange.total - 1, start + chunkSize - 1);
+    ranges.push({ start, end, expected: end - start + 1 });
+  }
+
+  const parallelController = new AbortController();
+  const onCallerAbort = () => parallelController.abort(signal?.reason);
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  try {
+    const results = await Promise.all(
+      ranges.map(async (range) => {
+        const res = await fetchSingleRangeChunk({
+          url,
+          headers,
+          start: range.start,
+          end: range.end,
+          expectedBytes: range.expected,
+          signal: parallelController.signal,
+          fetchFn,
+          dispatcher,
+          connectTimeoutMs,
+          bodyTimeoutMs,
+        });
+        if (
+          !res ||
+          res.status >= 400 ||
+          res.body.byteLength !== range.expected
+        ) {
+          parallelController.abort(new Error("Parallel range chunk failed"));
+          return null;
+        }
+        return res.body;
+      }),
+    );
+
+    if (signal?.aborted) {
+      return { kind: "aborted" };
+    }
+
+    if (results.some((chunk) => chunk === null)) {
+      onWarn(`[m3u8 proxy] Parallel range download incomplete for ${url}, falling back`);
+      return null;
+    }
+
+    const assembled = new Uint8Array(contentRange.total);
+    assembled.set(first.body, 0);
+    let offset = first.body.byteLength;
+    for (const chunk of results) {
+      if (!chunk) return null;
+      assembled.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    if (offset !== contentRange.total) {
+      return null;
+    }
+
+    return {
+      kind: "buffered",
+      status: 200,
+      body: assembled,
+      headers: cleanHeaders,
+    };
+  } finally {
+    signal?.removeEventListener("abort", onCallerAbort);
+  }
 }
 
 export function buildSegmentResponseInit(result: SegmentFetchResult): {

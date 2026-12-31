@@ -537,19 +537,19 @@ test("isOkRuProxiedUrl detects both direct and /api/video/m3u8-proxied OK.ru CDN
   );
 });
 
-test("pickFastStartLevelIndex picks the lowest level >= 360p and falls back to lowest level when all are < 360p", () => {
+test("pickFastStartLevelIndex picks the lowest level >= 300p (including widescreen 640x336) and falls back to lowest level when all are < 300p", () => {
   assert.equal(
     pickFastStartLevelIndex([
-      { height: 144, bitrate: 180_000 },
-      { height: 240, bitrate: 370_000 },
-      { height: 360, bitrate: 750_000 },
-      { height: 720, bitrate: 2_500_000 },
-      { height: 1080, bitrate: 5_000_000 },
+      { height: 134, bitrate: 213_000 },
+      { height: 224, bitrate: 444_000 },
+      { height: 336, bitrate: 902_000 },
+      { height: 448, bitrate: 1_217_000 },
+      { height: 672, bitrate: 2_595_000 },
     ]),
     2,
   );
 
-  // Unsorted levels: still picks 480p (lowest >= 360p)
+  // Unsorted levels: still picks 480p (lowest >= 300p)
   assert.equal(
     pickFastStartLevelIndex([
       { height: 1080, bitrate: 5_000_000 },
@@ -559,7 +559,7 @@ test("pickFastStartLevelIndex picks the lowest level >= 360p and falls back to l
     1,
   );
 
-  // Only low levels (< 360p): picks lowest available
+  // Only low levels (< 300p): picks lowest available
   assert.equal(
     pickFastStartLevelIndex([
       { height: 240, bitrate: 370_000 },
@@ -569,7 +569,7 @@ test("pickFastStartLevelIndex picks the lowest level >= 360p and falls back to l
   );
 });
 
-test("configureHlsInstance with fastStart starts at fast level with ABR enabled, blocks prefetch before first fragment loads, and limits prefetch to 1 ahead afterwards", async () => {
+test("configureHlsInstance with fastStart sets startLevel without touching nextLoadLevel (avoiding hls.js invalid level idx error), blocks prefetch before first fragment loads, and limits prefetch to 1 ahead afterwards", async () => {
   const originalFetch = globalThis.fetch;
   clearSegmentCache();
   const requestedUrls: string[] = [];
@@ -589,16 +589,25 @@ test("configureHlsInstance with fastStart starts at fast level with ABR enabled,
       { sn: 2, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts" },
       { sn: 3, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg3.ts" },
     ];
+    let nextLoadLevelSetterCalled = false;
     const fakeInstance = {
       levels: [
-        { height: 240, bitrate: 370_000, details: { fragments } },
-        { height: 360, bitrate: 750_000, details: { fragments } },
-        { height: 720, bitrate: 2_500_000, details: { fragments } },
-        { height: 1080, bitrate: 5_000_000, details: { fragments } },
+        { height: 224, bitrate: 444_000, details: { fragments } },
+        { height: 336, bitrate: 902_000, details: { fragments } },
+        { height: 448, bitrate: 1_217_000, details: { fragments } },
+        { height: 672, bitrate: 2_595_000, details: { fragments } },
       ],
       autoLevelCapping: 0,
       startLevel: -1,
-      nextLoadLevel: -1,
+      get nextLoadLevel() {
+        return -1;
+      },
+      set nextLoadLevel(val: number) {
+        nextLoadLevelSetterCalled = true;
+        if (val < 0) {
+          throw new Error("invalid level idx");
+        }
+      },
       currentLevel: -1,
       loadLevel: -1,
       on(event: string, cb: (event: unknown, data: unknown) => void) {
@@ -609,9 +618,12 @@ test("configureHlsInstance with fastStart starts at fast level with ABR enabled,
     configureHlsInstance({ instance: fakeInstance }, { fastStart: true });
 
     handlers.get("hlsManifestParsed")?.("hlsManifestParsed", {});
-    assert.equal(fakeInstance.startLevel, 1, "Must start on 360p fast-start level");
-    assert.equal(fakeInstance.loadLevel, 1);
-    assert.equal(fakeInstance.nextLoadLevel, -1, "Must allow ABR to upgrade after startup");
+    assert.equal(fakeInstance.startLevel, 1, "Must start on 336p fast-start level");
+    assert.equal(
+      nextLoadLevelSetterCalled,
+      false,
+      "Must NOT assign nextLoadLevel=-1 because hls.js throws fatal 'invalid level idx'",
+    );
     assert.equal(fakeInstance.autoLevelCapping, -1);
 
     // Before first fragment completes: zero prefetches fired

@@ -7,6 +7,7 @@ import {
 } from "@/utils/m3u8";
 import {
   buildSegmentResponseInit,
+  fetchParallelRangeSegment,
   fetchValidatedSegment,
   isOkRuCdn,
   isThirdPartyPublicCdn,
@@ -241,18 +242,32 @@ export async function GET(req: NextRequest) {
       segmentHeaders["range"] = rangeHeader;
     }
 
-    const result = await fetchValidatedSegment({
-      url,
-      headers: segmentHeaders,
-      signal: req.signal,
-      dispatcher: segmentAgent,
-      ...(isOkRuHost
-        ? {
+    let result =
+      isOkRuHost && !rangeHeader
+        ? await fetchParallelRangeSegment({
+            url,
+            headers: segmentHeaders,
+            signal: req.signal,
+            dispatcher: segmentAgent,
             connectTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
             bodyTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
-          }
-        : {}),
-    });
+          })
+        : null;
+
+    if (!result) {
+      result = await fetchValidatedSegment({
+        url,
+        headers: segmentHeaders,
+        signal: req.signal,
+        dispatcher: segmentAgent,
+        ...(isOkRuHost
+          ? {
+              connectTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+              bodyTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+            }
+          : {}),
+      });
+    }
 
     const responseInit = buildSegmentResponseInit(result);
 

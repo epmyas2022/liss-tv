@@ -44,7 +44,7 @@ const blockedDirectHosts = new Set<string>();
 const MAX_CACHE_ITEMS = 24;
 const PREFETCH_AHEAD_COUNT = 3;
 const OKRU_PREFETCH_AHEAD_COUNT = 1;
-const FAST_START_MIN_HEIGHT = 360;
+const FAST_START_MIN_HEIGHT = 300;
 const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
 let hasLoadedFirstFragment = false;
@@ -621,10 +621,6 @@ export function configureHlsInstance(
             const startIdx = pickFastStartLevelIndex(levels);
             instance.autoLevelCapping = -1;
             instance.startLevel = startIdx;
-            instance.nextLoadLevel = -1;
-            if (instance.currentLevel <= 0) {
-              instance.loadLevel = startIdx;
-            }
             return;
           }
 
