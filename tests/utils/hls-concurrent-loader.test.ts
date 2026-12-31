@@ -513,7 +513,7 @@ test("createDeadSegmentRecoveryController restarts loading on fatal audio fragLo
   assert.equal(media.currentTime, 45);
 });
 
-test("isOkRuProxiedUrl detects both direct and /api/video/m3u8-proxied OK.ru CDN URLs", () => {
+test("isOkRuProxiedUrl detects direct and /api/video/m3u8-proxied OK.ru CDN URLs including vkuser.net and ok.ru referer", () => {
   assert.equal(
     isOkRuProxiedUrl(
       "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fvideo.m3u8%3Fsig%3D1&referer=https%3A%2F%2Fok.ru%2F",
@@ -523,6 +523,18 @@ test("isOkRuProxiedUrl detects both direct and /api/video/m3u8-proxied OK.ru CDN
   assert.equal(
     isOkRuProxiedUrl(
       "/api/video/m3u8?url=https%3A%2F%2Fvd77.mycdn.me%2Fseg0.ts",
+    ),
+    true,
+  );
+  assert.equal(
+    isOkRuProxiedUrl(
+      "/api/video/m3u8?url=https%3A%2F%2Fok6-30.vkuser.net%2Fvideo%2FHIGH00001.ts",
+    ),
+    true,
+  );
+  assert.equal(
+    isOkRuProxiedUrl(
+      "/api/video/m3u8?url=https%3A%2F%2Ffuture-cdn.example%2Fvideo.m3u8&referer=https%3A%2F%2Fok.ru%2F",
     ),
     true,
   );

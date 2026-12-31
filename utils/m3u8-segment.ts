@@ -12,7 +12,9 @@ const MAX_RETRY_AFTER_MS = 3_000;
 const THIRD_PARTY_PUBLIC_CDN_HOST_PATTERN =
   /(?:^|\.)(?:tiktokcdn\.com|byteimg\.com|ibytedtos\.com|ttwstatic\.com|googleusercontent\.com)$/i;
 
-const OKRU_CDN_HOST_PATTERN = /(?:^|\.)(?:okcdn\.ru|mycdn\.me)$/i;
+const OKRU_CDN_HOST_PATTERN =
+  /(?:^|\.)(?:okcdn\.ru|mycdn\.me|vkuser\.net|vkuservideo\.(?:net|com)|userapi\.com)$/i;
+const OKRU_REFERER_HOST_PATTERN = /(?:^|\.)(?:ok\.ru|odnoklassniki\.ru)$/i;
 
 export function isThirdPartyPublicCdn(url: string): boolean {
   try {
@@ -25,6 +27,15 @@ export function isThirdPartyPublicCdn(url: string): boolean {
 export function isOkRuCdn(url: string): boolean {
   try {
     return OKRU_CDN_HOST_PATTERN.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isOkRuReferer(referer: string | null | undefined): boolean {
+  if (!referer) return false;
+  try {
+    return OKRU_REFERER_HOST_PATTERN.test(new URL(referer).hostname.toLowerCase());
   } catch {
     return false;
   }

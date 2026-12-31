@@ -5,6 +5,7 @@ import {
   fetchParallelRangeSegment,
   fetchValidatedSegment,
   isOkRuCdn,
+  isOkRuReferer,
   isThirdPartyPublicCdn,
   parseContentLength,
   SEGMENT_BODY_TIMEOUT_MS,
@@ -384,12 +385,21 @@ test("fetchValidatedSegment performs extended rate-limit retries on HTTP 429 and
   }
 });
 
-test("isOkRuCdn matches only okcdn.ru and mycdn.me hosts", () => {
+test("isOkRuCdn matches okcdn.ru, mycdn.me, and VK/OK video CDN hosts (vkuser.net) and isOkRuReferer matches ok.ru", () => {
   assert.equal(isOkRuCdn("https://vd41.okcdn.ru/video.ts?token=1"), true);
   assert.equal(isOkRuCdn("https://vd123.mycdn.me/seg-001.ts"), true);
   assert.equal(isOkRuCdn("https://okcdn.ru/master.m3u8"), true);
+  assert.equal(isOkRuCdn("https://ok6-30.vkuser.net/video/HIGH00001.ts"), true);
+  assert.equal(isOkRuCdn("https://vd1.vkuservideo.net/seg.ts"), true);
   assert.equal(isOkRuCdn("https://evil-okcdn.ru/seg.ts"), false);
   assert.equal(isOkRuCdn("https://cdn.example.com/seg.ts"), false);
+
+  assert.equal(isOkRuReferer("https://ok.ru/"), true);
+  assert.equal(isOkRuReferer("https://m.ok.ru/video/123"), true);
+  assert.equal(isOkRuReferer("https://odnoklassniki.ru/"), true);
+  assert.equal(isOkRuReferer("https://evil-ok.ru/"), false);
+  assert.equal(isOkRuReferer("https://poseidonhd.com/"), false);
+  assert.equal(isOkRuReferer(null), false);
 });
 
 test("fetchValidatedSegment streams immediately without buffering when streamDirectly is true and preserves Content-Length", async () => {

@@ -10,6 +10,7 @@ import {
   fetchParallelRangeSegment,
   fetchValidatedSegment,
   isOkRuCdn,
+  isOkRuReferer,
   isThirdPartyPublicCdn,
   OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
 } from "@/utils/m3u8-segment";
@@ -78,8 +79,8 @@ export async function GET(req: NextRequest) {
   const isManifestUrl =
     isManifestUri(url) ||
     req.nextUrl.searchParams.get("manifest") === "true";
-  const isOkRuHost = isOkRuCdn(url);
   const refererParam = req.nextUrl.searchParams.get("referer");
+  const isOkRuHost = isOkRuCdn(url) || isOkRuReferer(refererParam);
   const directSegmentsParam =
     req.nextUrl.searchParams.get("directSegments") === "true";
 

@@ -1,4 +1,4 @@
-import { isOkRuCdn, parseContentLength } from "@/utils/m3u8-segment";
+import { isOkRuCdn, isOkRuReferer, parseContentLength } from "@/utils/m3u8-segment";
 
 interface CachedSegment {
   data: ArrayBuffer;
@@ -71,7 +71,9 @@ export function isOkRuProxiedUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl, "https://dummy.local");
     const upstream = parsed.searchParams.get("url");
-    return Boolean(upstream && isOkRuCdn(upstream));
+    if (upstream && isOkRuCdn(upstream)) return true;
+    const referer = parsed.searchParams.get("referer");
+    return isOkRuReferer(referer);
   } catch {
     return false;
   }
