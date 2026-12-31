@@ -27,6 +27,7 @@ import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
   isOkRuProxiedUrl,
+  OKRU_ABR_HLS_CONFIG,
 } from "@/utils/hls-concurrent-loader";
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
@@ -375,9 +376,10 @@ export default function SmartTvPlayer({
               capLevelToPlayerSize: false,
               fragLoadingRetryDelay: 1000,
               fragLoadingMaxRetry: 2,
-              fragLoadingTimeOut: isOkRuStream ? 20000 : 12000,
-              startFragPrefetch: !isOkRuStream,
+              fragLoadingTimeOut: 12000,
+              startFragPrefetch: true,
               maxFragLookUpTolerance: 0.25,
+              ...(isOkRuStream ? OKRU_ABR_HLS_CONFIG : {}),
               fLoader: fLoader as any,
             };
 

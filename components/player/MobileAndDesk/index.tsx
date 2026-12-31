@@ -26,6 +26,7 @@ import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
   isOkRuProxiedUrl,
+  OKRU_ABR_HLS_CONFIG,
 } from "@/utils/hls-concurrent-loader";
 
 export default function MobileAndDeskPlayer({
@@ -189,11 +190,12 @@ export default function MobileAndDeskPlayer({
                 capLevelToPlayerSize: false,
                 fragLoadingRetryDelay: 1000,
                 fragLoadingMaxRetry: 2,
-                fragLoadingTimeOut: isOkRuStream ? 20000 : 12000,
+                fragLoadingTimeOut: 12000,
                 manifestLoadingTimeOut: 12000,
                 manifestLoadingMaxRetry: 1,
-                startFragPrefetch: !isOkRuStream,
+                startFragPrefetch: true,
                 maxFragLookUpTolerance: 0.25,
+                ...(isOkRuStream ? OKRU_ABR_HLS_CONFIG : {}),
                 fLoader: fLoader as any,
               };
 

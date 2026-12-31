@@ -9,6 +9,7 @@ import {
   isCompleteSegmentResponse,
   isOkRuProxiedUrl,
   MAX_CONSECUTIVE_SEGMENT_SKIPS,
+  OKRU_ABR_HLS_CONFIG,
   pickFastStartLevelIndex,
   prefetchSegment,
   registerLevelFragments,
@@ -633,21 +634,15 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
     await new Promise((r) => setTimeout(r, 15));
     assert.deepEqual(requestedUrls, []);
 
-    // Once first main fragment finishes loading: upgrades smoothly to highest quality ONCE and allows 1-ahead prefetch
+    // Once first main fragment finishes loading: keeps ABR automatic (never locks nextLoadLevel) and allows 1-ahead prefetch
     handlers.get("hlsFragLoaded")?.("hlsFragLoaded", {
       frag: { sn: 0, type: "main", level: 1 },
     });
     assert.deepEqual(
       nextLoadLevelAssignments,
-      [3],
-      "Must upgrade nextLoadLevel to highest quality (672p) right after first fast segment loads",
+      [],
+      "Must keep ABR fully automatic so hls.js adapts smoothly between 336p, 448p, and 720p based on measured bandwidth",
     );
-
-    // Subsequent loaded fragments must NOT override quality again (respects manual user selection)
-    handlers.get("hlsFragLoaded")?.("hlsFragLoaded", {
-      frag: { sn: 1, type: "main", level: 3 },
-    });
-    assert.deepEqual(nextLoadLevelAssignments, [3]);
 
     handlers.get("hlsFragLoading")?.("hlsFragLoading", {
       frag: { sn: 1, type: "main", level: 1, levelDetails: { fragments } },
@@ -656,6 +651,12 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
     assert.deepEqual(requestedUrls, [
       "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts",
     ]);
+
+    // Responsive ABR tuning for OK.ru starts at a realistic mid-tier estimate (~1.8 Mbps) instead of hls.js 500 kbps default
+    assert.ok(OKRU_ABR_HLS_CONFIG.abrEwmaDefaultEstimate >= 1_500_000);
+    assert.ok(OKRU_ABR_HLS_CONFIG.abrBandWidthUpFactor >= 0.8);
+    assert.ok(OKRU_ABR_HLS_CONFIG.abrEwmaSlowVoD <= 5);
+    assert.equal(OKRU_ABR_HLS_CONFIG.startFragPrefetch, false);
   } finally {
     clearSegmentCache();
     globalThis.fetch = originalFetch;

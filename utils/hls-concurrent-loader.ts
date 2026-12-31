@@ -49,6 +49,22 @@ const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
 let hasLoadedFirstFragment = false;
 
+/**
+ * Responsive ABR tuning applied exclusively to OK.ru streams so hls.js starts
+ * quickly and continuously adapts to real measured throughput (e.g. 336p <-> 448p <-> 720p)
+ * instead of getting stuck on the 500 kbps default estimate or stalling at 1080p.
+ */
+export const OKRU_ABR_HLS_CONFIG = {
+  abrEwmaDefaultEstimate: 1_800_000,
+  abrEwmaFastVoD: 2,
+  abrEwmaSlowVoD: 4,
+  abrBandWidthFactor: 0.9,
+  abrBandWidthUpFactor: 0.85,
+  capLevelToPlayerSize: true,
+  fragLoadingTimeOut: 20_000,
+  startFragPrefetch: false,
+} as const;
+
 export function isOkRuProxiedUrl(rawUrl: string): boolean {
   if (!rawUrl) return false;
   if (isOkRuCdn(rawUrl)) return true;
@@ -621,16 +637,12 @@ export function configureHlsInstance(
     instance.__lissConfigured = true;
     clearSegmentCache();
     let hasLoadedFirstMainFrag = false;
-    let targetUpgradeLevelIdx: number | null = null;
-    let hasUpgradedAfterStart = false;
     const deadSegmentRecovery = createDeadSegmentRecoveryController({
       onDegradedStream: options?.onDegradedStream,
     });
 
     instance.on("hlsManifestLoading", () => {
       hasLoadedFirstMainFrag = false;
-      targetUpgradeLevelIdx = null;
-      hasUpgradedAfterStart = false;
       clearSegmentCache();
     });
 
@@ -639,16 +651,14 @@ export function configureHlsInstance(
         const levels: Array<{ height?: number; bitrate?: number }> =
           instance.levels || [];
         if (levels.length > 1) {
-          const highestIdx = pickHighestLevelIndex(levels);
           if (fastStart) {
             const startIdx = pickFastStartLevelIndex(levels);
-            targetUpgradeLevelIdx = highestIdx > startIdx ? highestIdx : null;
-            hasUpgradedAfterStart = false;
             instance.autoLevelCapping = -1;
             instance.startLevel = startIdx;
             return;
           }
 
+          const highestIdx = pickHighestLevelIndex(levels);
           instance.autoLevelCapping = -1;
           instance.startLevel = highestIdx;
           instance.nextLoadLevel = highestIdx;
@@ -698,16 +708,6 @@ export function configureHlsInstance(
         ) {
           hasLoadedFirstMainFrag = true;
           hasLoadedFirstFragment = true;
-          if (
-            fastStart &&
-            !hasUpgradedAfterStart &&
-            targetUpgradeLevelIdx !== null &&
-            targetUpgradeLevelIdx >= 0 &&
-            targetUpgradeLevelIdx < (instance.levels?.length ?? 0)
-          ) {
-            hasUpgradedAfterStart = true;
-            instance.nextLoadLevel = targetUpgradeLevelIdx;
-          }
         }
         deadSegmentRecovery.recordFragLoaded(frag?.sn, frag?.type);
       } catch {}
