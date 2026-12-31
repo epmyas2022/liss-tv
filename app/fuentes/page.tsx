@@ -13,6 +13,7 @@ import {
   getCustomSourceCountsByEpisode,
   listAllCustomSources,
 } from "@/services/custom-source.store";
+import { listPendingReviews } from "@/services/pending-review.store";
 import { getTmdbDetail } from "@/services/tmdb.service";
 import type { MediaType } from "@/types/movie";
 
@@ -105,9 +106,12 @@ export default async function FuentesPage({ searchParams }: FuentesPageProps) {
   const initialEpisode = parsePositiveIntParam(readSingleParam(resolvedParams.episode));
   const rawTab = readSingleParam(resolvedParams.tab);
   const initialTab =
-    rawTab === "library" || rawTab === "editor" ? rawTab : undefined;
+    rawTab === "library" || rawTab === "editor" || rawTab === "pending"
+      ? rawTab
+      : undefined;
 
   const initialLibrary = listAllCustomSources();
+  const initialPendingReviews = listPendingReviews();
   let initialTarget: TmdbAdminTargetDetail | null = null;
 
   if (mediaType && tmdbId) {
@@ -131,6 +135,7 @@ export default async function FuentesPage({ searchParams }: FuentesPageProps) {
       <Navbar />
       <CustomSourcesAdminClient
         initialLibrary={initialLibrary}
+        initialPendingReviews={initialPendingReviews}
         initialTarget={initialTarget}
         initialSeason={initialSeason}
         initialEpisode={initialEpisode}

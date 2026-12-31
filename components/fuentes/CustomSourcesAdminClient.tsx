@@ -20,10 +20,12 @@ import {
 } from "lucide-react";
 import {
   addCustomSourceAction,
+  dismissPendingReviewAction,
   getCustomSourceEpisodeCountsAction,
   getTmdbTargetForCustomSourcesAction,
   listAllCustomSourcesAction,
   listCustomSourcesAction,
+  listPendingReviewsAction,
   previewCustomSourceAction,
   removeCustomSourceAction,
   searchOkRuSuggestionsAction,
@@ -36,8 +38,10 @@ import type {
 import type { CustomSourcePreview } from "@/services/custom-source.service";
 import type { CustomSourceRecord } from "@/services/custom-source.store";
 import type { OkRuSuggestion } from "@/services/okru-search.service";
+import type { PendingReviewRecord } from "@/services/pending-review.store";
 import type { MediaType } from "@/types/movie";
 import { Spinner } from "@/components/ui/Spinner";
+import { PendingReviewTab } from "./PendingReviewTab";
 import { SourcePreviewPlayer } from "./SourcePreviewPlayer";
 
 const LANGUAGE_OPTIONS = ["Latino", "Español", "Sub", "Original"] as const;
@@ -52,10 +56,11 @@ const DEFAULT_POSTER = "/default-poster.svg";
 
 export interface CustomSourcesAdminClientProps {
   initialLibrary: CustomSourceRecord[];
+  initialPendingReviews: PendingReviewRecord[];
   initialTarget: TmdbAdminTargetDetail | null;
   initialSeason?: number;
   initialEpisode?: number;
-  initialTab?: "editor" | "library";
+  initialTab?: "editor" | "library" | "pending";
 }
 
 function formatDurationMinutes(seconds: number | null): string | null {
@@ -107,6 +112,7 @@ function pickInitialEpisode(
 
 export function CustomSourcesAdminClient({
   initialLibrary,
+  initialPendingReviews,
   initialTarget,
   initialSeason,
   initialEpisode,
@@ -119,12 +125,23 @@ export function CustomSourcesAdminClient({
     initialEpisode,
   );
 
-  const [activeTab, setActiveTab] = useState<"editor" | "library">(
-    initialTab ?? (initialTarget ? "editor" : initialLibrary.length > 0 ? "library" : "editor"),
+  const [activeTab, setActiveTab] = useState<"editor" | "library" | "pending">(
+    initialTab ??
+      (initialTarget
+        ? "editor"
+        : initialPendingReviews.length > 0
+          ? "pending"
+          : initialLibrary.length > 0
+            ? "library"
+            : "editor"),
   );
 
-  // Global library state
+  // Global library & pending review state
   const [library, setLibrary] = useState<CustomSourceRecord[]>(initialLibrary);
+  const [pendingReviews, setPendingReviews] = useState<PendingReviewRecord[]>(
+    initialPendingReviews,
+  );
+  const [dismissingPendingId, setDismissingPendingId] = useState<string | null>(null);
   const [librarySearch, setLibrarySearch] = useState("");
   const [libraryTypeFilter, setLibraryTypeFilter] = useState<"all" | MediaType>("all");
   const [libraryMinQuality, setLibraryMinQuality] = useState<number>(0);
@@ -225,6 +242,34 @@ export function CustomSourcesAdminClient({
       }
     } catch {
       // Ignore background refresh failure
+    }
+  };
+
+  const refreshPendingReviews = async () => {
+    try {
+      const res = await listPendingReviewsAction({});
+      if ("items" in res) {
+        setPendingReviews(res.items);
+      }
+    } catch {
+      // Ignore background refresh failure
+    }
+  };
+
+  const handleDismissPending = async (item: PendingReviewRecord) => {
+    setDismissingPendingId(item.id);
+    setErrorMessage(null);
+    try {
+      const res = await dismissPendingReviewAction(item.id);
+      if ("error" in res) {
+        setErrorMessage(res.error);
+        return;
+      }
+      setPendingReviews((prev) => prev.filter((entry) => entry.id !== item.id));
+    } catch {
+      setErrorMessage("No se pudo descartar el pendiente.");
+    } finally {
+      setDismissingPendingId(null);
     }
   };
 
@@ -463,7 +508,10 @@ export function CustomSourcesAdminClient({
         `Fuente guardada: ${saved.label}${qualityText}${durationText ? ` · ${durationText}` : ""}`,
       );
 
-      const refreshes: Promise<unknown>[] = [refreshGlobalLibrary()];
+      const refreshes: Promise<unknown>[] = [
+        refreshGlobalLibrary(),
+        refreshPendingReviews(),
+      ];
       if (activeCoordKeyRef.current === snapshotCoordKey) {
         refreshes.push(
           fetchSourcesForCoords(snapshotTarget, snapshotSeason, snapshotEpisode),
@@ -602,11 +650,11 @@ export function CustomSourcesAdminClient({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-[#131519] border border-white/10 shrink-0">
+        <div className="grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-[#131519] border border-white/10 shrink-0 gap-1 sm:gap-0">
           <button
             type="button"
             onClick={() => setActiveTab("editor")}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
               activeTab === "editor"
                 ? "bg-[#e50914] text-white shadow"
                 : "text-gray-300 hover:text-white"
@@ -617,13 +665,35 @@ export function CustomSourcesAdminClient({
           <button
             type="button"
             onClick={() => setActiveTab("library")}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
               activeTab === "library"
                 ? "bg-[#e50914] text-white shadow"
                 : "text-gray-300 hover:text-white"
             }`}
           >
             Biblioteca ({library.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("pending")}
+            className={`px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+              activeTab === "pending"
+                ? "bg-[#e50914] text-white shadow"
+                : "text-gray-300 hover:text-white"
+            }`}
+          >
+            <span>Pendientes</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold ${
+                activeTab === "pending"
+                  ? "bg-black/25 text-white"
+                  : pendingReviews.length > 0
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-white/10 text-gray-400"
+              }`}
+            >
+              {pendingReviews.length}
+            </span>
           </button>
         </div>
       </div>
@@ -1489,6 +1559,23 @@ export function CustomSourcesAdminClient({
             </ul>
           )}
         </div>
+      )}
+
+      {/* ── TAB 3: PENDING REVIEW ── */}
+      {activeTab === "pending" && (
+        <PendingReviewTab
+          items={pendingReviews}
+          dismissingId={dismissingPendingId}
+          onAddSource={(item) =>
+            void handleSelectTmdbTarget(
+              item.mediaType,
+              item.tmdbId,
+              item.mediaType === "serie" ? item.season : undefined,
+              item.mediaType === "serie" ? item.episode : undefined,
+            )
+          }
+          onDismiss={(item) => void handleDismissPending(item)}
+        />
       )}
     </div>
   );
