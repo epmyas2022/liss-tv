@@ -7,7 +7,9 @@ import {
   createDeadSegmentRecoveryController,
   findAlternateVariantFragmentUrls,
   isCompleteSegmentResponse,
+  isOkRuProxiedUrl,
   MAX_CONSECUTIVE_SEGMENT_SKIPS,
+  pickFastStartLevelIndex,
   prefetchSegment,
   registerLevelFragments,
   resolveLoaderTimeoutMs,
@@ -508,4 +510,130 @@ test("createDeadSegmentRecoveryController restarts loading on fatal audio fragLo
   );
   assert.equal(startLoads.length, 1);
   assert.equal(media.currentTime, 45);
+});
+
+test("isOkRuProxiedUrl detects both direct and /api/video/m3u8-proxied OK.ru CDN URLs", () => {
+  assert.equal(
+    isOkRuProxiedUrl(
+      "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fvideo.m3u8%3Fsig%3D1&referer=https%3A%2F%2Fok.ru%2F",
+    ),
+    true,
+  );
+  assert.equal(
+    isOkRuProxiedUrl(
+      "/api/video/m3u8?url=https%3A%2F%2Fvd77.mycdn.me%2Fseg0.ts",
+    ),
+    true,
+  );
+  assert.equal(
+    isOkRuProxiedUrl("https://vd482.okcdn.ru/video.m3u8"),
+    true,
+  );
+  assert.equal(
+    isOkRuProxiedUrl(
+      "/api/video/m3u8?url=https%3A%2F%2Fcdn.example.com%2Fmaster.m3u8",
+    ),
+    false,
+  );
+});
+
+test("pickFastStartLevelIndex picks the lowest level >= 360p and falls back to lowest level when all are < 360p", () => {
+  assert.equal(
+    pickFastStartLevelIndex([
+      { height: 144, bitrate: 180_000 },
+      { height: 240, bitrate: 370_000 },
+      { height: 360, bitrate: 750_000 },
+      { height: 720, bitrate: 2_500_000 },
+      { height: 1080, bitrate: 5_000_000 },
+    ]),
+    2,
+  );
+
+  // Unsorted levels: still picks 480p (lowest >= 360p)
+  assert.equal(
+    pickFastStartLevelIndex([
+      { height: 1080, bitrate: 5_000_000 },
+      { height: 480, bitrate: 1_200_000 },
+      { height: 720, bitrate: 2_500_000 },
+    ]),
+    1,
+  );
+
+  // Only low levels (< 360p): picks lowest available
+  assert.equal(
+    pickFastStartLevelIndex([
+      { height: 240, bitrate: 370_000 },
+      { height: 144, bitrate: 180_000 },
+    ]),
+    1,
+  );
+});
+
+test("configureHlsInstance with fastStart starts at fast level with ABR enabled, blocks prefetch before first fragment loads, and limits prefetch to 1 ahead afterwards", async () => {
+  const originalFetch = globalThis.fetch;
+  clearSegmentCache();
+  const requestedUrls: string[] = [];
+  globalThis.fetch = async (input) => {
+    requestedUrls.push(String(input));
+    return new Response(new Uint8Array([0x47, 1, 2, 3]), {
+      status: 200,
+      headers: { "content-length": "4" },
+    });
+  };
+
+  try {
+    const handlers = new Map<string, (event: unknown, data: unknown) => void>();
+    const fragments = [
+      { sn: 0, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg0.ts" },
+      { sn: 1, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg1.ts" },
+      { sn: 2, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts" },
+      { sn: 3, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg3.ts" },
+    ];
+    const fakeInstance = {
+      levels: [
+        { height: 240, bitrate: 370_000, details: { fragments } },
+        { height: 360, bitrate: 750_000, details: { fragments } },
+        { height: 720, bitrate: 2_500_000, details: { fragments } },
+        { height: 1080, bitrate: 5_000_000, details: { fragments } },
+      ],
+      autoLevelCapping: 0,
+      startLevel: -1,
+      nextLoadLevel: -1,
+      currentLevel: -1,
+      loadLevel: -1,
+      on(event: string, cb: (event: unknown, data: unknown) => void) {
+        handlers.set(event, cb);
+      },
+    };
+
+    configureHlsInstance({ instance: fakeInstance }, { fastStart: true });
+
+    handlers.get("hlsManifestParsed")?.("hlsManifestParsed", {});
+    assert.equal(fakeInstance.startLevel, 1, "Must start on 360p fast-start level");
+    assert.equal(fakeInstance.loadLevel, 1);
+    assert.equal(fakeInstance.nextLoadLevel, -1, "Must allow ABR to upgrade after startup");
+    assert.equal(fakeInstance.autoLevelCapping, -1);
+
+    // Before first fragment completes: zero prefetches fired
+    handlers.get("hlsFragLoading")?.("hlsFragLoading", {
+      frag: { sn: 0, type: "main", level: 1, levelDetails: { fragments } },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(requestedUrls, []);
+
+    // Once first main fragment finishes loading: prefetch at most 1 segment ahead
+    handlers.get("hlsFragLoaded")?.("hlsFragLoaded", {
+      frag: { sn: 0, type: "main", level: 1 },
+    });
+    handlers.get("hlsFragLoading")?.("hlsFragLoading", {
+      frag: { sn: 1, type: "main", level: 1, levelDetails: { fragments } },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(requestedUrls, [
+      "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts",
+    ]);
+  } finally {
+    clearSegmentCache();
+    globalThis.fetch = originalFetch;
+  }
 });

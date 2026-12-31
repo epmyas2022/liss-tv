@@ -25,6 +25,7 @@ import { useAutoPictureInPicture } from "@/hooks/useAutoPictureInPicture";
 import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
+  isOkRuProxiedUrl,
 } from "@/utils/hls-concurrent-loader";
 
 export default function MobileAndDeskPlayer({
@@ -175,6 +176,7 @@ export default function MobileAndDeskPlayer({
             if (provider?.type === "hls") {
               const hls = provider as HLSProvider;
               const fLoader = createConcurrentFragmentLoader();
+              const isOkRuStream = isOkRuProxiedUrl(src);
 
               hls.config = {
                 maxBufferLength: 180,
@@ -187,15 +189,16 @@ export default function MobileAndDeskPlayer({
                 capLevelToPlayerSize: false,
                 fragLoadingRetryDelay: 1000,
                 fragLoadingMaxRetry: 2,
-                fragLoadingTimeOut: 12000,
+                fragLoadingTimeOut: isOkRuStream ? 20000 : 12000,
                 manifestLoadingTimeOut: 12000,
                 manifestLoadingMaxRetry: 1,
-                startFragPrefetch: true,
+                startFragPrefetch: !isOkRuStream,
                 maxFragLookUpTolerance: 0.25,
                 fLoader: fLoader as any,
               };
 
               configureHlsInstance(hls as any, {
+                fastStart: isOkRuStream,
                 onDegradedStream: canSwitchToFallback
                   ? () => {
                       void onSwitchToFallback?.();

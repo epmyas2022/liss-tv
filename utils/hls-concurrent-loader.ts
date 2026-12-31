@@ -1,4 +1,4 @@
-import { parseContentLength } from "@/utils/m3u8-segment";
+import { isOkRuCdn, parseContentLength } from "@/utils/m3u8-segment";
 
 interface CachedSegment {
   data: ArrayBuffer;
@@ -43,8 +43,53 @@ const blockedDirectHosts = new Set<string>();
 
 const MAX_CACHE_ITEMS = 24;
 const PREFETCH_AHEAD_COUNT = 3;
+const OKRU_PREFETCH_AHEAD_COUNT = 1;
+const FAST_START_MIN_HEIGHT = 360;
 const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 20_000;
+let hasLoadedFirstFragment = false;
+
+export function isOkRuProxiedUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  if (isOkRuCdn(rawUrl)) return true;
+  try {
+    const parsed = new URL(rawUrl, "https://dummy.local");
+    const upstream = parsed.searchParams.get("url");
+    return Boolean(upstream && isOkRuCdn(upstream));
+  } catch {
+    return false;
+  }
+}
+
+export function pickFastStartLevelIndex(
+  levels: ReadonlyArray<{ height?: number; bitrate?: number }>,
+): number {
+  if (!Array.isArray(levels) || levels.length === 0) return 0;
+
+  let bestFastIdx = -1;
+  let bestFastScore = Number.POSITIVE_INFINITY;
+  let lowestIdx = 0;
+  let lowestScore = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < levels.length; i++) {
+    const lvl = levels[i];
+    const height = lvl?.height || 0;
+    const bitrate = lvl?.bitrate || 0;
+    const score = height * 10_000_000 + bitrate;
+
+    if (score < lowestScore) {
+      lowestScore = score;
+      lowestIdx = i;
+    }
+
+    if (height >= FAST_START_MIN_HEIGHT && score < bestFastScore) {
+      bestFastScore = score;
+      bestFastIdx = i;
+    }
+  }
+
+  return bestFastIdx >= 0 ? bestFastIdx : lowestIdx;
+}
 
 export const MAX_CONSECUTIVE_SEGMENT_SKIPS = 3;
 export const MAX_TOTAL_SEGMENT_SKIPS_BEFORE_FALLBACK = 2;
@@ -90,6 +135,7 @@ export function clearSegmentCache(): void {
   segmentCache.clear();
   pendingPrefetches.clear();
   levelFragmentsMap.clear();
+  hasLoadedFirstFragment = false;
 }
 
 export function registerLevelFragments(
@@ -517,10 +563,13 @@ export function prefetchSegment(
 function prefetchNextFromList(
   fragments: HlsFragmentLike[] | undefined,
   currentSn: number | "initSegment",
+  aheadCount = PREFETCH_AHEAD_COUNT,
 ) {
-  if (!Array.isArray(fragments) || typeof currentSn !== "number") return;
+  if (!Array.isArray(fragments) || typeof currentSn !== "number" || aheadCount <= 0) {
+    return;
+  }
 
-  for (let step = 1; step <= PREFETCH_AHEAD_COUNT; step++) {
+  for (let step = 1; step <= aheadCount; step++) {
     const nextFrag = fragments.find((f) => f.sn === currentSn + step);
     if (nextFrag?.url) {
       prefetchSegment(
@@ -533,7 +582,7 @@ function prefetchNextFromList(
 }
 
 /**
- * Attaches level-capping (<= 720p) and concurrent ahead-of-time segment prefetching
+ * Attaches level selection and concurrent ahead-of-time segment prefetching
  * to a Vidstack HLSProvider via `hls.onInstance(...)`, ensuring hooks run even when
  * `hls.js` is loaded asynchronously after `onProviderChange`.
  */
@@ -544,17 +593,22 @@ export function configureHlsInstance(
   },
   options?: {
     onDegradedStream?: () => void;
+    fastStart?: boolean;
   },
 ) {
+  const fastStart = Boolean(options?.fastStart);
+
   const bindInstance = (instance: any) => {
     if (!instance || instance.__lissConfigured) return;
     instance.__lissConfigured = true;
     clearSegmentCache();
+    let hasLoadedFirstMainFrag = false;
     const deadSegmentRecovery = createDeadSegmentRecoveryController({
       onDegradedStream: options?.onDegradedStream,
     });
 
     instance.on("hlsManifestLoading", () => {
+      hasLoadedFirstMainFrag = false;
       clearSegmentCache();
     });
 
@@ -563,6 +617,17 @@ export function configureHlsInstance(
         const levels: Array<{ height?: number; bitrate?: number }> =
           instance.levels || [];
         if (levels.length > 1) {
+          if (fastStart) {
+            const startIdx = pickFastStartLevelIndex(levels);
+            instance.autoLevelCapping = -1;
+            instance.startLevel = startIdx;
+            instance.nextLoadLevel = -1;
+            if (instance.currentLevel <= 0) {
+              instance.loadLevel = startIdx;
+            }
+            return;
+          }
+
           let highestIdx = levels.length - 1;
           let maxScore = -1;
           for (let i = 0; i < levels.length; i++) {
@@ -599,6 +664,9 @@ export function configureHlsInstance(
         const frag: HlsFragmentLike | undefined = data?.frag;
         if (!frag || typeof frag.sn !== "number") return;
         const isMainTrack = !frag.type || frag.type === "main";
+        if (fastStart && isMainTrack && !hasLoadedFirstMainFrag) {
+          return;
+        }
         const levelIdx = typeof frag.level === "number" ? frag.level : 0;
         const fragments: HlsFragmentLike[] | undefined =
           frag.levelDetails?.fragments ||
@@ -606,13 +674,21 @@ export function configureHlsInstance(
             ? instance.levels?.[levelIdx]?.details?.fragments ||
               levelFragmentsMap.get(levelIdx)
             : undefined);
-        prefetchNextFromList(fragments, frag.sn);
+        const aheadCount = fastStart ? OKRU_PREFETCH_AHEAD_COUNT : PREFETCH_AHEAD_COUNT;
+        prefetchNextFromList(fragments, frag.sn, aheadCount);
       } catch {}
     });
 
     instance.on("hlsFragLoaded", (_event: unknown, data: unknown) => {
       try {
         const frag = (data as { frag?: DeadSegmentRecoveryFrag } | null)?.frag;
+        if (
+          typeof frag?.sn === "number" &&
+          (!frag.type || frag.type === "main")
+        ) {
+          hasLoadedFirstMainFrag = true;
+          hasLoadedFirstFragment = true;
+        }
         deadSegmentRecovery.recordFragLoaded(frag?.sn, frag?.type);
       } catch {}
     });
@@ -746,12 +822,17 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
       try {
         const frag: HlsFragmentLike | undefined = context?.frag;
         if (!frag || typeof frag.sn !== "number") return;
+        const isOkRu = isOkRuProxiedUrl(String(context?.url ?? ""));
+        if (isOkRu && !hasLoadedFirstFragment) {
+          return;
+        }
         const isMainTrack = !frag.type || frag.type === "main";
         const levelIdx = typeof frag.level === "number" ? frag.level : 0;
         const fragments =
           frag.levelDetails?.fragments ||
           (isMainTrack ? levelFragmentsMap.get(levelIdx) : undefined);
-        prefetchNextFromList(fragments, frag.sn);
+        const aheadCount = isOkRu ? OKRU_PREFETCH_AHEAD_COUNT : PREFETCH_AHEAD_COUNT;
+        prefetchNextFromList(fragments, frag.sn, aheadCount);
       } catch {}
     }
 
@@ -838,6 +919,7 @@ export function createConcurrentFragmentLoader(_HlsClass?: unknown) {
             }
 
             this.clearLoadTimeout();
+            hasLoadedFirstFragment = true;
             const tload = performance.now();
             populateStats(this.stats, data.byteLength, trequest, tfirst, tload);
             callbacks.onSuccess({ url: candidateUrl, data }, this.stats, context, res);

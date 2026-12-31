@@ -248,8 +248,8 @@ export async function GET(req: NextRequest) {
       dispatcher: segmentAgent,
       ...(isOkRuHost
         ? {
-            streamDirectly: true,
             connectTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
+            bodyTimeoutMs: OKRU_SEGMENT_CONNECT_TIMEOUT_MS,
           }
         : {}),
     });

@@ -26,6 +26,7 @@ import { type VideoPlayerProps } from "@/components/player/types";
 import {
   configureHlsInstance,
   createConcurrentFragmentLoader,
+  isOkRuProxiedUrl,
 } from "@/utils/hls-concurrent-loader";
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
@@ -361,6 +362,7 @@ export default function SmartTvPlayer({
           if (provider?.type === "hls") {
             const hls = provider as HLSProvider;
             const fLoader = createConcurrentFragmentLoader();
+            const isOkRuStream = isOkRuProxiedUrl(src);
 
             hls.config = {
               maxBufferLength: 120,
@@ -373,13 +375,14 @@ export default function SmartTvPlayer({
               capLevelToPlayerSize: false,
               fragLoadingRetryDelay: 1000,
               fragLoadingMaxRetry: 2,
-              fragLoadingTimeOut: 12000,
-              startFragPrefetch: true,
+              fragLoadingTimeOut: isOkRuStream ? 20000 : 12000,
+              startFragPrefetch: !isOkRuStream,
               maxFragLookUpTolerance: 0.25,
               fLoader: fLoader as any,
             };
 
             configureHlsInstance(hls as any, {
+              fastStart: isOkRuStream,
               onDegradedStream: canSwitchToFallback
                 ? () => {
                     void onSwitchToFallback?.();
