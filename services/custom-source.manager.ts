@@ -43,6 +43,10 @@ const MAX_LABEL_LENGTH = 80;
 const MAX_LANGUAGE_LENGTH = 32;
 const MAX_SEARCH_ITEMS = 10;
 const MAX_PLAYBACK_ERROR_LENGTH = 240;
+const MAX_REPORT_TITLE_LENGTH = 200;
+const MAX_REPORT_YEAR_LENGTH = 16;
+const MAX_REPORT_POSTER_LENGTH = 500;
+const MAX_REPORT_PROVIDER_LENGTH = 80;
 
 const UNAUTHORIZED_ERROR =
   "Debes iniciar sesión con permisos para administrar fuentes personalizadas.";
@@ -681,6 +685,15 @@ export async function dismissPendingReviewForManager(
   return { dismissed };
 }
 
+function sanitizeReportedPosterUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim().slice(0, MAX_REPORT_POSTER_LENGTH);
+  if (!trimmed) return "";
+  if (trimmed.startsWith("https://")) return trimmed;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  return "";
+}
+
 export async function reportPlaybackFailureForUser(
   token: string | null,
   input: ReportPlaybackFailureInput,
@@ -692,7 +705,9 @@ export async function reportPlaybackFailureForUser(
   }
 
   const provider =
-    typeof input?.provider === "string" ? input.provider.trim().toLowerCase() : "";
+    typeof input?.provider === "string"
+      ? input.provider.trim().slice(0, MAX_REPORT_PROVIDER_LENGTH).toLowerCase()
+      : "";
   if (provider.startsWith("stremio:")) {
     return { recorded: false };
   }
@@ -715,15 +730,25 @@ export async function reportPlaybackFailureForUser(
     ? `${provider}: ${trimmedError}`
     : trimmedError || (provider ? `${provider}: error de reproducción` : "Error de reproducción");
 
+  const mediaTitle =
+    typeof input.mediaTitle === "string"
+      ? input.mediaTitle.trim().slice(0, MAX_REPORT_TITLE_LENGTH)
+      : "";
+  const mediaYear =
+    typeof input.mediaYear === "string"
+      ? input.mediaYear.trim().slice(0, MAX_REPORT_YEAR_LENGTH)
+      : "";
+  const posterUrl = sanitizeReportedPosterUrl(input.posterUrl);
+
   const saved = recordPendingReview(
     {
       mediaType: input.mediaType,
       tmdbId: input.tmdbId,
       season: input.mediaType === "serie" ? input.season : undefined,
       episode: input.mediaType === "serie" ? input.episode : undefined,
-      mediaTitle: typeof input.mediaTitle === "string" ? input.mediaTitle.trim() : "",
-      mediaYear: typeof input.mediaYear === "string" ? input.mediaYear.trim() : "",
-      posterUrl: typeof input.posterUrl === "string" ? input.posterUrl.trim() : "",
+      mediaTitle,
+      mediaYear,
+      posterUrl,
       reason: "playback_error",
       lastError: formattedError,
     },

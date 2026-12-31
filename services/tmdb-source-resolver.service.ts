@@ -543,7 +543,10 @@ export async function resolveTmdbStream(
           new Error(`timeout after ${perProviderTimeoutMs}ms`),
         );
         if (customUrl?.url) {
-          return customUrl;
+          return {
+            ...customUrl,
+            provider: customUrl.provider ?? `custom:${record.id}`,
+          };
         }
         errors.push(`custom:${record.id}: empty stream`);
       } catch (err) {
@@ -609,7 +612,10 @@ export async function resolveTmdbStream(
             )
           : await resolvePromise;
       if (url?.url) {
-        return url;
+        return {
+          ...url,
+          provider: url.provider ?? source.provider,
+        };
       }
       errors.push(`${source.provider}: empty stream`);
     } catch (err) {
@@ -679,7 +685,12 @@ export async function resolveTmdbStream(
         episode: input.episode,
       });
       if (stremioUrl?.url) {
-        return stremioUrl;
+        return {
+          ...stremioUrl,
+          provider: stremioUrl.provider?.startsWith("stremio:")
+            ? stremioUrl.provider
+            : "stremio:fallback",
+        };
       }
     } catch (err) {
       errors.push(`stremio: ${err instanceof Error ? err.message : String(err)}`);

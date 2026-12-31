@@ -445,7 +445,9 @@ export async function queryStremioAddonStreams(
 }
 
 export function toProxiedStremioUrl(
-  candidate: Pick<StremioResolvedStreamCandidate, "url" | "mediaType" | "referer" | "headers">,
+  candidate: Pick<StremioResolvedStreamCandidate, "url" | "mediaType" | "referer" | "headers"> & {
+    addonId?: string;
+  },
 ): Url {
   const referer = candidate.referer ?? "";
   const proxyUrl =
@@ -456,6 +458,7 @@ export function toProxiedStremioUrl(
   return {
     url: proxyUrl,
     directSegments: false,
+    provider: candidate.addonId ? `stremio:${candidate.addonId}` : "stremio:fallback",
     ...(referer ? { referer } : {}),
     ...(Object.keys(candidate.headers).length > 0 ? { headers: candidate.headers } : {}),
   };

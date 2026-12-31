@@ -255,4 +255,39 @@ describe("pending-review.store", () => {
 
     db.close();
   });
+
+  it("fills missing metadata on conflict without overwriting existing non-empty metadata", () => {
+    const db = new Database(":memory:");
+
+    const initial = recordPendingReview(
+      {
+        mediaType: "movie",
+        tmdbId: 555,
+        mediaTitle: "Canonical TMDB Title",
+        mediaYear: "",
+        posterUrl: "https://image.tmdb.org/t/p/w500/canonical.jpg",
+        reason: "no_traditional_sources",
+      },
+      { db, now: 1_000 },
+    );
+    assert.ok(initial);
+
+    const updated = recordPendingReview(
+      {
+        mediaType: "movie",
+        tmdbId: 555,
+        mediaTitle: "Viewer Spoofed Title",
+        mediaYear: "2013",
+        posterUrl: "https://attacker.example/beacon.png",
+        reason: "playback_error",
+      },
+      { db, now: 2_000 },
+    );
+    assert.ok(updated);
+    assert.equal(updated.mediaTitle, "Canonical TMDB Title");
+    assert.equal(updated.mediaYear, "2013");
+    assert.equal(updated.posterUrl, "https://image.tmdb.org/t/p/w500/canonical.jpg");
+
+    db.close();
+  });
 });

@@ -48,6 +48,7 @@ export interface StreamSource {
   headers?: Record<string, string>;
   directSegments?: boolean;
   referer?: string;
+  provider?: string;
 }
 
 // Backward compatibility alias for StreamSource

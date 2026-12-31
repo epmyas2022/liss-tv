@@ -747,6 +747,7 @@ export function PlayerView() {
               void loadAlternativesForPreview(moviePreview, false);
               const failingProvider =
                 activeStreamProvider ||
+                movieUrl?.provider ||
                 moviePreview.provider ||
                 (typeof moviePreview.context?.provider === "string"
                   ? moviePreview.context.provider

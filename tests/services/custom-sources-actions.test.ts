@@ -537,6 +537,50 @@ describe("custom-source.manager", () => {
     assert.equal(pendingAfterReport[0].reason, "playback_error");
     assert.equal(pendingAfterReport[0].mediaTitle, "Swindle");
 
+    // 5) Bounds oversized fields and rejects unsafe posterUrl schemes from non-admin viewers
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        "viewer-tok",
+        {
+          mediaType: "movie",
+          tmdbId: 1001,
+          mediaTitle: "T".repeat(300),
+          mediaYear: "2026-extra-long-year-string",
+          posterUrl: "http://evil.example/tracker.png",
+          errorMessage: "E".repeat(500),
+          provider: "p".repeat(150),
+        },
+        nonAdminDeps,
+      ),
+      { recorded: true },
+    );
+    assert.deepEqual(
+      await reportPlaybackFailureForUser(
+        "viewer-tok",
+        {
+          mediaType: "movie",
+          tmdbId: 1002,
+          mediaTitle: "Safe Local Poster",
+          posterUrl: "data:image/svg+xml,<svg/>",
+          errorMessage: "broken",
+        },
+        nonAdminDeps,
+      ),
+      { recorded: true },
+    );
+
+    const bounded = listPendingReviews({}, { db }).find((r) => r.tmdbId === 1001);
+    assert.ok(bounded);
+    assert.equal(bounded.mediaTitle.length, 200);
+    assert.equal(bounded.mediaYear.length, 16);
+    assert.equal(bounded.posterUrl, "");
+    assert.ok(bounded.lastError.length <= 325);
+    assert.ok(bounded.lastError.includes("E".repeat(240)));
+
+    const dataScheme = listPendingReviews({}, { db }).find((r) => r.tmdbId === 1002);
+    assert.ok(dataScheme);
+    assert.equal(dataScheme.posterUrl, "");
+
     db.close();
   });
 });

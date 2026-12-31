@@ -235,15 +235,15 @@ export function recordPendingReview(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, NULL)
     ON CONFLICT(media_type, tmdb_id, season, episode) DO UPDATE SET
       media_title = CASE
-        WHEN excluded.media_title != '' THEN excluded.media_title
+        WHEN pending_review_sources.media_title = '' THEN excluded.media_title
         ELSE pending_review_sources.media_title
       END,
       media_year = CASE
-        WHEN excluded.media_year != '' THEN excluded.media_year
+        WHEN pending_review_sources.media_year = '' THEN excluded.media_year
         ELSE pending_review_sources.media_year
       END,
       poster_url = CASE
-        WHEN excluded.poster_url != '' THEN excluded.poster_url
+        WHEN pending_review_sources.poster_url = '' THEN excluded.poster_url
         ELSE pending_review_sources.poster_url
       END,
       reason = excluded.reason,

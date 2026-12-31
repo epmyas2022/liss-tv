@@ -1236,9 +1236,9 @@ describe("TMDB source cache & resolver", () => {
       },
     };
 
-    // 1) Custom source succeeds -> no pending review recorded
+    // 1) Custom source succeeds -> no pending review recorded, tags provider as custom:<id>
     const customRecorded: RecordPendingReviewInput[] = [];
-    await resolveTmdbStream(
+    const customStream = await resolveTmdbStream(
       { type: "movie", tmdbId: 8844 },
       {
         fetchFn: makeTmdbFetch(),
@@ -1276,8 +1276,9 @@ describe("TMDB source cache & resolver", () => {
       },
     );
     assert.equal(customRecorded.length, 0);
+    assert.equal(customStream.provider, "custom:custom-1");
 
-    // 2) Traditional provider succeeds -> no pending review recorded
+    // 2) Traditional provider succeeds -> no pending review recorded, tags traditional provider id
     const okTraditional: MovieDriver = {
       id: "poseidonhd",
       name: "PoseidonHD",
@@ -1305,7 +1306,7 @@ describe("TMDB source cache & resolver", () => {
       },
     };
     const traditionalOkRecorded: RecordPendingReviewInput[] = [];
-    await resolveTmdbStream(
+    const traditionalStream = await resolveTmdbStream(
       { type: "movie", tmdbId: 8844 },
       {
         fetchFn: makeTmdbFetch(),
@@ -1320,8 +1321,9 @@ describe("TMDB source cache & resolver", () => {
       },
     );
     assert.equal(traditionalOkRecorded.length, 0);
+    assert.equal(traditionalStream.provider, "poseidonhd");
 
-    // 3) No traditional sources + Stremio addon succeeds -> STILL records no_traditional_sources
+    // 3) No traditional sources + Stremio addon succeeds -> STILL records no_traditional_sources & tags stremio:* provider
     const stremioFallbackRecorded: RecordPendingReviewInput[] = [];
     const stremioUrl = await resolveTmdbStream(
       { type: "movie", tmdbId: 8844 },
@@ -1341,6 +1343,10 @@ describe("TMDB source cache & resolver", () => {
       },
     );
     assert.ok(stremioUrl.url?.includes("stremio.test"));
+    assert.ok(
+      stremioUrl.provider?.startsWith("stremio:"),
+      "Automatic Stremio fallback stream must retain stremio:* provider identity",
+    );
     assert.equal(stremioFallbackRecorded.length, 1);
     assert.equal(stremioFallbackRecorded[0].reason, "no_traditional_sources");
     assert.equal(stremioFallbackRecorded[0].mediaTitle, "Jumanji");
