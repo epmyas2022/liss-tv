@@ -10,6 +10,9 @@ import {
   saveTmdbSources,
 } from "@/services/tmdb-source-cache.store";
 import {
+  type RecordPendingReviewInput,
+} from "@/services/pending-review.store";
+import {
   TmdbNoPlayableSourceError,
   resolveAlternateProvidersForAction,
   resolveTmdbSources,
@@ -177,6 +180,7 @@ describe("TMDB source cache & resolver", () => {
         fetchFn: makeTmdbFetch(),
         token: "fake",
         cache,
+        recordPendingReview: () => {},
         getAvailableProviders: () => [
           { id: "poseidonhd", name: "PoseidonHD" },
           { id: "peliplayhd", name: "PeliPlayHD" },
@@ -230,6 +234,7 @@ describe("TMDB source cache & resolver", () => {
             fetchFn: makeTmdbFetch(),
             token: "fake",
             cache,
+            recordPendingReview: () => {},
             getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
             resolveDriver: () => mediumDriver,
           },
@@ -597,6 +602,7 @@ describe("TMDB source cache & resolver", () => {
       {
         fetchFn: makeTmdbFetch(),
         token: "fake",
+        recordPendingReview: () => {},
         cache: {
           get: (k) => mem.get(k) ?? null,
           set: (k, v) => {
@@ -742,6 +748,7 @@ describe("TMDB source cache & resolver", () => {
       {
         fetchFn: makeTmdbFetch(),
         token: "fake",
+        recordPendingReview: () => {},
         cache: {
           get: (k) => mem.get(k) ?? null,
           set: (k, v) => {
@@ -874,6 +881,7 @@ describe("TMDB source cache & resolver", () => {
         fetchFn: makeTmdbFetch(),
         token: "fake",
         perProviderStreamTimeoutMs: 50,
+        recordPendingReview: () => {},
         cache: {
           get: (k) => mem.get(k) ?? null,
           set: (k, v) => {
@@ -1089,6 +1097,7 @@ describe("TMDB source cache & resolver", () => {
       {
         fetchFn: makeTmdbFetch(),
         token: "fake",
+        recordPendingReview: () => {},
         getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
         resolveDriver: () => localDriver,
         listCustomSources: () => [
@@ -1210,5 +1219,286 @@ describe("TMDB source cache & resolver", () => {
     assert.equal(sources[1].provider, "poseidonhd");
     assert.equal(cachedWrites.length, 1);
     assert.ok(!cachedWrites[0].providers.some((p) => p.startsWith("custom:")));
+  });
+
+  it("records pending review before Stremio fallback when no traditional source succeeds, and skips when custom or traditional succeeds", async () => {
+    const emptyDriver: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return { movies: [], lastPageNumber: 1 };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        throw new Error("unavailable");
+      },
+    };
+
+    // 1) Custom source succeeds -> no pending review recorded
+    const customRecorded: RecordPendingReviewInput[] = [];
+    await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [],
+        listCustomSources: () => [
+          {
+            id: "custom-1",
+            mediaType: "movie",
+            tmdbId: 8844,
+            season: 0,
+            episode: 0,
+            sourceUrl: "https://ok.ru/videoembed/123",
+            hostName: "OK.ru",
+            language: "Latino",
+            label: "OK.ru · Latino",
+            videoTitle: "Jumanji",
+            durationSeconds: 6000,
+            maxQualityHeight: 720,
+            availableQualities: ["720p"],
+            mediaTitle: "Jumanji",
+            mediaYear: "1995",
+            posterUrl: "",
+            createdBy: "",
+            createdAt: 1000,
+          },
+        ],
+        resolveCustomSource: async () => ({
+          url: "/api/video/m3u8?url=https%3A%2F%2Fokcdn.test%2Fv.m3u8",
+        }),
+        recordPendingReview: (entry) => {
+          customRecorded.push(entry);
+        },
+      },
+    );
+    assert.equal(customRecorded.length, 0);
+
+    // 2) Traditional provider succeeds -> no pending review recorded
+    const okTraditional: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-8844--jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "8844" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return { url: "/api/video/m3u8?url=https%3A%2F%2Ftrad.ok%2Fv.m3u8" };
+      },
+    };
+    const traditionalOkRecorded: RecordPendingReviewInput[] = [];
+    await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => okTraditional,
+        listCustomSources: () => [],
+        recordPendingReview: (entry) => {
+          traditionalOkRecorded.push(entry);
+        },
+      },
+    );
+    assert.equal(traditionalOkRecorded.length, 0);
+
+    // 3) No traditional sources + Stremio addon succeeds -> STILL records no_traditional_sources
+    const stremioFallbackRecorded: RecordPendingReviewInput[] = [];
+    const stremioUrl = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => emptyDriver,
+        listCustomSources: () => [],
+        resolveStremioStream: async () => ({
+          url: "/api/video/m3u8?url=https%3A%2F%2Fstremio.test%2Flatino.m3u8",
+        }),
+        recordPendingReview: (entry) => {
+          stremioFallbackRecorded.push(entry);
+        },
+      },
+    );
+    assert.ok(stremioUrl.url?.includes("stremio.test"));
+    assert.equal(stremioFallbackRecorded.length, 1);
+    assert.equal(stremioFallbackRecorded[0].reason, "no_traditional_sources");
+    assert.equal(stremioFallbackRecorded[0].mediaTitle, "Jumanji");
+    assert.equal(stremioFallbackRecorded[0].mediaYear, "1995");
+    assert.equal(stremioFallbackRecorded[0].tmdbId, 8844);
+
+    // 4) Only medium/unverified matches -> records only_unverified_matches
+    const similarDriver: MovieDriver = {
+      id: "gnula",
+      name: "Gnula HD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "/pelicula/jumanji-unverified",
+              image: "",
+              rating: "",
+              year: "",
+              type: "movie",
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        return { url: "/should-not-run" };
+      },
+    };
+    const similarRecorded: RecordPendingReviewInput[] = [];
+    await assert.rejects(
+      () =>
+        resolveTmdbStream(
+          { type: "movie", tmdbId: 8844 },
+          {
+            fetchFn: makeTmdbFetch(),
+            token: "fake",
+            cache: { get: () => null, set: () => {} },
+            getAvailableProviders: () => [{ id: "gnula", name: "Gnula HD" }],
+            resolveDriver: () => similarDriver,
+            listCustomSources: () => [],
+            resolveStremioStream: async () => null,
+            recordPendingReview: (entry) => {
+              similarRecorded.push(entry);
+            },
+          },
+        ),
+      (err) => err instanceof TmdbNoPlayableSourceError,
+    );
+    assert.equal(similarRecorded.length, 1);
+    assert.equal(similarRecorded[0].reason, "only_unverified_matches");
+
+    // 5) Verified traditional provider fails -> records traditional_providers_failed
+    const failingTraditional: MovieDriver = {
+      id: "poseidonhd",
+      name: "PoseidonHD",
+      async getAll() {
+        return {
+          movies: [
+            {
+              title: "Jumanji",
+              link: "pelicula/ph-8844--jumanji",
+              image: "",
+              rating: "",
+              year: "1995",
+              type: "movie",
+              context: { provider: "poseidonhd", tmdbId: "8844" },
+            },
+          ],
+          lastPageNumber: 1,
+        };
+      },
+      async getDetail() {
+        return undefined;
+      },
+      async getUrl() {
+        throw new Error("no playable servers");
+      },
+    };
+    const failedTradRecorded: RecordPendingReviewInput[] = [];
+    await assert.rejects(
+      () =>
+        resolveTmdbStream(
+          { type: "movie", tmdbId: 8844 },
+          {
+            fetchFn: makeTmdbFetch(),
+            token: "fake",
+            cache: { get: () => null, set: () => {} },
+            getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+            resolveDriver: () => failingTraditional,
+            listCustomSources: () => [],
+            resolveStremioStream: async () => null,
+            recordPendingReview: (entry) => {
+              failedTradRecorded.push(entry);
+            },
+          },
+        ),
+      (err) => err instanceof TmdbNoPlayableSourceError,
+    );
+    assert.equal(failedTradRecorded.length, 1);
+    assert.equal(failedTradRecorded[0].reason, "traditional_providers_failed");
+    assert.ok(failedTradRecorded[0].lastError?.includes("poseidonhd"));
+
+    // 6) Recorder throwing must NOT break Stremio fallback
+    const resilientUrl = await resolveTmdbStream(
+      { type: "movie", tmdbId: 8844 },
+      {
+        fetchFn: makeTmdbFetch(),
+        token: "fake",
+        cache: { get: () => null, set: () => {} },
+        getAvailableProviders: () => [{ id: "poseidonhd", name: "PoseidonHD" }],
+        resolveDriver: () => emptyDriver,
+        listCustomSources: () => [],
+        resolveStremioStream: async () => ({
+          url: "/api/video/m3u8?url=https%3A%2F%2Fstremio.resilient%2Fv.m3u8",
+        }),
+        recordPendingReview: () => {
+          throw new Error("SQLITE_BUSY");
+        },
+      },
+    );
+    assert.ok(resilientUrl.url?.includes("stremio.resilient"));
+
+    // 7) Series without valid positive season/episode must NOT record orphan 0:0 row
+    const seriesNoCoordsRecorded: RecordPendingReviewInput[] = [];
+    const seriesFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: 1405,
+          name: "Dexter",
+          original_name: "Dexter",
+          first_air_date: "2006-10-01",
+          overview: "Sinopsis",
+          seasons: [],
+          external_ids: {},
+        }),
+        { status: 200 },
+      );
+    await assert.rejects(
+      () =>
+        resolveTmdbStream(
+          { type: "serie", tmdbId: 1405 },
+          {
+            fetchFn: seriesFetch,
+            token: "fake",
+            cache: { get: () => null, set: () => {} },
+            getAvailableProviders: () => [],
+            listCustomSources: () => [],
+            recordPendingReview: (entry) => {
+              seriesNoCoordsRecorded.push(entry);
+            },
+          },
+        ),
+      (err) => err instanceof TmdbNoPlayableSourceError,
+    );
+    assert.equal(seriesNoCoordsRecorded.length, 0);
   });
 });

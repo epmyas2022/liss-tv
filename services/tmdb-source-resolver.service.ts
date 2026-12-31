@@ -18,6 +18,11 @@ import {
 } from "./custom-source.store";
 import { resolveCustomSourceStream } from "./custom-source.service";
 import {
+  recordPendingReview,
+  type PendingReviewReason,
+  type RecordPendingReviewInput,
+} from "./pending-review.store";
+import {
   getCachedTmdbSources,
   saveTmdbSources,
   type CachedTmdbSourceRecord,
@@ -62,6 +67,7 @@ export interface TmdbResolverDeps extends CrossProviderDeps, TmdbRequestDeps {
   resolveStremioStream?: (target: StremioStreamQuery) => Promise<Url | null>;
   listCustomSources?: (target: CustomSourceTarget) => CustomSourceRecord[];
   resolveCustomSource?: (sourceId: string) => Promise<Url>;
+  recordPendingReview?: (input: RecordPendingReviewInput) => void;
 }
 
 export interface ResolveTmdbSourcesTarget {
@@ -608,6 +614,55 @@ export async function resolveTmdbStream(
       errors.push(`${source.provider}: empty stream`);
     } catch (err) {
       errors.push(`${source.provider}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Neither a custom source nor any verified traditional provider succeeded.
+  // Record for manual review BEFORE trying Stremio addon fallback (addons are fallback-only).
+  if (canQueryCustom) {
+    const traditionalCandidates = sources.filter(
+      (source) =>
+        !source.provider.startsWith("stremio:") &&
+        !source.provider.startsWith("custom:"),
+    );
+    let reason: PendingReviewReason;
+    let lastError: string;
+    if (traditionalCandidates.length === 0) {
+      reason = "no_traditional_sources";
+      lastError =
+        errors.length > 0
+          ? errors.join("; ")
+          : "Sin coincidencias en proveedores tradicionales";
+    } else if (highConfidence.length === 0) {
+      reason = "only_unverified_matches";
+      const candidateNames = traditionalCandidates
+        .map((c) => c.providerName || c.provider)
+        .slice(0, 4)
+        .join(", ");
+      lastError = `Solo coincidencias similares sin verificar: ${candidateNames}`;
+    } else {
+      reason = "traditional_providers_failed";
+      lastError = errors.join("; ") || "Todos los proveedores tradicionales fallaron";
+    }
+
+    const recordFn = deps.recordPendingReview ?? recordPendingReview;
+    try {
+      recordFn({
+        mediaType: input.type,
+        tmdbId: input.tmdbId,
+        season: input.type === "serie" ? input.season : undefined,
+        episode: input.type === "serie" ? input.episode : undefined,
+        mediaTitle: detail.title?.trim() ?? "",
+        mediaYear: detail.year?.trim() ?? "",
+        posterUrl: detail.image?.trim() || detail.backgroundImage?.trim() || "",
+        reason,
+        lastError,
+      });
+    } catch (err) {
+      console.warn(
+        `[TmdbResolver] Failed to record pending review for ${input.type}:${input.tmdbId}:`,
+        err,
+      );
     }
   }
 
