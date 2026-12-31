@@ -656,7 +656,7 @@ test("isOkRuProxiedUrl detects direct and /api/video/m3u8-proxied OK.ru CDN URLs
   );
 });
 
-test("pickFastStartLevelIndex picks the lowest level >= 300p (including widescreen 640x336) and falls back to lowest level when all are < 300p", () => {
+test("pickFastStartLevelIndex picks the lowest level >= 440p (e.g. 448p/480p) and falls back to highest available when all are < 440p", () => {
   assert.equal(
     pickFastStartLevelIndex([
       { height: 134, bitrate: 213_000 },
@@ -665,10 +665,10 @@ test("pickFastStartLevelIndex picks the lowest level >= 300p (including widescre
       { height: 448, bitrate: 1_217_000 },
       { height: 672, bitrate: 2_595_000 },
     ]),
-    2,
+    3,
   );
 
-  // Unsorted levels: still picks 480p (lowest >= 300p)
+  // Unsorted levels: picks 480p (lowest >= 440p)
   assert.equal(
     pickFastStartLevelIndex([
       { height: 1080, bitrate: 5_000_000 },
@@ -678,10 +678,11 @@ test("pickFastStartLevelIndex picks the lowest level >= 300p (including widescre
     1,
   );
 
-  // Only low levels (< 300p): picks lowest available
+  // Only low levels (< 440p): picks highest available
   assert.equal(
     pickFastStartLevelIndex([
       { height: 240, bitrate: 370_000 },
+      { height: 360, bitrate: 750_000 },
       { height: 144, bitrate: 180_000 },
     ]),
     1,
@@ -737,7 +738,7 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
     configureHlsInstance({ instance: fakeInstance }, { fastStart: true });
 
     handlers.get("hlsManifestParsed")?.("hlsManifestParsed", {});
-    assert.equal(fakeInstance.startLevel, 1, "Must start on 336p fast-start level");
+    assert.equal(fakeInstance.startLevel, 2, "Must start on 448p+ crisp level");
     assert.deepEqual(
       nextLoadLevelAssignments,
       [],
@@ -770,9 +771,10 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
       "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts",
     ]);
 
-    // Responsive ABR tuning for OK.ru starts at a realistic mid-tier estimate (~1.8 Mbps) instead of hls.js 500 kbps default
-    assert.ok(OKRU_ABR_HLS_CONFIG.abrEwmaDefaultEstimate >= 1_500_000);
-    assert.ok(OKRU_ABR_HLS_CONFIG.abrBandWidthUpFactor >= 0.8);
+    // Quality-prioritized ABR tuning for OK.ru starts at ~3.5 Mbps and avoids viewport down-capping
+    assert.ok(OKRU_ABR_HLS_CONFIG.abrEwmaDefaultEstimate >= 3_000_000);
+    assert.ok(OKRU_ABR_HLS_CONFIG.abrBandWidthUpFactor >= 0.85);
+    assert.equal(OKRU_ABR_HLS_CONFIG.capLevelToPlayerSize, false);
     assert.ok(OKRU_ABR_HLS_CONFIG.abrEwmaSlowVoD <= 5);
     assert.equal(OKRU_ABR_HLS_CONFIG.startFragPrefetch, false);
   } finally {

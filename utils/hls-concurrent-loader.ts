@@ -44,23 +44,24 @@ const blockedDirectHosts = new Set<string>();
 const MAX_CACHE_ITEMS = 24;
 const PREFETCH_AHEAD_COUNT = 3;
 const OKRU_PREFETCH_AHEAD_COUNT = 1;
-const FAST_START_MIN_HEIGHT = 300;
+const FAST_START_MIN_HEIGHT = 440;
 const CACHE_TTL_MS = 120_000;
 const DEFAULT_LOADER_TIMEOUT_MS = 35_000;
 let hasLoadedFirstFragment = false;
 
 /**
  * Responsive ABR tuning applied exclusively to OK.ru streams so hls.js starts
- * quickly and continuously adapts to real measured throughput (e.g. 336p <-> 448p <-> 720p)
- * instead of getting stuck on the 500 kbps default estimate or stalling at 1080p.
+ * at a crisp mid-HD tier (>=440p) and prioritizes 720p/1080p based on real
+ * throughput instead of getting stuck in low resolutions or capping to small
+ * embedded viewport dimensions.
  */
 export const OKRU_ABR_HLS_CONFIG = {
-  abrEwmaDefaultEstimate: 1_800_000,
+  abrEwmaDefaultEstimate: 3_500_000,
   abrEwmaFastVoD: 2,
   abrEwmaSlowVoD: 4,
-  abrBandWidthFactor: 0.9,
-  abrBandWidthUpFactor: 0.85,
-  capLevelToPlayerSize: true,
+  abrBandWidthFactor: 0.95,
+  abrBandWidthUpFactor: 0.9,
+  capLevelToPlayerSize: false,
   fragLoadingTimeOut: 35_000,
   startFragPrefetch: false,
 } as const;
@@ -104,8 +105,8 @@ export function pickFastStartLevelIndex(
 
   let bestFastIdx = -1;
   let bestFastScore = Number.POSITIVE_INFINITY;
-  let lowestIdx = 0;
-  let lowestScore = Number.POSITIVE_INFINITY;
+  let highestIdx = 0;
+  let highestScore = -1;
 
   for (let i = 0; i < levels.length; i++) {
     const lvl = levels[i];
@@ -113,9 +114,9 @@ export function pickFastStartLevelIndex(
     const bitrate = lvl?.bitrate || 0;
     const score = height * 10_000_000 + bitrate;
 
-    if (score < lowestScore) {
-      lowestScore = score;
-      lowestIdx = i;
+    if (score > highestScore) {
+      highestScore = score;
+      highestIdx = i;
     }
 
     if (height >= FAST_START_MIN_HEIGHT && score < bestFastScore) {
@@ -124,7 +125,7 @@ export function pickFastStartLevelIndex(
     }
   }
 
-  return bestFastIdx >= 0 ? bestFastIdx : lowestIdx;
+  return bestFastIdx >= 0 ? bestFastIdx : highestIdx;
 }
 
 export const MAX_CONSECUTIVE_SEGMENT_SKIPS = 3;
