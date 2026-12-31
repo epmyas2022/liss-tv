@@ -589,7 +589,7 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
       { sn: 2, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg2.ts" },
       { sn: 3, url: "/api/video/m3u8?url=https%3A%2F%2Fvd482.okcdn.ru%2Fseg3.ts" },
     ];
-    let nextLoadLevelSetterCalled = false;
+    const nextLoadLevelAssignments: number[] = [];
     const fakeInstance = {
       levels: [
         { height: 224, bitrate: 444_000, details: { fragments } },
@@ -600,13 +600,13 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
       autoLevelCapping: 0,
       startLevel: -1,
       get nextLoadLevel() {
-        return -1;
+        return nextLoadLevelAssignments[nextLoadLevelAssignments.length - 1] ?? -1;
       },
       set nextLoadLevel(val: number) {
-        nextLoadLevelSetterCalled = true;
-        if (val < 0) {
+        if (val < 0 || val >= this.levels.length) {
           throw new Error("invalid level idx");
         }
+        nextLoadLevelAssignments.push(val);
       },
       currentLevel: -1,
       loadLevel: -1,
@@ -619,10 +619,10 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
 
     handlers.get("hlsManifestParsed")?.("hlsManifestParsed", {});
     assert.equal(fakeInstance.startLevel, 1, "Must start on 336p fast-start level");
-    assert.equal(
-      nextLoadLevelSetterCalled,
-      false,
-      "Must NOT assign nextLoadLevel=-1 because hls.js throws fatal 'invalid level idx'",
+    assert.deepEqual(
+      nextLoadLevelAssignments,
+      [],
+      "Must NOT assign nextLoadLevel during hlsManifestParsed",
     );
     assert.equal(fakeInstance.autoLevelCapping, -1);
 
@@ -633,10 +633,22 @@ test("configureHlsInstance with fastStart sets startLevel without touching nextL
     await new Promise((r) => setTimeout(r, 15));
     assert.deepEqual(requestedUrls, []);
 
-    // Once first main fragment finishes loading: prefetch at most 1 segment ahead
+    // Once first main fragment finishes loading: upgrades smoothly to highest quality ONCE and allows 1-ahead prefetch
     handlers.get("hlsFragLoaded")?.("hlsFragLoaded", {
       frag: { sn: 0, type: "main", level: 1 },
     });
+    assert.deepEqual(
+      nextLoadLevelAssignments,
+      [3],
+      "Must upgrade nextLoadLevel to highest quality (672p) right after first fast segment loads",
+    );
+
+    // Subsequent loaded fragments must NOT override quality again (respects manual user selection)
+    handlers.get("hlsFragLoaded")?.("hlsFragLoaded", {
+      frag: { sn: 1, type: "main", level: 3 },
+    });
+    assert.deepEqual(nextLoadLevelAssignments, [3]);
+
     handlers.get("hlsFragLoading")?.("hlsFragLoading", {
       frag: { sn: 1, type: "main", level: 1, levelDetails: { fragments } },
     });

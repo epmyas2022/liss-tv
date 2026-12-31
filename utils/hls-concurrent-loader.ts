@@ -61,6 +61,24 @@ export function isOkRuProxiedUrl(rawUrl: string): boolean {
   }
 }
 
+function pickHighestLevelIndex(
+  levels: ReadonlyArray<{ height?: number; bitrate?: number }>,
+): number {
+  if (!Array.isArray(levels) || levels.length === 0) return 0;
+  let highestIdx = levels.length - 1;
+  let maxScore = -1;
+  for (let i = 0; i < levels.length; i++) {
+    const lvl = levels[i];
+    const score =
+      (lvl?.height || 0) * 10_000_000 + (lvl?.bitrate || 0) + i;
+    if (score >= maxScore) {
+      maxScore = score;
+      highestIdx = i;
+    }
+  }
+  return highestIdx;
+}
+
 export function pickFastStartLevelIndex(
   levels: ReadonlyArray<{ height?: number; bitrate?: number }>,
 ): number {
@@ -603,12 +621,16 @@ export function configureHlsInstance(
     instance.__lissConfigured = true;
     clearSegmentCache();
     let hasLoadedFirstMainFrag = false;
+    let targetUpgradeLevelIdx: number | null = null;
+    let hasUpgradedAfterStart = false;
     const deadSegmentRecovery = createDeadSegmentRecoveryController({
       onDegradedStream: options?.onDegradedStream,
     });
 
     instance.on("hlsManifestLoading", () => {
       hasLoadedFirstMainFrag = false;
+      targetUpgradeLevelIdx = null;
+      hasUpgradedAfterStart = false;
       clearSegmentCache();
     });
 
@@ -617,24 +639,16 @@ export function configureHlsInstance(
         const levels: Array<{ height?: number; bitrate?: number }> =
           instance.levels || [];
         if (levels.length > 1) {
+          const highestIdx = pickHighestLevelIndex(levels);
           if (fastStart) {
             const startIdx = pickFastStartLevelIndex(levels);
+            targetUpgradeLevelIdx = highestIdx > startIdx ? highestIdx : null;
+            hasUpgradedAfterStart = false;
             instance.autoLevelCapping = -1;
             instance.startLevel = startIdx;
             return;
           }
 
-          let highestIdx = levels.length - 1;
-          let maxScore = -1;
-          for (let i = 0; i < levels.length; i++) {
-            const lvl = levels[i];
-            const score =
-              (lvl.height || 0) * 10_000_000 + (lvl.bitrate || 0) + i;
-            if (score >= maxScore) {
-              maxScore = score;
-              highestIdx = i;
-            }
-          }
           instance.autoLevelCapping = -1;
           instance.startLevel = highestIdx;
           instance.nextLoadLevel = highestIdx;
@@ -684,6 +698,16 @@ export function configureHlsInstance(
         ) {
           hasLoadedFirstMainFrag = true;
           hasLoadedFirstFragment = true;
+          if (
+            fastStart &&
+            !hasUpgradedAfterStart &&
+            targetUpgradeLevelIdx !== null &&
+            targetUpgradeLevelIdx >= 0 &&
+            targetUpgradeLevelIdx < (instance.levels?.length ?? 0)
+          ) {
+            hasUpgradedAfterStart = true;
+            instance.nextLoadLevel = targetUpgradeLevelIdx;
+          }
         }
         deadSegmentRecovery.recordFragLoaded(frag?.sn, frag?.type);
       } catch {}
